@@ -30,6 +30,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -309,7 +311,7 @@ internal fun SceneCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(AapsSpacing.large),
-            horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium),
+            horizontalArrangement = Arrangement.spacedBy(AapsSpacing.small),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Checkbox(
@@ -329,13 +331,18 @@ internal fun SceneCard(
                 Text(
                     text = scene.name,
                     style = MaterialTheme.typography.titleSmall,
-                    color = nameColor
+                    color = nameColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isInvalid) MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
-                    else MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = AapsSpacing.extraSmall)
                 )
                 when {
                     chainMissing            -> Text(
@@ -372,30 +379,40 @@ internal fun SceneCard(
                     )
                 }
             }
-            Row {
-                if (isActive) {
-                    IconButton(onClick = onDeactivate, enabled = masterReachable) {
-                        Icon(Icons.Default.Stop, contentDescription = rowAction(CoreUiStrings.scene_deactivate, scene.name))
+            // The buttons sit in a 2x2 grid (play, edit / delete, drag) so the name and summary get the width.
+            Column {
+                Row {
+                    if (isActive) {
+                        IconButton(onClick = onDeactivate, enabled = masterReachable) {
+                            Icon(Icons.Default.Stop, contentDescription = rowAction(CoreUiStrings.scene_deactivate, scene.name))
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onActivate,
+                            enabled = scene.isEnabled && activationReason == null
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = rowAction(CoreUiStrings.scene_activate, scene.name))
+                        }
                     }
-                } else {
-                    IconButton(
-                        onClick = onActivate,
-                        enabled = scene.isEnabled && activationReason == null
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = rowAction(CoreUiStrings.scene_activate, scene.name))
+                    if (editable) {
+                        IconButton(onClick = onEdit, enabled = editEnabled) {
+                            Icon(Icons.Default.Edit, contentDescription = rowAction(CoreUiStrings.switch_to_edit, scene.name))
+                        }
                     }
                 }
                 if (editable) {
-                    IconButton(onClick = onEdit, enabled = editEnabled) {
-                        Icon(Icons.Default.Edit, contentDescription = rowAction(CoreUiStrings.switch_to_edit, scene.name))
-                    }
-                    if (scene.isDeletable) {
-                        IconButton(onClick = onDelete, enabled = editEnabled) {
-                            Icon(Icons.Default.Delete, contentDescription = rowAction(CoreUiStrings.delete, scene.name))
+                    Row {
+                        if (scene.isDeletable) {
+                            IconButton(onClick = onDelete, enabled = editEnabled) {
+                                Icon(Icons.Default.Delete, contentDescription = rowAction(CoreUiStrings.delete, scene.name))
+                            }
+                        } else {
+                            // Keeps the drag handle in its column when there is no delete button.
+                            Spacer(modifier = Modifier.minimumInteractiveComponentSize())
                         }
-                    }
-                    IconButton(onClick = {}, modifier = dragModifier, enabled = reorderEnabled) {
-                        Icon(Icons.Default.DragHandle, contentDescription = stringResource(CoreUiStrings.reorder))
+                        IconButton(onClick = {}, modifier = dragModifier, enabled = reorderEnabled) {
+                            Icon(Icons.Default.DragHandle, contentDescription = stringResource(CoreUiStrings.reorder))
+                        }
                     }
                 }
             }
