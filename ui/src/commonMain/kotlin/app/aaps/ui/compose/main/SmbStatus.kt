@@ -9,6 +9,14 @@ package app.aaps.ui.compose.main
 data class SmbStatus(val allowed: Boolean, val reasons: List<String>)
 
 /**
+ * The SMB info dialog of the SMB chip.
+ *
+ * @param useSmb the "Enable SMB" preference, the same one as in the OpenAPS SMB and AutoISF settings
+ * @param canChangeUseSmb whether the dialog shows the switch for [useSmb], see `MainViewModel.canChangeUseSmb`
+ */
+data class SmbInfo(val message: String, val useSmb: Boolean, val canChangeUseSmb: Boolean)
+
+/**
  * Two levels decide if an SMB can be given:
  * - the constraints (SMB preference, open loop, objectives), see `ConstraintsChecker.isSMBModeEnabled`;
  * - the algorithm, which can switch SMB off for one loop run (for example a high temp target, or no

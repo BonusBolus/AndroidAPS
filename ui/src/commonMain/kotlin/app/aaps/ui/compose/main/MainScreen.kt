@@ -633,6 +633,15 @@ fun MainScreen(
         onSnackbar = { snackbarHostState.showSnackbar(it) }
     )
 
+    val smbInfo by mainViewModel.smbInfo.collectAsStateWithLifecycle()
+    smbInfo?.let { info ->
+        SmbInfoDialog(
+            info = info,
+            onUseSmbChange = mainViewModel::setUseSmb,
+            onDismiss = mainViewModel::dismissSmbInfo
+        )
+    }
+
     // About dialog
     if (uiState.showAboutDialog && aboutDialogData != null) {
         AboutAlertDialog(

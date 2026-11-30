@@ -9,6 +9,8 @@ import app.aaps.core.data.model.SceneEndAction
 import app.aaps.core.interfaces.alerts.EatReminder
 import app.aaps.core.interfaces.alerts.EatReminderAction
 import app.aaps.core.interfaces.alerts.EatReminderState
+import app.aaps.core.interfaces.aps.APS
+import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.automation.Automation
 import app.aaps.core.interfaces.bolus.BatchExecutor
@@ -438,5 +440,68 @@ internal class MainViewModelTest {
         whenever(rh.gs(UiStrings.smb_disabled_high_temp_target_mgdl, "160 mg/dL")).thenReturn("expected")
 
         assertThat(sut.highTempTargetReason(159.6)).isEqualTo("expected")
+    }
+
+    private fun activeAlgorithm(algorithm: APSResult.Algorithm) {
+        val aps: APS = mock()
+        whenever(aps.algorithm).thenReturn(algorithm)
+        whenever(activePlugin.activeAPS).thenReturn(aps)
+    }
+
+    /** The SMB dialog switch writes the same preference as the settings, after the settings password. */
+    @Test
+    fun `the SMB switch writes the preference only once the settings password is granted`() {
+        whenever(config.APS).thenReturn(true)
+        activeAlgorithm(APSResult.Algorithm.SMB)
+        resolveProtection(ProtectionResult.DENIED)
+        sut.setUseSmb(false)
+        verify(protectionCheck).requestProtection(eq(ProtectionCheck.Protection.PREFERENCES), any())
+        verify(preferences, never()).put(eq(BooleanKey.ApsUseSmb), any<Boolean>())
+
+        resolveProtection(ProtectionResult.GRANTED)
+        sut.setUseSmb(false)
+        verify(preferences).put(BooleanKey.ApsUseSmb, false)
+    }
+
+    /** Where the settings hide the switch, or the preference has no effect, the dialog cannot change it either. */
+    @Test
+    fun `the SMB switch is not offered in simple mode, without a loop or with AMA`() {
+        resolveProtection(ProtectionResult.GRANTED)
+        whenever(config.APS).thenReturn(true)
+        activeAlgorithm(APSResult.Algorithm.AUTO_ISF)
+        assertThat(sut.canChangeUseSmb()).isTrue()
+
+        whenever(preferences.simpleMode).thenReturn(true)
+        assertThat(sut.canChangeUseSmb()).isFalse()
+        whenever(preferences.simpleMode).thenReturn(false)
+
+        // A client or a pump control build: no loop of its own.
+        whenever(config.APS).thenReturn(false)
+        assertThat(sut.canChangeUseSmb()).isFalse()
+        whenever(config.APS).thenReturn(true)
+
+        activeAlgorithm(APSResult.Algorithm.AMA)
+        assertThat(sut.canChangeUseSmb()).isFalse()
+        whenever(activePlugin.activeAPS).thenReturn(null)
+        assertThat(sut.canChangeUseSmb()).isFalse()
+
+        sut.setUseSmb(true)
+        verify(protectionCheck, never()).requestProtection(any(), any())
+        verify(preferences, never()).put(eq(BooleanKey.ApsUseSmb), any<Boolean>())
+    }
+
+    /** Simple mode can be turned on while the password dialog is open; the grant then must not write. */
+    @Test
+    fun `the SMB switch checks again after the password`() {
+        whenever(config.APS).thenReturn(true)
+        activeAlgorithm(APSResult.Algorithm.SMB)
+        sut.setUseSmb(false)
+        val onResult = argumentCaptor<(ProtectionResult) -> Unit>()
+        verify(protectionCheck).requestProtection(eq(ProtectionCheck.Protection.PREFERENCES), onResult.capture())
+
+        whenever(preferences.simpleMode).thenReturn(true)
+        onResult.firstValue(ProtectionResult.GRANTED)
+
+        verify(preferences, never()).put(eq(BooleanKey.ApsUseSmb), any<Boolean>())
     }
 }

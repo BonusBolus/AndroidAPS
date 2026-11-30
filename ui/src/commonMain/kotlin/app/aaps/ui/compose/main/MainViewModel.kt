@@ -17,6 +17,7 @@ import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.alerts.EatReminder
 import app.aaps.core.interfaces.alerts.EatReminderAction
 import app.aaps.core.interfaces.alerts.EatReminderState
+import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.aps.RT
 import app.aaps.core.interfaces.automation.Automation
@@ -167,6 +168,12 @@ class MainViewModel(
     // Event-driven state (drawer, dialogs, simple-mode preference). Imperative .update{} calls
     // from user actions and preference observers land here.
     private val _eventState = MutableStateFlow(EventState())
+
+    // Before init: the SMB status refresh that init starts writes to it.
+    private val _smbInfo = MutableStateFlow<SmbInfo?>(null)
+
+    /** The SMB info dialog of the SMB chip, null when it is closed. */
+    val smbInfo: StateFlow<SmbInfo?> = _smbInfo.asStateFlow()
 
     /**
      * AAPSCLIENT-only WS-reachability signal. Constantly true on master. Exposed so the screen
@@ -854,6 +861,8 @@ class MainViewModel(
                 smbStatusOf(constraint.value(), constraint.getReasons(), decision, ::highTempTargetReason)
             }
         _eventState.update { it.copy(smbEnabled = smbStatus.allowed) }
+        // An open dialog follows the change, also one made in the settings or by the loop.
+        _smbInfo.update { open -> open?.let { smbInfoOf(smbStatus) } }
     }
 
     /** The algorithm's high temp target line, rounded and also in the user's glucose unit. */
@@ -867,10 +876,42 @@ class MainViewModel(
     fun showSmbInfo() {
         viewModelScope.launch {
             refreshSmbStatus()
-            val headline = rh.gs(if (smbStatus.allowed) UiStrings.smb_can_be_given else UiStrings.smb_cannot_be_given)
-            val maxMinutes = rh.gs(UiStrings.smb_max_minutes_line, preferences.get(IntKey.ApsMaxMinutesOfBasalToLimitSmb))
-            val message = (listOf(headline) + smbStatus.reasons + maxMinutes).joinToString("\n")
-            rxBus.send(EventShowDialog.Ok(title = rh.gs(CoreUiStrings.smb_shortname), message = message))
+            _smbInfo.value = smbInfoOf(smbStatus)
+        }
+    }
+
+    fun dismissSmbInfo() {
+        _smbInfo.value = null
+    }
+
+    private fun smbInfoOf(status: SmbStatus): SmbInfo {
+        val headline = rh.gs(if (status.allowed) UiStrings.smb_can_be_given else UiStrings.smb_cannot_be_given)
+        val maxMinutes = rh.gs(UiStrings.smb_max_minutes_line, preferences.get(IntKey.ApsMaxMinutesOfBasalToLimitSmb))
+        val message = (listOf(headline) + status.reasons + maxMinutes).joinToString("\n")
+        return SmbInfo(message = message, useSmb = preferences.get(BooleanKey.ApsUseSmb), canChangeUseSmb = canChangeUseSmb())
+    }
+
+    /**
+     * Whether the SMB dialog may show the "Enable SMB" switch. Only where the switch in the settings is shown
+     * and also has an effect:
+     * - only on a build with a loop (not on a client or a pump control build);
+     * - not in simple mode: there the preference is forced to its default and hidden in the settings;
+     * - only when the active algorithm reads the preference (OpenAPS SMB, AutoISF), not with AMA.
+     */
+    internal fun canChangeUseSmb(): Boolean =
+        config.APS &&
+            !(preferences.simpleMode && BooleanKey.ApsUseSmb.defaultedBySM) &&
+            activePlugin.activeAPS?.algorithm in SMB_ALGORITHMS
+
+    /**
+     * The "Enable SMB" switch of the SMB dialog. Writes the same preference as the switch in the settings,
+     * after the same password as the settings. Checked again after the password, because the mode or the
+     * algorithm can change while the password dialog is open.
+     */
+    fun setUseSmb(enabled: Boolean) {
+        if (!canChangeUseSmb()) return
+        protectionCheck.requestProtection(ProtectionCheck.Protection.PREFERENCES) { result ->
+            if (result == ProtectionResult.GRANTED && canChangeUseSmb()) preferences.put(BooleanKey.ApsUseSmb, enabled)
         }
     }
 
@@ -1078,6 +1119,9 @@ class MainViewModel(
     }
 
 }
+
+/** The algorithms that read the "Enable SMB" preference. */
+private val SMB_ALGORITHMS = setOf(APSResult.Algorithm.SMB, APSResult.Algorithm.AUTO_ISF)
 
 /**
  * Event-driven subset of MainUiState: updated imperatively by user actions and preference
