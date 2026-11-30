@@ -9,8 +9,10 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
@@ -122,6 +124,23 @@ class ActionRunSceneTest : ActionsTestBase() {
         assertThat(precondition.shouldRun()).isFalse()
         whenever(sceneApi.activeSceneId()).thenReturn(null)
         assertThat(precondition.shouldRun()).isTrue()
+    }
+
+    // Same check as TARGET_NOT_ACTIVE, so a rule that keeps matching does not replace its own scene.
+    @Test fun resumeGuardRunsTheResumingPathAndSkipsItsOwnScene() = runTest {
+        sut.guard = ActionRunScene.Guard.RESUME_PREVIOUS
+        sut.scene.value = "scene-1"
+
+        val precondition = sut.precondition!!
+        whenever(sceneApi.activeSceneId()).thenReturn("scene-1")
+        assertThat(precondition.shouldRun()).isFalse()
+        whenever(sceneApi.activeSceneId()).thenReturn("scene-2")
+        assertThat(precondition.shouldRun()).isTrue()
+
+        whenever(sceneApi.runSceneThenResumePrevious("scene-1")).thenReturn(SceneAutomationResult.Success)
+        assertThat(sut.doAction().success).isTrue()
+        verify(sceneApi).runSceneThenResumePrevious("scene-1")
+        verify(sceneApi, never()).runScene(any(), anyOrNull())
     }
 
     @Test fun noneGuardHasNoPrecondition() {

@@ -34,6 +34,7 @@
     <string name="action_run_scene_guard_no_scene">Do not run, keep the running scene</string>
     <string name="action_run_scene_guard_other_scene">Replace another scene, do not run if this scene is running</string>
     <string name="action_run_scene_guard_always">Always run, replace any running scene</string>
+    <string name="action_run_scene_guard_resume">Replace another scene, resume it when this scene ends</string>
     <string name="action_stop_scene">Stop scene</string>
     <string name="action_stop_scene_follow_up_short">Stop scene, run follow-up scene</string>
     <string name="action_stop_named_scene_short" comment="%1$s=scene name. Example: Stop scene: Exercise">Stop scene: %1$s</string>

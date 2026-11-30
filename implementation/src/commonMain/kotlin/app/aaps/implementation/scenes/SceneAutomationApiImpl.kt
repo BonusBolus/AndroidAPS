@@ -64,11 +64,17 @@ class SceneAutomationApiImpl(
 
     override fun getScene(id: String): Scene? = sceneRepository.getScene(id)
 
-    override suspend fun runScene(id: String, durationMinutes: Int?): SceneAutomationResult {
+    override suspend fun runScene(id: String, durationMinutes: Int?): SceneAutomationResult =
+        run(id, durationMinutes, resumePrevious = false)
+
+    override suspend fun runSceneThenResumePrevious(id: String): SceneAutomationResult =
+        run(id, null, resumePrevious = true)
+
+    private suspend fun run(id: String, durationMinutes: Int?, resumePrevious: Boolean): SceneAutomationResult {
         val scene = sceneRepository.getScene(id) ?: return SceneAutomationResult.SceneNotFound
         if (!scene.isEnabled) return SceneAutomationResult.SceneDisabled
         val effective = durationMinutes ?: scene.defaultDurationMinutes
-        val result = sceneExecutor.activate(scene, effective)
+        val result = sceneExecutor.activate(scene, effective, resumePrevious)
         return if (result.success) SceneAutomationResult.Success
         else SceneAutomationResult.Failed(result.errorMessage)
     }

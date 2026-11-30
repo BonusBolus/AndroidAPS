@@ -313,6 +313,8 @@ class ActiveSceneManager(
             put("lifecycle", state.lifecycle.name)
             state.priorSmb?.let { put("priorSmb", it) }
             state.chainSkipReason?.let { put("chainSkipReason", it) }
+            state.resumeSceneId?.let { put("resumeSceneId", it) }
+            state.resumeEndsAt?.let { put("resumeEndsAt", it) }
             put("scopedRecords", state.scopedRecords.toJson())
         }
         preferences.put(StringNonKey.ActiveScene, json.toString())
@@ -341,7 +343,9 @@ class ActiveSceneManager(
                     ?: SceneLifecycle.ACTIVE,
                 priorSmb = json.booleanOrNull("priorSmb"),
                 scopedRecords = (json["scopedRecords"] as? JsonObject)?.toScopedRecords() ?: ScopedRecords(),
-                chainSkipReason = json.stringOrNull("chainSkipReason")
+                chainSkipReason = json.stringOrNull("chainSkipReason"),
+                resumeSceneId = json.stringOrNull("resumeSceneId"),
+                resumeEndsAt = json.longOrNull("resumeEndsAt")
             )
         } catch (_: Exception) {
             null

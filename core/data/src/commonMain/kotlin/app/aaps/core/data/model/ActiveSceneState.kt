@@ -35,7 +35,14 @@ data class ActiveSceneState(
      * follow-up or it started. The expired banner shows it: without it the follow-up would be lost
      * with nothing to see. Set by the master when the scene ends.
      */
-    val chainSkipReason: String? = null
+    val chainSkipReason: String? = null,
+    /**
+     * Master only: the scene this one replaced, to start again when this one ends on its timer
+     * (null: nothing to resume). Its actions are applied again, because this scene replaced them.
+     */
+    val resumeSceneId: String? = null,
+    /** Original end of [resumeSceneId] in epoch millis, null if it had no end. */
+    val resumeEndsAt: Long? = null
 ) {
 
     /** Calculated end time (null if indefinite) */
