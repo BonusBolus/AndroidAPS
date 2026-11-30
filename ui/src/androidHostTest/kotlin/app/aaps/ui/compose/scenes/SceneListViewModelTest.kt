@@ -109,4 +109,28 @@ internal class SceneListViewModelTest {
 
         verify(sceneRepository).saveScene(scene.copy(isEnabled = false))
     }
+
+    @Test
+    fun `saveOrder saves the scenes in the given order, unknown ones last`() {
+        val a = Scene(id = "a", name = "A")
+        val b = Scene(id = "b", name = "B")
+        val c = Scene(id = "c", name = "C")
+        whenever(sceneRepository.getScenes()).thenReturn(listOf(a, b, c))
+
+        // "c" was added while dragging, so it is not in the list and goes last.
+        sut.saveOrder(listOf("b", "a"))
+
+        verify(sceneRepository).saveScenes(listOf(b, a, c))
+    }
+
+    @Test
+    fun `saveOrder with the same order saves nothing`() {
+        val a = Scene(id = "a", name = "A")
+        val b = Scene(id = "b", name = "B")
+        whenever(sceneRepository.getScenes()).thenReturn(listOf(a, b))
+
+        sut.saveOrder(listOf("a", "b"))
+
+        verify(sceneRepository, never()).saveScenes(any())
+    }
 }
