@@ -28,6 +28,12 @@ interface SceneAutomationApi {
     suspend fun runScene(id: String, durationMinutes: Int? = null): SceneAutomationResult
 
     /**
+     * Like [runScene] with the scene's default duration, but a running scene it replaces is started
+     * again, with all its actions, for its remaining time once this scene ends on its timer.
+     */
+    suspend fun runSceneThenResumePrevious(id: String): SceneAutomationResult
+
+    /**
      * Two-step PREPARE: resolve scene [id], gate it, and author the master's confirmation lines + park it consume-once.
      * Returns the preview ([MasterActionExecutor.PrepareResult.Preview] = bolusId + lines) or an Error; nothing is
      * activated. Commit via [commitScene] with the returned bolusId. The master is the SSOT for the confirmation.

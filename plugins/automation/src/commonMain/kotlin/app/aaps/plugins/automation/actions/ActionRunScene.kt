@@ -42,7 +42,13 @@ class ActionRunScene(
         TARGET_NOT_ACTIVE(AutomationStrings.action_run_scene_guard_other_scene),
 
         /** Always run and replace any running scene. Also restarts the chosen scene if it is running. */
-        NONE(AutomationStrings.action_run_scene_guard_always)
+        NONE(AutomationStrings.action_run_scene_guard_always),
+
+        /**
+         * Replace another scene like [TARGET_NOT_ACTIVE], and start the replaced scene again, with all its
+         * actions, for its remaining time when this scene ends on its timer.
+         */
+        RESUME_PREVIOUS(AutomationStrings.action_run_scene_guard_resume)
     }
 
     var scene: InputSceneName = InputSceneName()
@@ -61,7 +67,8 @@ class ActionRunScene(
         Guard.NO_SCENE_ACTIVE   -> TriggerSceneActive(triggerDeps, sceneApi, ComparatorExists.Compare.NOT_EXISTS)
 
         // Shares the scene value of this action, so the check follows the chosen scene.
-        Guard.TARGET_NOT_ACTIVE -> TriggerSceneActive(triggerDeps, sceneApi, ComparatorExists.Compare.NOT_EXISTS).also { it.scene = scene }
+        Guard.TARGET_NOT_ACTIVE,
+        Guard.RESUME_PREVIOUS   -> TriggerSceneActive(triggerDeps, sceneApi, ComparatorExists.Compare.NOT_EXISTS).also { it.scene = scene }
 
         Guard.NONE              -> null
     }
@@ -76,7 +83,7 @@ class ActionRunScene(
     override fun elementType() = ElementType.SCENE
 
     override suspend fun doAction(): PumpEnactResult =
-        when (val result = sceneApi.runScene(scene.value)) {
+        when (val result = if (guard == Guard.RESUME_PREVIOUS) sceneApi.runSceneThenResumePrevious(scene.value) else sceneApi.runScene(scene.value)) {
             SceneAutomationResult.Success            ->
                 pumpEnactResultProvider().success(true).comment(CoreUiStrings.ok)
 

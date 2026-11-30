@@ -194,9 +194,11 @@ class SceneExecutor(
      * Activate a scene: capture prior state, execute all actions, persist active state.
      * @param scene The scene to activate
      * @param durationMinutes Override duration in minutes (0 = indefinite)
+     * @param resumePrevious When this replaces a running (not expired) scene, remember it, so it starts
+     *   again for its remaining time when this scene ends on its timer
      * @return Result of the execution
      */
-    suspend fun activate(scene: Scene, durationMinutes: Int = scene.defaultDurationMinutes): SceneExecutionResult {
+    suspend fun activate(scene: Scene, durationMinutes: Int = scene.defaultDurationMinutes, resumePrevious: Boolean = false): SceneExecutionResult {
 
         // Defensive precondition gate — covers automation rules and races
         // where UI state lagged behind reality. UI normally disables the entry
@@ -214,6 +216,10 @@ class SceneExecutor(
         //   non-duration actions. Calling cancelUniqueWork on the running worker would cancel our
         //   own coroutine scope, so we just clear the state. REPLACE policy on the new
         //   scheduleExpiryWorker handles any leftover work.
+        // Read before the wind-down below clears it. Only one level is kept: a resumed scene does not
+        // itself resume the scene it replaced earlier.
+        val replaced = activeSceneManager.getActiveState()
+            ?.takeIf { resumePrevious && !activeSceneManager.isExpired() && it.scene.id != scene.id }
         if (activeSceneManager.isActive()) {
             val previouslyExpired = activeSceneManager.isExpired()
             if (!previouslyExpired) {
@@ -250,7 +256,9 @@ class SceneExecutor(
             activatedAt = now,
             durationMs = durationMs,
             priorSmb = priorSmb,
-            scopedRecords = scopedRecords
+            scopedRecords = scopedRecords,
+            resumeSceneId = replaced?.scene?.id,
+            resumeEndsAt = replaced?.endsAt
         )
         activeSceneManager.setActive(activeState)
 

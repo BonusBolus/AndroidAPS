@@ -1,6 +1,8 @@
 package app.aaps.implementation.scenes
 
+import app.aaps.core.data.model.Scene
 import app.aaps.core.data.model.SceneEndAction
+import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.configuration.Config
@@ -80,22 +82,47 @@ class SceneExpiryRunner(
         // If a previous run already expired this scene (e.g. it asked to be retried from the init gate
         // above), skip — re-running onExpiry could double-activate a chained scene.
         if (activeSceneManager.isExpired()) return WorkOutcome.Skipped("scene already expired")
+        // A late run for a scene that has ended already must not end the scene started after it
+        // (a chained or resumed one), which is not due yet.
+        if (activeState.scene.name != sceneName) return WorkOutcome.Skipped("another scene is active")
 
         val endAction = activeState.scene.endAction
         sceneExecutor.onExpiry()
 
         // A plain end says everything it has to say on the banner, which stays until the user closes
         // it, so it gets no notification of its own.
-        if (endAction is SceneEndAction.ChainScene) runChain(sceneName, endAction.sceneId)
+        // A chain the user set on the scene wins over resuming the scene it replaced.
+        val resumeId = activeState.resumeSceneId
+        when {
+            endAction is SceneEndAction.ChainScene -> runChain(sceneName, endAction.sceneId)
+            resumeId != null                       -> runResume(sceneName, resumeId, activeState.resumeEndsAt)
+        }
 
         return WorkOutcome.Success
     }
 
     private suspend fun runChain(endedName: String, targetId: String) {
+        val target = startableOrSkip(targetId) ?: return
+        startFollowUp(endedName, target, target.defaultDurationMinutes)
+    }
+
+    /**
+     * Starts the replaced scene again with all its actions, for the time it had left. Rounded down to
+     * whole minutes, so it never runs past its original end. Nothing to do if that end has passed.
+     */
+    private suspend fun runResume(endedName: String, targetId: String, endsAt: Long?) {
+        val minutesLeft = if (endsAt == null) 0 else ((endsAt - dateUtil.now()) / T.mins(1).msecs()).toInt()
+        if (endsAt != null && minutesLeft < 1) return
+        val target = startableOrSkip(targetId) ?: return
+        startFollowUp(endedName, target, minutesLeft)
+    }
+
+    /** The scene to start after the ended one, or null when it cannot start (the reason is kept for the banner). */
+    private suspend fun startableOrSkip(targetId: String): Scene? {
         val target = sceneRepository.getScene(targetId)
         if (target == null) {
             keepSkipReason(rh.gs(CoreUiStrings.scene_chain_skipped_deleted))
-            return
+            return null
         }
 
         val loopSuspended = loop.runningMode().pausesLoopExecution()
@@ -114,10 +141,14 @@ class SceneExpiryRunner(
 
         if (skipReason != null) {
             keepSkipReason(skipReason)
-            return
+            return null
         }
+        return target
+    }
 
-        val result = sceneExecutor.activate(target)
+    /** [durationMinutes] 0 = no end. */
+    private suspend fun startFollowUp(endedName: String, target: Scene, durationMinutes: Int) {
+        val result = sceneExecutor.activate(target, durationMinutes)
 
         // A follow-up that started is its own banner now, so nothing has to be said about it.
         if (!result.success) {

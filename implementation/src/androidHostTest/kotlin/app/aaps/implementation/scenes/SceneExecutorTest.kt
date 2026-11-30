@@ -169,6 +169,35 @@ class SceneExecutorTest : TestBaseWithProfile() {
         assertThat(expiryScheduler.scheduled).isEmpty()
     }
 
+    private fun replacing(resumePrevious: Boolean): ActiveSceneState {
+        val running = ActiveSceneState(
+            scene = Scene(id = "run", name = "Running", actions = listOf(SceneAction.SmbToggle(enabled = true))),
+            activatedAt = now - 60_000, durationMs = T.mins(120).msecs()
+        )
+        whenever(activeSceneManager.isActive()).thenReturn(true)
+        whenever(activeSceneManager.isExpired()).thenReturn(false)
+        whenever(activeSceneManager.getActiveState()).thenReturn(running)
+        runBlocking { sut.activate(smbScene, durationMinutes = 30, resumePrevious = resumePrevious) }
+        val captor = argumentCaptor<ActiveSceneState>()
+        verify(activeSceneManager).setActive(captor.capture())
+        return captor.firstValue
+    }
+
+    // The replaced scene and its original end are kept, so it can start again when this one ends.
+    @Test fun `a scene that resumes keeps the scene it replaced and its end`() {
+        val state = replacing(resumePrevious = true)
+
+        assertThat(state.resumeSceneId).isEqualTo("run")
+        assertThat(state.resumeEndsAt).isEqualTo(now - 60_000 + T.mins(120).msecs())
+    }
+
+    @Test fun `a plain replace keeps nothing to resume`() {
+        val state = replacing(resumePrevious = false)
+
+        assertThat(state.resumeSceneId).isNull()
+        assertThat(state.resumeEndsAt).isNull()
+    }
+
     // The confirmation says what the scene sets in motion, so a follow-up is named before the user confirms.
     @Test fun `prepare names the follow-up scene in the confirmation`() = runBlocking {
         whenever(sceneChainResolver.resolveCatalogChainTarget(smbScene)).thenReturn(Scene(id = "s3", name = "Cooldown"))

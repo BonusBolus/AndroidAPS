@@ -1,6 +1,7 @@
 package app.aaps.implementation.scenes
 
 import app.aaps.core.data.model.ActiveSceneState
+import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.Scene
 import app.aaps.core.data.model.SceneEndAction
 import app.aaps.core.interfaces.aps.Loop
@@ -17,6 +18,7 @@ import org.mockito.Mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
@@ -134,6 +136,107 @@ class SceneExpiryRunnerTest : TestBaseWithProfile() {
         // The follow-up is gone. That goes on the banner, not into a second thing to confirm.
         verify(activeSceneManager).setChainSkipReason(baseText.gs(CoreUiStrings.scene_chain_skipped_deleted))
         verifyNoInteractions(notificationManager)
+    }
+
+    /** A replacing scene that should start [resumeId] again when it ends. */
+    private fun resumingState(action: SceneEndAction, resumeId: String, resumeEndsAt: Long?): ActiveSceneState {
+        val scene: Scene = mock {
+            on { name } doReturn "MyScene"
+            on { id } doReturn "s1"
+            on { endAction } doReturn action
+        }
+        return ActiveSceneState(scene = scene, activatedAt = now - 60_000, durationMs = 30_000, resumeSceneId = resumeId, resumeEndsAt = resumeEndsAt)
+    }
+
+    private suspend fun readyToStart(): Scene {
+        val prev: Scene = mock {
+            on { name } doReturn "Prev"
+            on { isEnabled } doReturn true
+        }
+        whenever(sceneRepository.getScene("prev")).thenReturn(prev)
+        whenever(loop.runningMode()).thenReturn(RM.Mode.CLOSED_LOOP)
+        whenever(profileFunction.getProfile()).thenReturn(effectiveProfile)
+        whenever(sceneExecutor.activate(any(), any(), any())).thenReturn(SceneExecutionResult(success = true))
+        return prev
+    }
+
+    @Test
+    fun `the replaced scene starts again for the time it had left`() = runTest {
+        val state = resumingState(SceneEndAction.Notification, "prev", now + 90 * 60_000L + 30_000L)
+        whenever(activeSceneManager.getActiveState()).thenReturn(state)
+        whenever(activeSceneManager.isExpired()).thenReturn(false)
+        val prev = readyToStart()
+
+        runner().run("MyScene")
+
+        verify(sceneExecutor).onExpiry()
+        // Rounded down, so it never runs past its original end. Not resumed a second level.
+        verify(sceneExecutor).activate(eq(prev), eq(90), eq(false))
+    }
+
+    @Test
+    fun `a replaced scene with no end starts again with no end`() = runTest {
+        val state = resumingState(SceneEndAction.Notification, "prev", null)
+        whenever(activeSceneManager.getActiveState()).thenReturn(state)
+        whenever(activeSceneManager.isExpired()).thenReturn(false)
+        val prev = readyToStart()
+
+        runner().run("MyScene")
+
+        verify(sceneExecutor).activate(eq(prev), eq(0), eq(false))
+    }
+
+    @Test
+    fun `a replaced scene whose end has passed is not started again`() = runTest {
+        val state = resumingState(SceneEndAction.Notification, "prev", now + 30_000L)
+        whenever(activeSceneManager.getActiveState()).thenReturn(state)
+        whenever(activeSceneManager.isExpired()).thenReturn(false)
+
+        runner().run("MyScene")
+
+        verify(sceneExecutor).onExpiry()
+        verify(sceneRepository, never()).getScene(any())
+        verify(sceneExecutor, never()).activate(any(), any(), any())
+    }
+
+    @Test
+    fun `a replaced scene is not started while the loop is paused`() = runTest {
+        val state = resumingState(SceneEndAction.Notification, "prev", null)
+        whenever(activeSceneManager.getActiveState()).thenReturn(state)
+        whenever(activeSceneManager.isExpired()).thenReturn(false)
+        readyToStart()
+        whenever(loop.runningMode()).thenReturn(RM.Mode.DISCONNECTED_PUMP)
+
+        runner().run("MyScene")
+
+        verify(sceneExecutor, never()).activate(any(), any(), any())
+        verify(activeSceneManager).setChainSkipReason(any())
+    }
+
+    // The loop check ended the scene and resumed another one. The scene's own late run must not end that one.
+    @Test
+    fun `a late run for another scene does not end the active one`() = runTest {
+        val state = stateWithEndAction(SceneEndAction.Notification)
+        whenever(activeSceneManager.getActiveState()).thenReturn(state)
+        whenever(activeSceneManager.isExpired()).thenReturn(false)
+
+        val outcome = runner().run("OtherScene")
+
+        assertThat(outcome).isInstanceOf(WorkOutcome.Skipped::class.java)
+        verify(sceneExecutor, never()).onExpiry()
+    }
+
+    @Test
+    fun `a chain set on the scene wins over resuming`() = runTest {
+        val state = resumingState(SceneEndAction.ChainScene("target"), "prev", null)
+        whenever(activeSceneManager.getActiveState()).thenReturn(state)
+        whenever(activeSceneManager.isExpired()).thenReturn(false)
+        whenever(sceneRepository.getScene("target")).thenReturn(null)
+
+        runner().run("MyScene")
+
+        verify(sceneRepository).getScene("target")
+        verify(sceneRepository, never()).getScene("prev")
     }
 
     /**
