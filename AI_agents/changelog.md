@@ -23,3 +23,8 @@
 - SMB chip dialog: the "SMB disabled due to high temptarget" line from the algorithm now shows the value rounded to
   whole mg/dL and also in the user's glucose unit (UI only, the algorithm is not changed). Tests: SmbStatusTest,
   MainViewModelTest.
+- SMB chip dialog: has the "Enable SMB" switch. It writes the same preference as the switch in the OpenAPS SMB and
+  AutoISF settings, after the same settings password. Only shown where that switch is shown and has an effect:
+  a build with a loop (not a client or pump control), not in simple mode, and only with OpenAPS SMB or AutoISF.
+  Constraints still apply as before. Tests: MainViewModelTest, SmbInfoDialogTest.
+- BG circle: 4 dp lower and 6 dp more to the left, so the trend arrows do not touch the loop/SMB chips and the IOB chip.

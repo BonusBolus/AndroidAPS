@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -105,7 +107,12 @@ fun OverviewLoopAndBgColumn(
             bgInfo = bgInfo,
             timeAgoText = timeAgoText,
             size = circleSize,
-            showTimeAgo = showTimeAgo
+            showTimeAgo = showTimeAgo,
+            // The trend triangles reach past the ring: down, so an up arrow clears the loop and SMB chips, and
+            // left (into the row padding), so a flat arrow clears the IOB chip. No arrow points left.
+            modifier = Modifier
+                .padding(top = AapsSpacing.small)
+                .offset(x = -(AapsSpacing.small + AapsSpacing.extraSmall))
         )
     }
 }
