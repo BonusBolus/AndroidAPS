@@ -11,15 +11,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,12 +36,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,9 +63,12 @@ import app.aaps.core.ui.compose.dialogs.OkDialog
 import app.aaps.core.ui.compose.dialogs.ThreeButtonDialog
 import app.aaps.core.ui.compose.metroViewModel
 import app.aaps.core.ui.compose.navigation.label
+import app.aaps.core.ui.compose.reorderActions
 import app.aaps.core.ui.compose.rowAction
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.core.ui.compose.stringResourceOrNull
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 /**
  * The scenes, to start, stop and change.
@@ -89,6 +98,15 @@ fun SceneListScreen(
     val isPlayMode = screenMode == ScreenMode.PLAY
     // Changing scenes is an admin's, like the temp target presets.
     val canDefine = LocalClientRole.current.allows(ClientRole.Admin)
+    // Reordering changes the synced scene list, so it has the same gate as adding a scene.
+    val canReorder = !isPlayMode && masterOfflineBanner == null && canDefine
+    // The order while dragging. It is saved once, when the drag ends, because each save syncs the whole list.
+    var orderedScenes by remember(scenes) { mutableStateOf(scenes) }
+    val lazyListState = rememberLazyListState()
+    val reorderState = rememberReorderableLazyListState(lazyListState) { from, to ->
+        orderedScenes = orderedScenes.toMutableList().apply { add(to.index, removeAt(from.index)) }
+    }
+    val saveOrder = { viewModel.saveOrder(orderedScenes.map { it.id }) }
 
     // Dialog handling
     when (val state = dialogState) {
@@ -193,33 +211,49 @@ fun SceneListScreen(
                 }
             } else {
                 LazyColumn(
+                    state = lazyListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = AapsSpacing.medium, top = AapsSpacing.medium, end = AapsSpacing.medium, bottom = AapsSpacing.fabClearance),
                     verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
                 ) {
-                    items(scenes, key = { it.id }) { scene ->
+                    itemsIndexed(orderedScenes, key = { _, scene -> scene.id }) { index, scene ->
+                        // Dragging is the only way to reorder; a screen reader gets Move up / Move down, which
+                        // move like a drag and then save like the end of one.
+                        val moveActions = reorderActions(index, orderedScenes.lastIndex) { from, to ->
+                            orderedScenes = orderedScenes.toMutableList().apply { add(to, removeAt(from)) }
+                            saveOrder()
+                        }
                         val isActive = activeState?.scene?.id == scene.id
                         val isInvalid = scene.id in invalidSceneIds
                         val subtitle = viewModel.summary(scene)
                         val chainTargetId = (scene.endAction as? SceneEndAction.ChainScene)?.sceneId
                         val chainTargetName = chainTargetId?.let { id -> scenes.firstOrNull { it.id == id }?.name }
-                        SceneCard(
-                            scene = scene,
-                            subtitle = subtitle,
-                            isActive = isActive,
-                            isInvalid = isInvalid,
-                            chainTargetName = chainTargetName,
-                            chainMissing = chainTargetId != null && chainTargetName == null,
-                            activationReason = activationReasons[scene.id],
-                            editLockReason = editLockReasons[scene.id],
-                            masterReachable = masterOfflineBanner == null,
-                            editable = !isPlayMode,
-                            onActivate = { viewModel.requestActivation(scene) },
-                            onDeactivate = { viewModel.requestDeactivation() },
-                            onEdit = { onNavigateToEditor(scene.id) },
-                            onDelete = { viewModel.deleteScene(scene.id) },
-                            onToggleEnabled = { viewModel.toggleEnabled(scene.id) }
-                        )
+                        ReorderableItem(state = reorderState, key = scene.id) { isDragging ->
+                            SceneCard(
+                                scene = scene,
+                                subtitle = subtitle,
+                                isActive = isActive,
+                                isInvalid = isInvalid,
+                                chainTargetName = chainTargetName,
+                                chainMissing = chainTargetId != null && chainTargetName == null,
+                                activationReason = activationReasons[scene.id],
+                                editLockReason = editLockReasons[scene.id],
+                                masterReachable = masterOfflineBanner == null,
+                                editable = !isPlayMode,
+                                onActivate = { viewModel.requestActivation(scene) },
+                                onDeactivate = { viewModel.requestDeactivation() },
+                                onEdit = { onNavigateToEditor(scene.id) },
+                                onDelete = { viewModel.deleteScene(scene.id) },
+                                onToggleEnabled = { viewModel.toggleEnabled(scene.id) },
+                                elevation = if (isDragging) AapsSpacing.medium else AapsSpacing.extraSmall,
+                                reorderEnabled = canReorder,
+                                dragModifier = if (canReorder)
+                                    Modifier
+                                        .draggableHandle(onDragStopped = { saveOrder() })
+                                        .semantics { customActions = moveActions }
+                                else Modifier
+                            )
+                        }
                     }
                 }
             }
@@ -250,7 +284,10 @@ internal fun SceneCard(
     onDeactivate: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    onToggleEnabled: () -> Unit = {}
+    onToggleEnabled: () -> Unit = {},
+    elevation: Dp = AapsSpacing.extraSmall,
+    reorderEnabled: Boolean = false,
+    dragModifier: Modifier = Modifier
 ) {
     val editEnabled = editable && editLockReason == null
     val nameColor = when {
@@ -264,7 +301,10 @@ internal fun SceneCard(
         else      -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = elevation)
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -353,6 +393,9 @@ internal fun SceneCard(
                         IconButton(onClick = onDelete, enabled = editEnabled) {
                             Icon(Icons.Default.Delete, contentDescription = rowAction(CoreUiStrings.delete, scene.name))
                         }
+                    }
+                    IconButton(onClick = {}, modifier = dragModifier, enabled = reorderEnabled) {
+                        Icon(Icons.Default.DragHandle, contentDescription = stringResource(CoreUiStrings.reorder))
                     }
                 }
             }

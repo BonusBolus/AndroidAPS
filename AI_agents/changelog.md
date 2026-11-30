@@ -219,3 +219,7 @@ PR #5553 (Der-Schubi).
   a build with a loop (not a client or pump control), not in simple mode, and only with OpenAPS SMB or AutoISF.
   Constraints still apply as before. Tests: MainViewModelTest, SmbInfoDialogTest.
 - BG circle: 4 dp lower and 6 dp more to the left, so the trend arrows do not touch the loop/SMB chips and the IOB chip.
+
+## UI
+
+- Scenes: reorder scenes with a drag handle, like the automation list. The order is saved when the drag ends and is used everywhere scenes are listed.

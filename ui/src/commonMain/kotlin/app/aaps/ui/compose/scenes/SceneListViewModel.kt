@@ -304,6 +304,16 @@ class SceneListViewModel(
         sceneRepository.deleteScene(sceneId)
     }
 
+    /**
+     * Saves the list in the order of [orderedIds]. Called once when a drag ends, not on every drag step,
+     * because each save syncs the whole scene list. A scene missing from [orderedIds] (added meanwhile) goes last.
+     */
+    fun saveOrder(orderedIds: List<String>) {
+        val scenes = sceneRepository.getScenes()
+        val ordered = scenes.sortedBy { scene -> orderedIds.indexOf(scene.id).let { if (it < 0) Int.MAX_VALUE else it } }
+        if (ordered != scenes) sceneRepository.saveScenes(ordered)
+    }
+
     fun toggleEnabled(sceneId: String) {
         val scene = sceneRepository.getScene(sceneId) ?: return
         sceneRepository.saveScene(scene.copy(isEnabled = !scene.isEnabled))
