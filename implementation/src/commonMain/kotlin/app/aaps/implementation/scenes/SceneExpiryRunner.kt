@@ -108,11 +108,16 @@ class SceneExpiryRunner(
 
     /**
      * Starts the replaced scene again with all its actions, for the time it had left. Rounded down to
-     * whole minutes, so it never runs past its original end. Nothing to do if that end has passed.
+     * whole minutes, so it never runs past its original end. If that end has passed, the replaced
+     * scene's own chain runs instead, because that is what would have happened at its end.
      */
     private suspend fun runResume(endedName: String, targetId: String, endsAt: Long?) {
         val minutesLeft = if (endsAt == null) 0 else ((endsAt - dateUtil.now()) / T.mins(1).msecs()).toInt()
-        if (endsAt != null && minutesLeft < 1) return
+        if (endsAt != null && minutesLeft < 1) {
+            val chain = sceneRepository.getScene(targetId)?.endAction as? SceneEndAction.ChainScene
+            if (chain != null) runChain(endedName, chain.sceneId)
+            return
+        }
         val target = startableOrSkip(targetId) ?: return
         startFollowUp(endedName, target, minutesLeft)
     }

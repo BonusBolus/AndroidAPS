@@ -195,8 +195,30 @@ class SceneExpiryRunnerTest : TestBaseWithProfile() {
         runner().run("MyScene")
 
         verify(sceneExecutor).onExpiry()
-        verify(sceneRepository, never()).getScene(any())
         verify(sceneExecutor, never()).activate(any(), any(), any())
+    }
+
+    // Its end has passed, so what would have happened at that end happens now: its chain starts.
+    @Test
+    fun `a replaced scene whose end has passed starts its own chain`() = runTest {
+        val state = resumingState(SceneEndAction.Notification, "prev", now + 30_000L)
+        whenever(activeSceneManager.getActiveState()).thenReturn(state)
+        whenever(activeSceneManager.isExpired()).thenReturn(false)
+        val prev: Scene = mock { on { endAction } doReturn SceneEndAction.ChainScene("next") }
+        val next: Scene = mock {
+            on { isEnabled } doReturn true
+            on { defaultDurationMinutes } doReturn 45
+        }
+        whenever(sceneRepository.getScene("prev")).thenReturn(prev)
+        whenever(sceneRepository.getScene("next")).thenReturn(next)
+        whenever(loop.runningMode()).thenReturn(RM.Mode.CLOSED_LOOP)
+        whenever(profileFunction.getProfile()).thenReturn(effectiveProfile)
+        whenever(sceneExecutor.activate(any(), any(), any())).thenReturn(SceneExecutionResult(success = true))
+
+        runner().run("MyScene")
+
+        verify(sceneExecutor).activate(eq(next), eq(45), eq(false))
+        verify(sceneExecutor, never()).activate(eq(prev), any(), any())
     }
 
     @Test

@@ -13,6 +13,7 @@ Changes
 - Run Scene guard "Replace another scene, resume it when this scene ends" (2026-11-30): the replaced
   scene is started again with all its actions (TT, profile %, SMB) for the time it had left, when the new
   scene ends on its timer. A chain on the new scene wins. A manual end does not resume. One level only.
+  If the replaced scene's end has already passed, its own chain starts instead.
 - SceneAutomationApi: new activeSceneId(), runSceneThenResumePrevious().
 - Tests: ActionRunSceneTest, TriggerSceneActiveTest, SceneAutomationApiImplTest updated;
   ActionStopSceneTest added.
