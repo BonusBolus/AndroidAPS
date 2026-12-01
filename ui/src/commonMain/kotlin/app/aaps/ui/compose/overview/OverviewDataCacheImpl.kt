@@ -29,6 +29,7 @@ import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.nsclient.ProcessedDeviceStatusData
+import app.aaps.core.interfaces.overview.TherapyEventLooks
 import app.aaps.core.interfaces.overview.graph.AapsClientLevel
 import app.aaps.core.interfaces.overview.graph.AapsClientStatusData
 import app.aaps.core.interfaces.overview.graph.AapsClientStatusItem
@@ -193,6 +194,7 @@ class OverviewDataCacheImpl(
     private val translator: Translator,
     private val rh: TextResolver,
     private val uiRestart: UiRestart,
+    private val therapyEventLooks: TherapyEventLooks,
     fabricPrivacy: FabricPrivacy,
     @Assisted val signals: CalculationSignals,
     @Assisted val observeDatabase: Boolean
@@ -959,9 +961,10 @@ class OverviewDataCacheImpl(
                 }
         } else emptyList()
 
-        // Therapy events
+        // Therapy events, without the ones a rule asked to keep off the belt (they still go to Nightscout)
+        val hiddenFromBelt = therapyEventLooks.hiddenFromBelt()
         val therapyEventPoints = persistenceLayer.getTherapyEventDataFromToTime(fromTime - T.hours(6).msecs(), toTime)
-            .filter { te -> endOf(te.timestamp, te.duration) >= fromTime && te.timestamp <= toTime }
+            .filter { te -> endOf(te.timestamp, te.duration) >= fromTime && te.timestamp <= toTime && te.timestamp !in hiddenFromBelt }
             .map { te ->
                 val teType = when {
                     te.type == TE.Type.NS_MBG                -> TherapyEventType.MBG

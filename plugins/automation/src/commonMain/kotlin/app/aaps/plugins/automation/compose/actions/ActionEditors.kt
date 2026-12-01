@@ -12,6 +12,7 @@ import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.Scene
 import app.aaps.core.ui.CoreUiStrings
+import app.aaps.core.ui.compose.LabeledSwitch
 import app.aaps.core.ui.compose.NumberInputRow
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.plugins.automation.AutomationStrings
@@ -150,6 +151,11 @@ fun ActionCarePortalEventEditor(a: ActionCarePortalEvent, tick: Int = 0, onChang
         value = a.note.value,
         onValueChange = { a.note.value = it; onChange() },
         label = stringResource(CoreUiStrings.notes_label)
+    )
+    LabeledSwitch(
+        label = stringResource(AutomationStrings.show_on_treatment_belt),
+        checked = a.showOnBelt,
+        onCheckedChange = { a.showOnBelt = it; onChange() }
     )
 }
 

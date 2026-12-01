@@ -154,6 +154,7 @@
     <string name="changeSmbState">Enable/Disable/Flip SMB</string>
     <string name="changeSmbTo">Change SMB to %1$s</string>
     <string name="newSmbMode">New SMB mode:</string>
+    <string name="show_on_treatment_belt" comment="Switch in the automation careportal action. Off: the note is not drawn in the treatment bar above the BG graph, but it is still saved and sent to Nightscout.">Show in treatment bar</string>
     <string name="on">ON</string>
     <string name="off">OFF</string>
 

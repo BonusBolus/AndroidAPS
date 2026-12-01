@@ -36,7 +36,7 @@ class AutomationStateHolderTest : TestBase() {
         val actionFactory = ActionFactory(
             triggerDeps, aapsLogger, rh, pumpEnactResultProvider, mock(), dateUtil, mock(), mock(), mock(),
             profileFunction, mock(), mock(), mock(), mock(), mock(), preferences, mock(), mock(), mock(), mock(),
-            mock(), mock(), mock()
+            mock(), mock(), mock(), mock()
         )
         AutomationEventFactory(aapsLogger, dateUtil, actionFactory, TriggerFactory(triggerDeps, mock(), mock(), mock()), triggerDeps)
     }
@@ -46,7 +46,7 @@ class AutomationStateHolderTest : TestBase() {
     fun changingAnActionInItsEditorUpdatesItsCard() {
         val holder = AutomationStateHolder(plugin = mock(), rxBus = mock(), aapsLogger = aapsLogger, automationEventFactory = eventFactory)
         holder.openNew()
-        val careportal = ActionCarePortalEvent(aapsLogger, rh, pumpEnactResultProvider, mock(), profileFunction, dateUtil, mock())
+        val careportal = ActionCarePortalEvent(aapsLogger, rh, pumpEnactResultProvider, mock(), profileFunction, dateUtil, mock(), mock())
         holder.addAction(careportal)
         assertThat(holder.editState.value.actions.single().elementType).isEqualTo(ElementType.NOTE)
 

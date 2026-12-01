@@ -75,6 +75,9 @@ enum class StringNonKey(
     QuickLaunchActions(key = "quick_launch_actions", defaultValue = "[{\"type\":\"wizard\"},{\"type\":\"quick_launch_config\"}]"),
     InsulinConfiguration("insulin_configuration", "{}", sync = SyncSpec(SyncChannel.Cold, SyncDirection.Bidirectional)),
     ComposeGraphConfig("compose_graphconfig", ""),
+    // How the treatment belt shows a therapy event (for now: hidden or not), by event timestamp, see TherapyEventLooks.
+    // On this phone only: the event itself goes to Nightscout as usual.
+    TherapyEventLooks(key = "therapy_event_looks", defaultValue = "{}"),
     // The tab the Statistics screen opens on: the last one used (per-device UI state, not a user-facing preference)
     StatsTab(key = "stats_tab", defaultValue = "", exportable = false),
     // The last searches made in the overview search bar, newest first, as a JSON array of strings.
