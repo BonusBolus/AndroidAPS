@@ -1,13 +1,18 @@
 package app.aaps.ui.compose.overview.chips
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -41,7 +46,11 @@ import app.aaps.core.ui.compose.stringResourceOrNull
 fun TbrChip(
     state: TbrState,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The TBR as a share of the profile basal, e.g. "140%". Empty with no TBR: then only the icon. */
+    text: String = "",
+    /** Share of the TBR's time that has passed, 0 with no end. Drawn as a bar, like the TT chip. */
+    progress: Float = 0f
 ) {
     val iconColor = AapsTheme.elementColors.tempBasal
     val containerColor = iconColor.copy(alpha = 0.2f)
@@ -52,8 +61,8 @@ fun TbrChip(
     // (same guard IobChip uses).
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         // Whether a temp basal is running, and which way it goes, was carried ONLY by which of the
-        // three icons was drawn - this chip has no text at all. So it announced "Temp basal" in
-        // every state and a blind user could not tell a running temp basal from none.
+        // three icons was drawn. So it announced "Temp basal" in every state and a blind user could
+        // not tell a running temp basal from none.
         val tbrState = stringResource(state.toDescription())
         Surface(
             onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onClick() },
@@ -63,16 +72,41 @@ fun TbrChip(
                 .height(AapsSpacing.chipHeight * LocalAapsScale.current)
                 .semantics { stateDescription = tbrState }
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = AapsSpacing.medium)
-            ) {
-                Icon(
-                    imageVector = state.toIcon(),
-                    contentDescription = stringResourceOrNull(ElementType.TEMP_BASAL.label()),
-                    tint = iconColor,
-                    modifier = Modifier.size(AapsSpacing.chipIconSize)
-                )
+            // Centred, so the chip can be content width or take the width its row gives it
+            Box(contentAlignment = Alignment.Center) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = AapsSpacing.medium)
+                ) {
+                    Icon(
+                        imageVector = state.toIcon(),
+                        contentDescription = stringResourceOrNull(ElementType.TEMP_BASAL.label()),
+                        tint = iconColor,
+                        modifier = Modifier.size(AapsSpacing.chipIconSize)
+                    )
+                    if (text.isNotEmpty()) {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = AapsSpacing.chipIconGap)
+                        )
+                    }
+                }
+                if (progress > 0f) {
+                    // matchParentSize: the bar follows the chip's width and does not widen it
+                    Box(modifier = Modifier.matchParentSize(), contentAlignment = Alignment.BottomCenter) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(AapsSpacing.chipProgressHeight),
+                            color = iconColor,
+                            trackColor = iconColor.copy(alpha = 0.3f)
+                        )
+                    }
+                }
             }
         }
     }

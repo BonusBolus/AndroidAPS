@@ -23,9 +23,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import app.aaps.core.data.model.TrendArrow
 import app.aaps.core.interfaces.overview.graph.BgInfoData
 import app.aaps.core.interfaces.overview.graph.BgRange
@@ -51,6 +53,10 @@ import kotlin.math.sqrt
  *   [LocalAapsScale] so the circle grows on tablets to match scaled typography. Pass an explicit
  *   value only if you want to override the tablet-aware default.
  * @param showTimeAgo Whether to render the small "time ago" line below the BG value.
+ * @param updateProgress How far the calculation after this reading has got, 0 to 1, or 0 when nothing
+ *   is being calculated. While it runs, a thin neutral ring inside the BG ring grows clockwise from the
+ *   top: it tells when IOB, COB and the predictions catch up with this reading. Inside, not outside,
+ *   where the trend triangles are; neutral, not in the BG colour, so it is not read as range or trend.
  *
  * @see BgInfoSectionInRangePreview
  * @see BgInfoSectionHighPreview
@@ -63,7 +69,8 @@ fun BgInfoSection(
     timeAgoText: String,
     modifier: Modifier = Modifier,
     size: Dp = AapsSpacing.bgCircleSize * LocalAapsScale.current,
-    showTimeAgo: Boolean = true
+    showTimeAgo: Boolean = true,
+    updateProgress: Float = 0f
 ) {
     if (bgInfo == null) {
         // Show placeholder when no data
@@ -83,6 +90,9 @@ fun BgInfoSection(
     val bgColor = bgInfo.bgRange.toColor()
     val ringColor = bgColor.copy(alpha = 0.3f)
     val ringStrokeWidth = AapsSpacing.bgRingStrokeWidth * LocalAapsScale.current
+    val progressStrokeWidth = UPDATE_RING_WIDTH * LocalAapsScale.current
+    val progressGap = UPDATE_RING_GAP * LocalAapsScale.current
+    val progressColor = MaterialTheme.colorScheme.onSurfaceVariant
 
     // High/low is the colour and an old reading is struck through, so the description says both.
     val a11yDescription = bgSpokenDescription(
@@ -172,6 +182,21 @@ fun BgInfoSection(
                     }
                 }
             }
+
+            // Update progress: a thin ring inside the BG ring, growing clockwise from the top
+            if (updateProgress > 0f) {
+                val inset = strokeWidth + progressGap.toPx() + progressStrokeWidth.toPx() / 2
+                val diameter = size.toPx() - 2 * inset
+                drawArc(
+                    color = progressColor,
+                    startAngle = -90f,
+                    sweepAngle = 360f * updateProgress.coerceAtMost(1f),
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = Size(diameter, diameter),
+                    style = Stroke(width = progressStrokeWidth.toPx(), cap = StrokeCap.Round)
+                )
+            }
         }
 
         // The text was sized for the default ring. A smaller ring (the phone overview) gets smaller text, so the
@@ -180,12 +205,13 @@ fun BgInfoSection(
         // Center content: delta on top, BG value, time ago below
         LinesInsideRing(
             circleSize = size,
-            ringStrokeWidth = ringStrokeWidth,
+            ringStrokeWidth = ringStrokeWidth + progressGap + progressStrokeWidth,
             delta = {
                 bgInfo.deltaText?.let { delta ->
                     Text(
                         text = delta,
-                        style = AapsTheme.typography.bgSecondary.scaled(textScale),
+                        // Left to right also in a right-to-left language, or "+0.4" shows as "0.4+"
+                        style = AapsTheme.typography.bgSecondary.scaled(textScale).copy(textDirection = TextDirection.Ltr),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -348,3 +374,8 @@ internal fun TrendArrow.toArcIndicator(): ArcIndicator? {
 /** The style with its font size and line height times [factor]. */
 private fun TextStyle.scaled(factor: Float): TextStyle =
     if (factor == 1f) this else copy(fontSize = fontSize * factor, lineHeight = lineHeight * factor)
+/** Width of the update progress ring inside the BG ring. */
+private val UPDATE_RING_WIDTH = 2.dp
+
+/** Space between the BG ring and the update progress ring, so the two read as separate things. */
+private val UPDATE_RING_GAP = 2.dp

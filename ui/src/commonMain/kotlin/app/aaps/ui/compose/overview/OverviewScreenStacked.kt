@@ -57,6 +57,8 @@ fun OverviewScreenStacked(
     runningModeProgress: Float,
     runningModeSceneManaged: Boolean = false,
     tbrState: TbrState,
+    tbrText: String = "",
+    tbrProgress: Float = 0f,
     smbEnabled: Boolean,
     smbMaxMinutes: Int = 0,
     isSimpleMode: Boolean,
@@ -82,6 +84,10 @@ fun OverviewScreenStacked(
     eatReminderBanner: @Composable () -> Unit = {},
     /** Height of the bars drawn over the content in preview mode (a short window, e.g. split screen); added to the end space. */
     overlaidBarsHeight: Dp = 0.dp,
+    /** Progress of the IOB / graph calculation, 100 when done. Shown as a thin ring inside the BG ring. */
+    calcProgress: Int = 100,
+    /** Not used in this layout: the top bar here shows on a pull at the top, see [onScrollAtTopChange]. */
+    @Suppress("UNUSED_PARAMETER") onCompactMenuClick: (() -> Unit)? = null,
     onScrollAtTopChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -126,6 +132,7 @@ fun OverviewScreenStacked(
                 bgInfo = bgInfoState.bgInfo,
                 timeAgoText = bgInfoState.timeAgoText,
                 circleSize = AapsSpacing.bgCircleSizeCompact * LocalAapsScale.current,
+                updateProgress = if (calcProgress in 1..99) calcProgress / 100f else 0f,
                 loopSmbRow = {
                     OverviewLoopSmbRow(
                         runningMode = runningMode,
@@ -155,6 +162,8 @@ fun OverviewScreenStacked(
                 tempTargetReason = tempTargetReason,
                 tempTargetSceneManaged = tempTargetSceneManaged,
                 tbrState = tbrState,
+                tbrText = tbrText,
+                tbrProgress = tbrProgress,
                 iobUiState = iobUiState,
                 cobUiState = cobUiState,
                 sensitivityUiState = sensitivityUiState,
@@ -165,6 +174,20 @@ fun OverviewScreenStacked(
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = AapsSpacing.small)
+            )
+        }
+
+        // On a client, the client status card comes before the status lights
+        if (config.AAPSCLIENT) {
+            val nsClientStatus by graphViewModel.nsClientStatusFlow.collectAsStateWithLifecycle()
+            val flavorTint = when {
+                config.AAPSCLIENT3 -> AapsTheme.generalColors.flavorClient3Tint
+                config.AAPSCLIENT2 -> AapsTheme.generalColors.flavorClient2Tint
+                else               -> AapsTheme.generalColors.flavorClient1Tint
+            }
+            AapsClientStatusCard(
+                statusData = nsClientStatus,
+                flavorTint = flavorTint
             )
         }
 
@@ -181,19 +204,6 @@ fun OverviewScreenStacked(
             expanded = statusExpanded,
             onExpandedChange = { statusExpanded = it }
         )
-
-        if (config.AAPSCLIENT) {
-            val nsClientStatus by graphViewModel.nsClientStatusFlow.collectAsStateWithLifecycle()
-            val flavorTint = when {
-                config.AAPSCLIENT3 -> AapsTheme.generalColors.flavorClient3Tint
-                config.AAPSCLIENT2 -> AapsTheme.generalColors.flavorClient2Tint
-                else               -> AapsTheme.generalColors.flavorClient1Tint
-            }
-            AapsClientStatusCard(
-                statusData = nsClientStatus,
-                flavorTint = flavorTint
-            )
-        }
 
         GraphsSection(
             graphViewModel = graphViewModel, isSimpleMode = isSimpleMode, iobText = iobUiState.text, cobText = cobUiState.text,

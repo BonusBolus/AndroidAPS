@@ -35,6 +35,7 @@ import app.aaps.ui.compose.stats.TIGHT_HIGH_MGDL
 import app.aaps.ui.compose.stats.TIGHT_LOW_MGDL
 import app.aaps.ui.compose.stats.TirBarCompose
 import app.aaps.ui.compose.stats.calculateAgpTirBreakdown
+import app.aaps.core.data.time.SystemTimeZone
 import app.aaps.core.interfaces.utils.MidnightTime
 
 @Composable
@@ -112,7 +113,7 @@ internal fun calculateTir(
     val end = minOf(range.second, nowTimestamp)
     if (end <= range.first) return null
     val start = when (mode) {
-        TirGraphMode.DAY -> MidnightTime.calc(end - 1L)
+        TirGraphMode.DAY -> MidnightTime.before(end - 1L, SystemTimeZone.current())
         TirGraphMode.HOURS_24 -> end - 24L * 60L * 60L * 1000L
     }
     val values = readings

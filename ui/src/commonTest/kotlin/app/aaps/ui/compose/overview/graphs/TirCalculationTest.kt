@@ -5,6 +5,7 @@ import app.aaps.core.interfaces.overview.graph.BgRange
 import app.aaps.core.interfaces.overview.graph.BgType
 import app.aaps.core.interfaces.overview.graph.TirGraphMode
 import app.aaps.core.interfaces.utils.MidnightTime
+import kotlinx.datetime.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -13,7 +14,7 @@ import kotlin.test.assertNull
 class TirCalculationTest {
 
     private val hour = 60L * 60L * 1000L
-    private val now = MidnightTime.calc(1_700_000_000_000L) + 10 * hour
+    private val now = MidnightTime.before(1_700_000_000_000L, TimeZone.currentSystemDefault()) + 10 * hour
 
     private fun reading(timestamp: Long, value: Double) = BgDataPoint(timestamp, value, BgRange.IN_RANGE, BgType.REGULAR)
 
@@ -23,7 +24,7 @@ class TirCalculationTest {
     @Test
     fun dayStartsAtMidnight() {
         // One reading before midnight (high), one after (in range)
-        val readings = listOf(reading(MidnightTime.calc(now) - hour, 250.0), reading(MidnightTime.calc(now) + hour, 100.0))
+        val readings = listOf(reading(MidnightTime.before(now, TimeZone.currentSystemDefault()) - hour, 250.0), reading(MidnightTime.before(now, TimeZone.currentSystemDefault()) + hour, 100.0))
         val result = tir(readings, TirGraphMode.DAY)!!
         assertEquals(100.0, result.inRange)
         assertEquals(0.0, result.high)

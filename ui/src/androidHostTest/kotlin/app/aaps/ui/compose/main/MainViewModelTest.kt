@@ -19,11 +19,9 @@ import app.aaps.core.interfaces.clientcontrol.ActionProgress
 import app.aaps.core.interfaces.clientcontrol.ClientControlActionDispatcher
 import app.aaps.core.interfaces.clientcontrol.FailureReason
 import app.aaps.core.interfaces.configuration.Config
-import app.aaps.core.interfaces.configuration.InitProgress
 import app.aaps.core.interfaces.constraints.Constraint
 import app.aaps.core.interfaces.constraints.ConstraintsChecker
 import app.aaps.core.interfaces.db.PersistenceLayer
-import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.overview.graph.OverviewDataCache
@@ -107,7 +105,6 @@ internal class MainViewModelTest {
     @Mock private lateinit var rh: ResourceHelper
     @Mock private lateinit var dateUtil: DateUtil
     @Mock private lateinit var overviewDataCache: OverviewDataCache
-    @Mock private lateinit var iobCobCalculator: IobCobCalculator
     @Mock private lateinit var profileFunction: ProfileFunction
     @Mock private lateinit var profileUtil: ProfileUtil
     @Mock private lateinit var constraintChecker: ConstraintsChecker
@@ -154,9 +151,8 @@ internal class MainViewModelTest {
         whenever(overviewDataCache.profileFlow).thenReturn(MutableStateFlow<ProfileDisplayData?>(null))
         whenever(overviewDataCache.runningModeFlow).thenReturn(MutableStateFlow<RunningModeDisplayData?>(null))
         whenever(overviewDataCache.tbrFlow).thenReturn(MutableStateFlow<TbrDisplayData?>(null))
+        // Folded into the toolbar's combine: a QuickWizard entry outside its time window is hidden.
         whenever(quickWizard.changes).thenReturn(MutableStateFlow(0))
-        // App init, also folded into chipStateFlow: the QuickWizard items are built once it completes.
-        whenever(config.initProgressFlow).thenReturn(MutableStateFlow(InitProgress(done = true)))
 
         // Active scene state and the scene catalog, read as fields (activeSceneState, sceneExpired.map,
         // activeSceneChainTargetName's combine).
@@ -187,7 +183,7 @@ internal class MainViewModelTest {
     /** The one place the constructor is called, so a test can re-stub a flow and build its own instance. */
     private fun buildSut() = MainViewModel(
         activePlugin, config, urlOpener, preferences, fabricPrivacy, rh, dateUtil,
-        overviewDataCache, iobCobCalculator, profileFunction, profileUtil, constraintChecker, quickWizard,
+        overviewDataCache, profileFunction, profileUtil, constraintChecker, quickWizard,
         automation, persistenceLayer, aapsLogger, quickLaunchResolver, wizardExecutor,
         batchExecutor, uel, loop, protectionCheck, sceneActions, sceneChainTargetResolver,
         sceneStore, activeSceneManager, rxBus, nsClient, visibilityContext,
@@ -229,7 +225,6 @@ internal class MainViewModelTest {
         // unknown, and the chip draws that as a question mark rather than claiming the loop is off.
         assertThat(state.runningMode).isNull()
         assertThat(state.tempTargetState).isEqualTo(TempTargetChipState.None)
-        assertThat(state.quickWizardItems).isEmpty()
     }
 
     @Test

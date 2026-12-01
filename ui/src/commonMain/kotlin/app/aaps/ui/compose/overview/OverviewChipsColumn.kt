@@ -31,7 +31,6 @@ import app.aaps.ui.compose.overview.chips.IobChip
 import app.aaps.ui.compose.overview.chips.IobCobChipsRow
 import app.aaps.ui.compose.overview.chips.IobUiState
 import app.aaps.ui.compose.overview.chips.ProfileChip
-import app.aaps.ui.compose.overview.chips.ReservedChip
 import app.aaps.ui.compose.overview.chips.RunningModeChip
 import app.aaps.ui.compose.overview.chips.SensitivityUiState
 import app.aaps.ui.compose.overview.chips.SmbChip
@@ -95,6 +94,8 @@ fun OverviewLoopAndBgColumn(
     circleSize: Dp,
     loopSmbRow: @Composable () -> Unit,
     showTimeAgo: Boolean = true,
+    /** Progress of the calculation after a new reading, 0..1, 0 = none. Drawn as a ring inside the BG ring. */
+    updateProgress: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -108,6 +109,7 @@ fun OverviewLoopAndBgColumn(
             timeAgoText = timeAgoText,
             size = circleSize,
             showTimeAgo = showTimeAgo,
+            updateProgress = updateProgress,
             // The trend triangles reach past the ring: down, so an up arrow clears the loop and SMB chips, and
             // left (into the row padding), so a flat arrow clears the IOB chip. No arrow points left.
             modifier = Modifier
@@ -120,11 +122,13 @@ fun OverviewLoopAndBgColumn(
 /**
  * The chips beside the BG circle:
  * - profile, over the whole width
- * - temp basal, reserved block, temp target
+ * - temp basal, temp target
  * - IOB, COB
  * - autosens, ISF
  *
- * The reserved block sits right after the temp basal chip. IOB and autosens get the same width, so COB and ISF do too and the last two rows line up.
+ * Temp basal, IOB and autosens get the same width, so temp target, COB and ISF do too and the last three
+ * rows line up. The reserved block (`ReservedChip`) is not shown for now; it goes back after the temp
+ * basal chip when its value comes.
  */
 @Composable
 fun OverviewChipsColumn(
@@ -140,6 +144,8 @@ fun OverviewChipsColumn(
     tempTargetReason: TT.Reason?,
     tempTargetSceneManaged: Boolean = false,
     tbrState: TbrState,
+    tbrText: String = "",
+    tbrProgress: Float = 0f,
     iobUiState: IobUiState,
     cobUiState: CobUiState,
     sensitivityUiState: SensitivityUiState,
@@ -166,18 +172,17 @@ fun OverviewChipsColumn(
             // so this is a view affordance, not a command one (unlike the running-mode / TT chips).
             modifier = Modifier.fillMaxWidth()
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(AapsSpacing.small)
-        ) {
-            TbrChip(
-                state = tbrState,
-                onClick = onTbrChipClick
-            )
-            // Grey placeholder for a value that comes in a later change.
-            ReservedChip()
-            if (tempTargetText.isNotEmpty()) {
+        AlignedChipRows(
+            tbrChip = { width ->
+                TbrChip(
+                    state = tbrState,
+                    text = tbrText,
+                    progress = tbrProgress,
+                    onClick = onTbrChipClick,
+                    modifier = if (width != null) Modifier.width(width) else Modifier
+                )
+            },
+            tempTargetChip = if (tempTargetText.isEmpty()) null else ({ modifier ->
                 TempTargetChip(
                     targetText = tempTargetText,
                     profileTargetText = profileTargetText,
@@ -185,14 +190,12 @@ fun OverviewChipsColumn(
                     state = tempTargetState,
                     progress = tempTargetProgress,
                     reason = tempTargetReason,
-                    modifier = Modifier.weight(1f),
+                    modifier = modifier,
                     onClick = { onNavigate(NavigationRequest.Element(ElementType.TEMP_TARGET_MANAGEMENT)) },
                     sceneManaged = tempTargetSceneManaged,
                     enabled = commandsAllowed && LocalClientRole.current.allows(ElementType.TEMP_TARGET_MANAGEMENT.role)
                 )
-            }
-        }
-        IobCobAndSensitivityRows(
+            }),
             iobUiState = iobUiState,
             cobUiState = cobUiState,
             sensitivityUiState = sensitivityUiState,
@@ -202,24 +205,38 @@ fun OverviewChipsColumn(
 }
 
 /**
- * IOB/COB above autosens/ISF. IOB and autosens both get the width of the wider one, so COB and ISF, which
- * take the rest of their rows, are equally wide as well.
+ * Temp basal/temp target above IOB/COB above autosens/ISF. Temp basal, IOB and autosens all get the width of
+ * the widest of the three, so temp target, COB and ISF, which take the rest of their rows, are equally wide
+ * as well. [tbrChip] gets that width (null while it is only measured); [tempTargetChip] gets the modifier
+ * that gives it the rest of the row.
  */
 @Composable
-private fun IobCobAndSensitivityRows(
+private fun AlignedChipRows(
+    tbrChip: @Composable (width: Dp?) -> Unit,
+    tempTargetChip: (@Composable (modifier: Modifier) -> Unit)?,
     iobUiState: IobUiState,
     cobUiState: CobUiState,
     sensitivityUiState: SensitivityUiState,
     onIobChipClick: () -> Unit
 ) {
     SubcomposeLayout(modifier = Modifier.fillMaxWidth()) { constraints ->
-        // Only measured, never placed: the width each of the two chips needs on one line.
+        // Only measured, never placed: the width each of the three chips needs on one line.
         val leftWidth = subcompose("leftWidth") {
+            tbrChip(null)
             IobChip(state = iobUiState, onClick = {}, showIcon = true)
             AutosensChip(state = sensitivityUiState, onClick = {})
         }.maxOf { it.maxIntrinsicWidth(constraints.maxHeight) }.toDp()
         val rows = subcompose("rows") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AapsSpacing.small)
+                ) {
+                    // Capped at half the row, as IobCobChipsRow caps IOB, so the columns still line up
+                    tbrChip(minOf(leftWidth, ((constraints.maxWidth - AapsSpacing.small.roundToPx()) / 2).coerceAtLeast(0).toDp()))
+                    tempTargetChip?.invoke(Modifier.weight(1f))
+                }
                 IobCobChipsRow(
                     iobUiState = iobUiState,
                     cobUiState = cobUiState,

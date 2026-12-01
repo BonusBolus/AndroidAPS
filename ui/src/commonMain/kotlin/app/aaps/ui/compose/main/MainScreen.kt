@@ -38,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
@@ -108,6 +109,8 @@ fun MainScreen(
     onSearchClear: () -> Unit,
     onSearchActiveChange: (Boolean) -> Unit,
     onSearchResultClick: (SearchIndexEntry) -> Unit,
+    onSearchHistoryClick: (String) -> Unit,
+    onSearchHistoryRemove: (String) -> Unit,
     onSearchPluginToggle: (PluginBase) -> Unit,
     onConfirmSearchPluginSwitch: () -> Unit,
     onDismissSearchPluginSwitch: () -> Unit,
@@ -206,7 +209,9 @@ fun MainScreen(
                 showExit = mainViewModel.showExit
             )
         },
-        gesturesEnabled = true,
+        // Opened only from the menu button. A swipe from the left edge opened it while the user was
+        // dragging a graph to scroll it back in time. A swipe still closes it once it is open.
+        gesturesEnabled = drawerState.isOpen,
         modifier = modifier
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -308,6 +313,8 @@ fun MainScreen(
                         runningModeProgress = uiState.runningModeProgress,
                         runningModeRecordId = uiState.runningModeRecordId,
                         tbrState = uiState.tbrState,
+                        tbrText = uiState.tbrText,
+                        tbrProgress = uiState.tbrProgress,
                         smbEnabled = uiState.smbEnabled,
                         smbMaxMinutes = uiState.smbMaxMinutes,
                         isSimpleMode = uiState.isSimpleMode,
@@ -371,6 +378,10 @@ fun MainScreen(
                             revision = searchUiState.revision,
                             onResultClick = onSearchResultClick,
                             onPluginToggle = onSearchPluginToggle,
+                            query = searchUiState.query,
+                            history = searchUiState.history,
+                            onHistoryClick = onSearchHistoryClick,
+                            onHistoryRemove = onSearchHistoryRemove,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(contentPadding)
@@ -444,6 +455,8 @@ fun MainScreen(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = scaffoldPadding.calculateTopPadding())
+                            // Clipped under the status bar: it slid over the clock while it went away
+                            .clipToBounds()
                     ) {
                         MainTopBar(
                             searchUiState = searchUiState,
@@ -485,8 +498,8 @@ fun MainScreen(
                                 scenesViewModel.refreshState()
                                 showAutomationSheet = true
                             },
-                            // Keep the button visible whenever scenes or automation exist,
-                            // even if an item is currently un-activatable.
+                            // Total drives nav-button visibility (button stays visible whenever
+                            // scenes/automation exist, even if currently un-activatable).
                             automationTotal = automationState.items.size + automationState.sceneItems.size,
                             pumpSetupPlugin = pumpSetupPlugin,
                             bgSetupPlugin = bgSetupPlugin,
