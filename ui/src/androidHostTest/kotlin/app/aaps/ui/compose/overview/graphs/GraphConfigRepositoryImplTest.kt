@@ -135,11 +135,11 @@ class GraphConfigRepositoryImplTest {
     }
 
     @Test
-    fun `heights are clamped to the allowed range`() {
-        val restored = GraphConfigRepositoryImpl.fromJson("""{"version":3,"bgHeight":10,"secondaryGraphs":[{"series":["COB"],"height":100000}]}""")
+    fun `heights below one are clamped and larger heights are kept`() {
+        val restored = GraphConfigRepositoryImpl.fromJson("""{"version":3,"bgHeight":0,"secondaryGraphs":[{"series":["COB"],"height":100000}]}""")
 
-        assertThat(restored.bgHeight).isEqualTo(GraphConfig.DEFAULT_GRAPH_HEIGHT_DP)
-        assertThat(restored.secondaryGraphs.first().height).isEqualTo(GraphConfig.MAX_GRAPH_HEIGHT_DP)
+        assertThat(restored.bgHeight).isEqualTo(GraphConfig.MIN_GRAPH_HEIGHT_DP)
+        assertThat(restored.secondaryGraphs.first().height).isEqualTo(100000)
     }
 
     @Test

@@ -4,6 +4,7 @@ import app.aaps.core.interfaces.concurrent.aapsIoDispatcher
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.overview.graph.GraphConfig
+import app.aaps.core.interfaces.overview.graph.GraphConfig.Companion.MIN_GRAPH_HEIGHT_DP
 import app.aaps.core.interfaces.overview.graph.GraphConfigRepository
 import app.aaps.core.interfaces.overview.graph.SecondaryGraph
 import app.aaps.core.interfaces.overview.graph.SeriesType
@@ -221,10 +222,10 @@ class GraphConfigRepositoryImpl(
         /** The named array, or null when it is absent or is something other than an array. */
         private fun JsonObject.array(key: String): JsonArray? = this[key] as? JsonArray
 
-        /** A stored height, defaulted when absent and always brought inside the allowed range. */
+        /** A stored height, defaulted when absent and kept positive. */
         private fun JsonObject.height(key: String, default: Int = GraphConfig.DEFAULT_GRAPH_HEIGHT_DP): Int =
             ((this[key] as? JsonPrimitive)?.let { runCatching { it.int }.getOrNull() } ?: default)
-                .coerceIn(GraphConfig.DEFAULT_GRAPH_HEIGHT_DP, GraphConfig.MAX_GRAPH_HEIGHT_DP)
+                .coerceAtLeast(MIN_GRAPH_HEIGHT_DP)
 
         /** The series this element names, or null if it is not a name this version knows. */
         private fun JsonElement.seriesTypeOrNull(): SeriesType? =
