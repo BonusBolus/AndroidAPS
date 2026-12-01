@@ -28,6 +28,9 @@
   alcohol, site and device, settings export. The shared element colours of announcement, exercise, note,
   question and site and device changed, so their buttons and dialogs use them too. An exercise without a
   duration now shows as an icon. The unused `careportal` colour is removed.
+- Automation careportal action: a "Show in treatment bar" switch (on by default). Off: the note is not drawn
+  on the treatment belt, but it is still saved and still sent to Nightscout. Kept on this phone only, in the
+  new local `therapy_event_looks` setting (by event time, cleaned after 90 days); no database change.
 - Overview screen: hide the top controls until the content is scrolled back to the top; keep bottom controls visible.
 - Overview screen: hide the top controls after 3 seconds of inactivity and keep them hidden when returning from another screen.
 - Overview screen: show the top search controls when pulling down while already at the top.

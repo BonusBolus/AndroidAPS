@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.skyscreamer.jsonassert.JSONAssert
@@ -33,7 +34,7 @@ class ActionCarePortalEventTest : ActionsTestBase() {
             whenever(persistenceLayer.insertPumpTherapyEventIfNewByTimestamp(anyOrNull(), anyLong(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull()))
                 .thenReturn(PersistenceLayer.TransactionResult())
         }
-        sut = ActionCarePortalEvent(aapsLogger, text, { pumpEnactResultProvider() }, persistenceLayer, profileFunction, dateUtil, glucoseStatusProvider)
+        sut = ActionCarePortalEvent(aapsLogger, text, { pumpEnactResultProvider() }, persistenceLayer, profileFunction, dateUtil, glucoseStatusProvider, therapyEventLooks)
         sut.cpEvent = InputCarePortalMenu()
         sut.cpEvent.value = InputCarePortalMenu.EventType.NOTE
         sut.note = InputString("Asd")
@@ -59,7 +60,7 @@ class ActionCarePortalEventTest : ActionsTestBase() {
 
     @Test fun toJSONTest() {
         JSONAssert.assertEquals(
-            """{"data":{"note":"Asd","cpEvent":"NOTE","durationInMinutes":5},"type":"ActionCarePortalEvent"}""",
+            """{"data":{"note":"Asd","cpEvent":"NOTE","durationInMinutes":5,"showOnBelt":true},"type":"ActionCarePortalEvent"}""",
             sut.toJSON(),
             true,
         )
@@ -87,10 +88,43 @@ class ActionCarePortalEventTest : ActionsTestBase() {
 
     @Test fun cannulaChangeSurvivesJsonRoundTrip() {
         sut.cpEvent.value = InputCarePortalMenu.EventType.CANNULA_CHANGE
-        val restored = ActionCarePortalEvent(aapsLogger, text, { pumpEnactResultProvider() }, persistenceLayer, profileFunction, dateUtil, glucoseStatusProvider)
+        val restored = ActionCarePortalEvent(aapsLogger, text, { pumpEnactResultProvider() }, persistenceLayer, profileFunction, dateUtil, glucoseStatusProvider, therapyEventLooks)
 
         restored.fromJSON(Json.parseToJsonElement(sut.toJSON()).jsonObject["data"].toString())
 
         assertThat(restored.cpEvent.value).isEqualTo(InputCarePortalMenu.EventType.CANNULA_CHANGE)
+    }
+
+    @Test fun aRuleSavedBeforeTheOptionIsShownOnTheBelt() {
+        sut.showOnBelt = false
+        sut.fromJSON("""{"note":"Asd","cpEvent":"NOTE","durationInMinutes":5}""")
+        assertThat(sut.showOnBelt).isTrue()
+    }
+
+    @Test fun hiddenFromTheBeltSurvivesJsonRoundTrip() {
+        sut.showOnBelt = false
+        val restored = ActionCarePortalEvent(aapsLogger, text, { pumpEnactResultProvider() }, persistenceLayer, profileFunction, dateUtil, glucoseStatusProvider, therapyEventLooks)
+
+        restored.fromJSON(Json.parseToJsonElement(sut.toJSON()).jsonObject["data"].toString())
+
+        assertThat(restored.showOnBelt).isFalse()
+    }
+
+    /** Hidden from the belt only: the event is still written, so it still goes to Nightscout. */
+    @Test fun aHiddenNoteIsStillWrittenAndMarkedAtItsOwnTime() = runTest {
+        whenever(dateUtil.now()).thenReturn(1_000L)
+        sut.showOnBelt = false
+
+        assertThat(sut.doAction().success).isTrue()
+
+        verify(therapyEventLooks).hideFromBelt(1_000L)
+        val stored = argumentCaptor<TE>()
+        verify(persistenceLayer).insertPumpTherapyEventIfNewByTimestamp(stored.capture(), anyLong(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
+        assertThat(stored.firstValue.timestamp).isEqualTo(1_000L)
+    }
+
+    @Test fun aShownNoteIsNotMarked() = runTest {
+        sut.doAction()
+        verify(therapyEventLooks, never()).hideFromBelt(anyLong())
     }
 }

@@ -479,6 +479,7 @@ synced_pref_modified_%s|LongComposedKey|false
 synced_sequence_number|MedtrumIntNonKey|true
 tdd_cycle_offset|IntNonKey|true
 temp_target_presets|StringNonKey|true
+therapy_event_looks|StringNonKey|true
 tidepool_allow_roaming|TidepoolBooleanKey|true
 tidepool_auth_state|TidepoolStringNonKey|true
 tidepool_battery|TidepoolBooleanKey|true

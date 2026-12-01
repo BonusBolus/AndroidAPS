@@ -9,6 +9,7 @@ import app.aaps.core.interfaces.iob.GlucoseStatusProvider
 import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.nsclient.ProcessedDeviceStatusData
+import app.aaps.core.interfaces.overview.TherapyEventLooks
 import app.aaps.core.interfaces.overview.graph.GraphConfig
 import app.aaps.core.interfaces.overview.graph.GraphConfigRepository
 import app.aaps.core.interfaces.plugin.ActivePlugin
@@ -85,6 +86,7 @@ internal class OverviewDataCacheRunningModeTest {
             translator = mock<Translator>(),
             rh = mock<TextResolver>(),
             uiRestart = UiRestartImpl(),
+            therapyEventLooks = mock<TherapyEventLooks>(),
             fabricPrivacy = mock<FabricPrivacy>(),
             signals = signals,
             // No database observers: the refresh below is the only reader under test.

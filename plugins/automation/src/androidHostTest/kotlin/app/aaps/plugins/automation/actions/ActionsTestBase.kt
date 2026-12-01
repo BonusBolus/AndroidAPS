@@ -6,6 +6,7 @@ import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.autotune.Autotune
 import app.aaps.core.interfaces.configuration.ConfigBuilder
 import app.aaps.core.interfaces.db.PersistenceLayer
+import app.aaps.core.interfaces.overview.TherapyEventLooks
 import app.aaps.core.interfaces.iob.GlucoseStatusProvider
 import app.aaps.core.interfaces.maintenance.ImportExportPrefs
 import app.aaps.core.interfaces.protection.ExportPasswordDataStore
@@ -38,6 +39,7 @@ ActionsTestBase : TestBaseWithProfile() {
     @Mock lateinit var importExportPrefs: ImportExportPrefs
     @Mock lateinit var exportPasswordDataStore: ExportPasswordDataStore
     @Mock lateinit var configBuilder: ConfigBuilder
+    @Mock lateinit var therapyEventLooks: TherapyEventLooks
 
     /**
      * Real English for every name and description an action renders, so the expected text is what the
@@ -62,7 +64,7 @@ ActionsTestBase : TestBaseWithProfile() {
             triggerDeps, aapsLogger, text, { pumpEnactResultProvider() }, rxBus, dateUtil, mock<ReminderScheduler>(),
             config, persistenceLayer, profileFunction, profileRepository, profileUtil, glucoseStatusProvider,
             notificationManager, activePlugin, preferences, sceneApi, sceneIconResolver, smsCommunicator,
-            autotunePlugin, importExportPrefs, exportPasswordDataStore, configBuilder
+            autotunePlugin, importExportPrefs, exportPasswordDataStore, configBuilder, therapyEventLooks
         )
     }
 
