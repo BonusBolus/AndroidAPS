@@ -2,6 +2,11 @@ package app.aaps.ui.compose.overview.graphs
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.LocalBar
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.RM
+import app.aaps.core.data.model.TE
 import app.aaps.core.data.model.endOf
 import app.aaps.core.interfaces.overview.graph.TherapyEventGraphPoint
 import app.aaps.core.interfaces.overview.graph.TherapyEventType
@@ -34,9 +40,13 @@ import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.LocalDateUtil
 import app.aaps.core.ui.compose.icons.IcActivity
 import app.aaps.core.ui.compose.icons.IcAnnouncement
-import app.aaps.core.ui.compose.icons.IcBgCheck
+import app.aaps.core.ui.compose.icons.IcCannulaChange
+import app.aaps.core.ui.compose.icons.IcCgmInsert
 import app.aaps.core.ui.compose.icons.IcClinicalNotes
 import app.aaps.core.ui.compose.icons.IcNote
+import app.aaps.core.ui.compose.icons.IcPluginInsulin
+import app.aaps.core.ui.compose.icons.IcPumpBattery
+import app.aaps.core.ui.compose.icons.IcQuestion
 import app.aaps.core.ui.compose.navigation.ElementColors
 import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
 import com.patrykandpatrick.vico.compose.cartesian.CartesianDrawingContext
@@ -72,7 +82,7 @@ private val BELT_ICON_TAP_RADIUS = 12.dp
 private val COB_FAILOVER_KEY = ExtraStore.Key<List<ClosedFloatingPointRange<Double>>>()
 
 /** The events of a model that have one moment, no duration, as (x, type), for [BeltIcons]. */
-private val BELT_ICONS_KEY = ExtraStore.Key<List<Pair<Double, TherapyEventType>>>()
+private val BELT_ICONS_KEY = ExtraStore.Key<List<Pair<Double, TE.Type>>>()
 
 /** Size of an event icon on the belt. */
 private val BELT_ICON_SIZE = 16.dp
@@ -103,9 +113,8 @@ private val BELT_ICON_COUNT_FONT_SIZE = 10.sp
  *
  * Dynamic series order (must match lines list):
  *   1. Running mode segments (0..N, each = 2-point at Y=1.0 with area fill)
- *   2. Exercise duration lines (0..M, each = 2-point at Y=1.0, top)
- *   3. General with duration lines (0..K, each = 2-point at Y=1.0, top)
- *   4. Normalizer (always last)
+ *   2. Duration bars (0..M, each = 2-point at Y=1.0, top), each in the colour and icon of its event
+ *   3. Normalizer (always last)
  */
 @Composable
 fun TreatmentBeltGraphCompose(
@@ -139,18 +148,12 @@ fun TreatmentBeltGraphCompose(
 
     val modelProducer = remember { CartesianChartModelProducer() }
 
-    // Colors from theme. The event icons are one neutral grey: the icon shape tells the event, and the
-    // belt stays quiet above the BG graph. The inspect pill still shows each event in its own colour
+    // Each event in the colour of its kind, see beltColor. Grey only for a number that stands for mixed kinds
     val elementColors = AapsTheme.elementColors
-    val eventIconColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val careportalColor = eventIconColor
-    val exerciseColor = eventIconColor
+    val mixedCountColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    // Icon painters for therapy events
-    val announcementPainter = rememberVectorPainter(TherapyEventType.ANNOUNCEMENT.beltIcon())
-    val activityPainter = rememberVectorPainter(TherapyEventType.EXERCISE.beltIcon())
-    val notePainter = rememberVectorPainter(TherapyEventType.GENERAL.beltIcon())
-    val clinicalNotesPainter = rememberVectorPainter(TherapyEventType.SETTINGS_EXPORT.beltIcon())
+    // One painter for each icon the belt can show
+    val beltPainters = BELT_ICON_VECTORS.associateWith { rememberVectorPainter(it) }
 
     val minX = 0.0
     val maxX = remember(minTimestamp, maxTimestamp) {
@@ -170,8 +173,7 @@ fun TreatmentBeltGraphCompose(
     // Track which series are present (for dynamic line matching)
     val renderedModeSegmentsState = remember { mutableStateOf<List<Triple<Double, Double, RM.Mode>>>(emptyList()) }
     val modeSegmentCountState = remember { mutableIntStateOf(0) }
-    val exerciseDurationCountState = remember { mutableIntStateOf(0) }
-    val generalDurationCountState = remember { mutableIntStateOf(0) }
+    val durationBarTypesState = remember { mutableStateOf<List<TE.Type>>(emptyList()) }
 
     // Cache last non-empty running mode data to survive reset() cycles
     val lastRunningModeData = remember { mutableStateOf(runningModeData) }
@@ -188,8 +190,7 @@ fun TreatmentBeltGraphCompose(
                 lineModel { series(x = normalizerX(maxX), y = NORMALIZER_Y) }
             }
             modeSegmentCountState.intValue = 0
-            exerciseDurationCountState.intValue = 0
-            generalDurationCountState.intValue = 0
+            durationBarTypesState.value = emptyList()
             return@LaunchedEffect
         }
 
@@ -216,14 +217,14 @@ fun TreatmentBeltGraphCompose(
 
         // Events with one moment, drawn by BeltIcons
         val iconEvents = therapyEvents
-            .filter { it.eventType in BELT_ICON_TYPES }
-            .map { timestampToX(it.timestamp, minTimestamp) to it.eventType }
+            .filter { !it.isBeltBar() }
+            .map { timestampToX(it.timestamp, minTimestamp) to it.type }
             .filter { it.first in minX..maxX }
             .sortedBy { it.first }
 
-        // Duration events — each gets its own 2-point series
-        val exerciseDurationSeries = therapyEvents
-            .filter { it.eventType == TherapyEventType.EXERCISE && it.duration > 0 }
+        // Duration events — each gets its own 2-point series, with the type that picks its line style
+        val durationBarSeries = therapyEvents
+            .filter { it.isBeltBar() }
             .mapNotNull { event ->
                 val startX = timestampToX(event.timestamp, minTimestamp)
                 val endX = timestampToX(endOf(event.timestamp, event.duration), minTimestamp)
@@ -231,18 +232,7 @@ fun TreatmentBeltGraphCompose(
                 val cStart = startX.coerceIn(minX, maxX)
                 val cEnd = endX.coerceIn(minX, maxX)
                 if (cEnd - cStart < 0.5) return@mapNotNull null
-                cStart to cEnd
-            }
-        val generalDurationSeries = therapyEvents
-            .filter { it.eventType == TherapyEventType.GENERAL_WITH_DURATION && it.duration > 0 }
-            .mapNotNull { event ->
-                val startX = timestampToX(event.timestamp, minTimestamp)
-                val endX = timestampToX(endOf(event.timestamp, event.duration), minTimestamp)
-                if (endX < minX || startX > maxX) return@mapNotNull null
-                val cStart = startX.coerceIn(minX, maxX)
-                val cEnd = endX.coerceIn(minX, maxX)
-                if (cEnd - cStart < 0.5) return@mapNotNull null
-                cStart to cEnd
+                Triple(cStart, cEnd, event.type)
             }
 
         // Stretches where carbs absorption fell back to the minimum rate
@@ -256,10 +246,7 @@ fun TreatmentBeltGraphCompose(
                 }
 
                 // 2. Duration events — one series per event (top of graph)
-                for ((start, end) in exerciseDurationSeries) {
-                    series(x = listOf(start, end), y = listOf(1.0, 1.0))
-                }
-                for ((start, end) in generalDurationSeries) {
+                for ((start, end, _) in durationBarSeries) {
                     series(x = listOf(start, end), y = listOf(1.0, 1.0))
                 }
 
@@ -275,8 +262,7 @@ fun TreatmentBeltGraphCompose(
         // Update state after transaction
         renderedModeSegmentsState.value = modeSegmentSeries
         modeSegmentCountState.intValue = modeSegmentSeries.size
-        exerciseDurationCountState.intValue = exerciseDurationSeries.size
-        generalDurationCountState.intValue = generalDurationSeries.size
+        durationBarTypesState.value = durationBarSeries.map { it.third }
     }
 
     // =========================================================================
@@ -286,53 +272,35 @@ fun TreatmentBeltGraphCompose(
     // Use the rendered segments (with gap fills) for building lines — must match series order
     val renderedModeSegments by renderedModeSegmentsState
 
-    // Duration event line styles (with icons at endpoints)
-    val exerciseDurationLine = remember(exerciseColor, activityPainter) {
-        LineCartesianLayer.Line(
-            fill = LineCartesianLayer.LineFill.single(Fill(exerciseColor)),
-            areaFill = null,
-            pointProvider = LineCartesianLayer.PointProvider.single(
-                LineCartesianLayer.Point(
-                    component = PainterComponent(activityPainter, tint = exerciseColor),
-                    size = 14.dp
-                )
-            )
-        )
-    }
-    val generalDurationLine = remember(careportalColor, notePainter) {
-        LineCartesianLayer.Line(
-            fill = LineCartesianLayer.LineFill.single(Fill(careportalColor)),
-            areaFill = null,
-            pointProvider = LineCartesianLayer.PointProvider.single(
-                LineCartesianLayer.Point(
-                    component = PainterComponent(notePainter, tint = careportalColor),
-                    size = 14.dp
-                )
-            )
-        )
-    }
-
     // Normalizer line
     val normalizerLine = remember { createNormalizerLine() }
 
     // Build lines list dynamically — MUST match series order from LaunchedEffect
     val modeSegmentCount by modeSegmentCountState
-    val exerciseDurationCount by exerciseDurationCountState
-    val generalDurationCount by generalDurationCountState
+    val durationBarTypes by durationBarTypesState
 
-    val lines = remember(
-        modeSegmentCount, renderedModeSegments,
-        exerciseDurationCount, generalDurationCount,
-        exerciseDurationLine, generalDurationLine, normalizerLine
-    ) {
+    val lines = remember(modeSegmentCount, renderedModeSegments, durationBarTypes, beltPainters, elementColors, normalizerLine) {
+        // One line style per kind of event, with its icon at the endpoints
+        val barLines = durationBarTypes.distinct().associateWith { type ->
+            val color = type.beltColor(elementColors)
+            LineCartesianLayer.Line(
+                fill = LineCartesianLayer.LineFill.single(Fill(color)),
+                areaFill = null,
+                pointProvider = LineCartesianLayer.PointProvider.single(
+                    LineCartesianLayer.Point(
+                        component = PainterComponent(beltPainters.getValue(type.beltIcon()), tint = color),
+                        size = 14.dp
+                    )
+                )
+            )
+        }
         buildList {
             // 1. Running mode segment lines (area fill) — from rendered segments (includes gap fills)
             for ((_, _, mode) in renderedModeSegments) {
                 add(createModeSegmentLine(mode.beltColor(elementColors)))
             }
-            // 2. Duration event lines
-            repeat(exerciseDurationCount) { add(exerciseDurationLine) }
-            repeat(generalDurationCount) { add(generalDurationLine) }
+            // 2. Duration bars
+            for (type in durationBarTypes) add(barLines.getValue(type))
             // 3. Normalizer (always last)
             add(normalizerLine)
         }
@@ -370,16 +338,7 @@ fun TreatmentBeltGraphCompose(
     val carbsColor = elementColors.carbs
     // In the carbs colour of the second tier, like the basal on BG
     val cobFailoverDots = remember(carbsColor) { CobFailoverDots(carbsColor.copy(alpha = SECOND_TIER_ALPHA)) }
-    val beltIcons = remember(eventIconColor, announcementPainter, clinicalNotesPainter, notePainter) {
-        BeltIcons(
-            icons = mapOf(
-                TherapyEventType.ANNOUNCEMENT to PainterComponent(announcementPainter, tint = eventIconColor),
-                TherapyEventType.SETTINGS_EXPORT to PainterComponent(clinicalNotesPainter, tint = eventIconColor),
-                TherapyEventType.GENERAL to PainterComponent(notePainter, tint = eventIconColor)
-            ),
-            countText = TextComponent(textStyle = TextStyle(color = eventIconColor, fontSize = BELT_ICON_COUNT_FONT_SIZE))
-        )
-    }
+    val beltIcons = remember(beltPainters, elementColors, mixedCountColor) { BeltIcons(beltPainters, elementColors, mixedCountColor) }
     val beltDecorations = remember(cobFailoverDots, beltIcons, nowLine, visibleRangeReporter, clockChanges, inspectLine) {
         listOfNotNull(cobFailoverDots, beltIcons, nowLine, visibleRangeReporter, clockChanges, inspectLine)
     }
@@ -449,27 +408,69 @@ private fun createModeSegmentLine(color: Color): LineCartesianLayer.Line =
 internal fun TherapyEventGraphPoint.isOnBelt(): Boolean =
     eventType != TherapyEventType.MBG && eventType != TherapyEventType.FINGER_STICK
 
+/**
+ * Whether the belt draws this event as a bar from its start to its end: an exercise or a general event
+ * with a duration. Every other event on the belt is an icon at its start, see [BeltIcons].
+ */
+internal fun TherapyEventGraphPoint.isBeltBar(): Boolean =
+    duration > 0 && (eventType == TherapyEventType.EXERCISE || eventType == TherapyEventType.GENERAL_WITH_DURATION)
+
 /** The belt's icon for an event, also used in the inspect pill. */
-internal fun TherapyEventType.beltIcon(): ImageVector = when (this) {
-    TherapyEventType.ANNOUNCEMENT          -> IcAnnouncement
-    TherapyEventType.SETTINGS_EXPORT       -> IcClinicalNotes
-    TherapyEventType.EXERCISE              -> IcActivity
-    TherapyEventType.GENERAL,
-    TherapyEventType.GENERAL_WITH_DURATION -> IcNote
-    TherapyEventType.MBG,
-    TherapyEventType.FINGER_STICK          -> IcBgCheck
+internal fun TE.Type.beltIcon(): ImageVector = when (this) {
+    TE.Type.ANNOUNCEMENT        -> IcAnnouncement
+    TE.Type.EXERCISE            -> IcActivity
+    TE.Type.QUESTION            -> IcQuestion
+    TE.Type.SICKNESS,
+    TE.Type.STRESS,
+    TE.Type.PRE_PERIOD,
+    TE.Type.CORTISONE           -> Icons.Default.HealthAndSafety
+    TE.Type.FEELING_LOW,
+    TE.Type.FEELING_HIGH        -> Icons.Default.Psychology
+    TE.Type.FALLING_ASLEEP,
+    TE.Type.WAKING_UP           -> Icons.Default.Bedtime
+    TE.Type.ALCOHOL             -> Icons.Default.LocalBar
+    TE.Type.CANNULA_CHANGE      -> IcCannulaChange
+    TE.Type.SENSOR_CHANGE,
+    TE.Type.SENSOR_STARTED,
+    TE.Type.SENSOR_STOPPED      -> IcCgmInsert
+    TE.Type.PUMP_BATTERY_CHANGE -> IcPumpBattery
+    TE.Type.INSULIN_CHANGE      -> IcPluginInsulin
+    TE.Type.SETTINGS_EXPORT     -> IcClinicalNotes
+    else                        -> IcNote
 }
 
 /** The belt's colour for an event, also used in the inspect pill. */
-internal fun TherapyEventType.beltColor(colors: ElementColors): Color = when (this) {
-    TherapyEventType.ANNOUNCEMENT          -> colors.announcement
-    TherapyEventType.EXERCISE              -> colors.exercise
-    TherapyEventType.SETTINGS_EXPORT,
-    TherapyEventType.GENERAL,
-    TherapyEventType.GENERAL_WITH_DURATION -> colors.careportal
-    TherapyEventType.MBG,
-    TherapyEventType.FINGER_STICK          -> colors.bgCheck
+internal fun TE.Type.beltColor(colors: ElementColors): Color = when (this) {
+    TE.Type.ANNOUNCEMENT        -> colors.announcement
+    TE.Type.EXERCISE            -> colors.exercise
+    TE.Type.QUESTION            -> colors.question
+    TE.Type.SICKNESS,
+    TE.Type.STRESS,
+    TE.Type.PRE_PERIOD,
+    TE.Type.CORTISONE           -> colors.health
+    TE.Type.FEELING_LOW,
+    TE.Type.FEELING_HIGH        -> colors.feeling
+    TE.Type.FALLING_ASLEEP,
+    TE.Type.WAKING_UP           -> colors.sleep
+    TE.Type.ALCOHOL             -> colors.alcohol
+    TE.Type.CANNULA_CHANGE,
+    TE.Type.SENSOR_CHANGE,
+    TE.Type.SENSOR_STARTED,
+    TE.Type.SENSOR_STOPPED,
+    TE.Type.PUMP_BATTERY_CHANGE,
+    TE.Type.INSULIN_CHANGE      -> colors.deviceMaintenance
+    TE.Type.SETTINGS_EXPORT     -> colors.settingsExport
+    else                        -> colors.note
 }
+
+/** Every icon [beltIcon] can give, once each, so the belt can make a painter for each one up front. */
+private val BELT_ICON_VECTORS: List<ImageVector> by lazy { TE.Type.entries.map { it.beltIcon() }.distinct() }
+
+/**
+ * The colour of the number on an icon that stands for more events: their colour when they all have
+ * the same one, else [mixed], so a grey number says the icon hides events of other kinds.
+ */
+internal fun beltCountColor(colors: List<Color>, mixed: Color): Color = colors.distinct().singleOrNull() ?: mixed
 
 /** The belt's colour for a running mode, also used in the inspect pill. Closed loop is not coloured. */
 internal fun RM.Mode.beltColor(colors: ElementColors): Color = when (this) {
@@ -558,9 +559,6 @@ private class CobFailoverDots(private val color: Color) : Decoration {
     }
 }
 
-/** The event types [BeltIcons] draws: the ones with one moment and no duration. */
-private val BELT_ICON_TYPES = setOf(TherapyEventType.ANNOUNCEMENT, TherapyEventType.SETTINGS_EXPORT, TherapyEventType.GENERAL)
-
 /**
  * Which of the [events] (x, sorted by x) are drawn, as (index of the event drawn, how many events it
  * stands for). An event closer than [iconWidthPx] to the one drawn before it would overlap it, so it
@@ -579,13 +577,24 @@ internal fun beltIconGroups(events: List<Double>, pxPerX: Float, iconWidthPx: Fl
 /**
  * The icons of the events with one moment. Drawn here and not as Vico points, so icons that would
  * overlap at the current zoom become one icon with the number of events next to it. On top of each
- * other they read as a grey blob. Zooming in pulls them apart. A tap shows the event nearest to the
- * finger, see `beltTapTimestamp`.
+ * other they read as a blob. Zooming in pulls them apart. A tap shows the event nearest to the
+ * finger, see `beltTapTimestamp`. Each icon is in the colour of its event, see [beltColor]; the
+ * number follows [beltCountColor].
  */
 private class BeltIcons(
-    private val icons: Map<TherapyEventType, PainterComponent>,
-    private val countText: TextComponent
+    private val painters: Map<ImageVector, Painter>,
+    private val colors: ElementColors,
+    private val mixedCountColor: Color
 ) : Decoration {
+
+    private val icons = mutableMapOf<TE.Type, PainterComponent>()
+    private val countTexts = mutableMapOf<Color, TextComponent>()
+
+    private fun icon(type: TE.Type): PainterComponent? =
+        icons[type] ?: painters[type.beltIcon()]?.let { PainterComponent(it, tint = type.beltColor(colors)) }?.also { icons[type] = it }
+
+    private fun countText(color: Color): TextComponent =
+        countTexts.getOrPut(color) { TextComponent(textStyle = TextStyle(color = color, fontSize = BELT_ICON_COUNT_FONT_SIZE)) }
 
     override fun drawOverLayers(context: CartesianDrawingContext) {
         with(context) {
@@ -601,8 +610,11 @@ private class BeltIcons(
                 val px = layerBounds.left + layerDimensions.startPadding + pxPerX * (x - ranges.minX).toFloat() - scroll
                 // Only an icon fully inside the belt, so neither it nor its number reaches over the axis column
                 if (px - half < layerBounds.left || px + half > layerBounds.right) continue
-                icons[type]?.draw(context, px - half, centerY - half, px + half, centerY + half)
-                if (count > 1) countText.draw(context, count.toString(), px + half, centerY - half, horizontalPosition = Position.Horizontal.End)
+                icon(type)?.draw(context, px - half, centerY - half, px + half, centerY + half)
+                if (count > 1) {
+                    val color = beltCountColor((index until index + count).map { events[it].second.beltColor(colors) }, mixedCountColor)
+                    countText(color).draw(context, count.toString(), px + half, centerY - half, horizontalPosition = Position.Horizontal.End)
+                }
             }
         }
     }
