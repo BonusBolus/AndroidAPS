@@ -15,7 +15,6 @@ data class ElementColors(
     val tempBasal: Color,
     val tempTarget: Color,
     val profileSwitch: Color,
-    val careportal: Color, // Deprecated: use note or question instead. Remove after migration.
     val runningMode: Color,
     val userEntry: Color,
     val loop: Color,
@@ -38,6 +37,12 @@ data class ElementColors(
     val deviceMaintenance: Color,
     val siteRotation: Color,
     val settings: Color,
+    // Treatment belt groups for careportal events that have no ElementType
+    val health: Color,              // sickness, stress, pre-period, cortisone
+    val feeling: Color,             // feeling low, feeling high
+    val sleep: Color,               // falling asleep, waking up
+    val alcohol: Color,
+    val settingsExport: Color,
     // Navigation screens
     val treatments: Color,
     val statistics: Color,
@@ -67,7 +72,6 @@ val LightElementColors = ElementColors(
     tempBasal = Color(0xFF00FFFF),       // actionBasal
     tempTarget = Color(0xFF6BD16B),      // tempTargetConfirmation
     profileSwitch = Color(0xFF000000),   // profileSwitch (black for light mode)
-    careportal = Color(0xFFFEAF05),
     runningMode = Color(0xFFFFB400),     // hardcoded in drawable
     userEntry = Color(0xFF66BB6A),       // userOption
     loop = Color(0xFF00C03E),            // loop
@@ -78,17 +82,22 @@ val LightElementColors = ElementColors(
     calibration = Color(0xFFE93057),     // colorCalibrationButton
     quickWizard = Color(0xFFE19701),     // colorQuickWizardButton
     bgCheck = Color(0xFFE93057),         // calibrationButtonColor
-    exercise = Color(0xFF42A5F5),        // exercise
-    announcement = Color(0xFFCF8BFE),    // announcement
+    exercise = Color(0xFF299236),
+    announcement = Color(0xFF8460D2),
     cob = Color(0xFFFF5722),             // deep orange — distinct from COB line (#FB8C00)
     sensitivity = Color(0xFF008585),     // teal — autosens icon color
     automation = Color(0xFF66BB6A),      // green — same as userEntry light
     bolusWizard = Color(0xFF66BB6A),     // moved from generalColors.calculator
-    note = Color(0xFFFEAF05),            // was careportal
-    question = Color(0xFFFF9800),        // distinct from note — amber/orange
-    deviceMaintenance = Color(0xFF78909C), // blue-grey — sensor/battery/cannula
+    note = Color(0xFFB66300),
+    question = Color(0xFF6E6A9E),
+    deviceMaintenance = Color(0xFF5F8189),
     siteRotation = Color(0xFF5C6BC0),    // indigo
     settings = Color(0xFF546E7A),         // blue-grey 600 — distinct from pump grey
+    health = Color(0xFFC94367),
+    feeling = Color(0xFF009385),
+    sleep = Color(0xFF337BD0),
+    alcohol = Color(0xFF9E7300),
+    settingsExport = Color(0xFF756C63),
     scene = Color(0xFF7B1FA2),             // purple 700 — distinct from all other element colors
     autosens = Color(0xFFC2185B),          // rose (pink 700) — the one hue no other element or temp target uses
     // Navigation screens
@@ -118,7 +127,6 @@ val DarkElementColors = ElementColors(
     tempBasal = Color(0xFF00FFFF),       // actionBasal
     tempTarget = Color(0xFF77DD77),      // tempTargetConfirmation (night)
     profileSwitch = Color(0xFFFFFFFF),   // profileSwitch (white for dark mode)
-    careportal = Color(0xFFFEAF05),
     runningMode = Color(0xFFFFB400),     // hardcoded in drawable
     userEntry = Color(0xFF6AE86D),       // userOption (night)
     loop = Color(0xFF00C03E),            // loop
@@ -129,17 +137,22 @@ val DarkElementColors = ElementColors(
     calibration = Color(0xFFE93057),     // colorCalibrationButton
     quickWizard = Color(0xFFFFAE01),     // colorQuickWizardButton (night)
     bgCheck = Color(0xFFE93057),         // calibrationButtonColor
-    exercise = Color(0xFF42A5F5),        // exercise
-    announcement = Color(0xFFCF8BFE),    // announcement
+    exercise = Color(0xFF6ED274),
+    announcement = Color(0xFFC09EFF),
     cob = Color(0xFFFFAB91),             // soft salmon — distinct from COB line (#FFB74D)
     sensitivity = Color(0xFF008585),     // teal — autosens icon color
     automation = Color(0xFF6AE86D),      // green — same as userEntry dark
     bolusWizard = Color(0xFF67E86A),     // moved from generalColors.calculator (night)
-    note = Color(0xFFFEAF05),            // was careportal
-    question = Color(0xFFFFB74D),        // distinct from note — warm amber
-    deviceMaintenance = Color(0xFF90A4AE), // blue-grey (night)
+    note = Color(0xFFF9A129),
+    question = Color(0xFFABA6DA),
+    deviceMaintenance = Color(0xFF9BBEC7),
     siteRotation = Color(0xFF7986CB),    // indigo (night)
     settings = Color(0xFF78909C),         // blue-grey 400 (night)
+    health = Color(0xFFFF84A3),
+    feeling = Color(0xFF00D4C3),
+    sleep = Color(0xFF72BAFF),
+    alcohol = Color(0xFFDEB200),
+    settingsExport = Color(0xFFB0A79C),
     scene = Color(0xFFCE93D8),             // purple 200 (night) — distinct from all other element colors
     autosens = Color(0xFFF48FB1),          // rose (pink 200, night) — the one hue no other element or temp target uses
     // Navigation screens

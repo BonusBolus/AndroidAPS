@@ -564,7 +564,7 @@ fun GraphInspectPill(
                 }
                 data.events.forEach { event ->
                     PillItem(
-                        event.eventType.beltIcon(), event.label, event.eventType.beltColor(AapsTheme.elementColors),
+                        event.type.beltIcon(), event.label, event.type.beltColor(AapsTheme.elementColors),
                         maxLines = PILL_EVENT_MAX_LINES
                     )
                 }

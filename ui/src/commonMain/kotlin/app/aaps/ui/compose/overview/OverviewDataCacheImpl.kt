@@ -991,7 +991,8 @@ class OverviewDataCacheImpl(
                     eventType = teType,
                     label = therapyEventLabel(te, translator.translate(te.type), profileUtil, rh),
                     duration = te.duration,
-                    glucoseUserUnits = te.glucose?.let { profileUtil.fromMgdlToUnits(profileUtil.convertToMgdl(it, te.glucoseUnit)) }
+                    glucoseUserUnits = te.glucose?.let { profileUtil.fromMgdlToUnits(profileUtil.convertToMgdl(it, te.glucoseUnit)) },
+                    type = te.type
                 )
             }
 

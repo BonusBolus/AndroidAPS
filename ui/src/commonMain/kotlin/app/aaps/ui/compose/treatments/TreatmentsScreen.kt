@@ -124,7 +124,7 @@ fun TreatmentsScreen(
                     pageIndex = currentIndex++,
                     icon = IcNote,
                     titleRes = CoreUiStrings.careportal,
-                    colorGetter = { iconColors.careportal },
+                    colorGetter = { iconColors.note },
                 )
             )
             add(

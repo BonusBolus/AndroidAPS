@@ -1,6 +1,7 @@
 package app.aaps.core.interfaces.overview.graph
 
 import app.aaps.core.data.model.RM
+import app.aaps.core.data.model.TE
 import app.aaps.core.data.model.TT
 import app.aaps.core.data.model.TrendArrow
 import app.aaps.core.interfaces.overview.IsfStep
@@ -315,7 +316,9 @@ data class TherapyEventGraphPoint(
      * Null for every other event. Events with a value are drawn inside the BG graph at that
      * value, not on the treatment belt.
      */
-    val glucoseUserUnits: Double? = null
+    val glucoseUserUnits: Double? = null,
+    /** The exact event type. [eventType] is coarse; the belt picks the icon and colour from this one. */
+    val type: TE.Type = TE.Type.NONE
 )
 
 /**

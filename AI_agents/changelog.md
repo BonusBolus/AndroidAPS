@@ -22,6 +22,12 @@
 - Overview graphs: show `%sens` and VSENS with different colors. `%sens` uses the new autosens colour (rose)
   and VSENS the ISF chip colour, the same as the overview chips.
 - Overview graphs: remove the 100 dp minimum and 250 dp maximum height limits.
+- Overview graphs: add wizard ISF, algorithm autosens and algorithm target as dashed data fields.
+- Treatment belt: each kind of event has its own colour and icon again (undoes the one grey of upstream
+  d3e649db1a), also for bars and the number on joined icons. New groups: question, health, feeling, sleep,
+  alcohol, site and device, settings export. The shared element colours of announcement, exercise, note,
+  question and site and device changed, so their buttons and dialogs use them too. An exercise without a
+  duration now shows as an icon. The unused `careportal` colour is removed.
 - Overview screen: hide the top controls until the content is scrolled back to the top; keep bottom controls visible.
 - Overview screen: hide the top controls after 3 seconds of inactivity and keep them hidden when returning from another screen.
 - Overview screen: show the top search controls when pulling down while already at the top.
