@@ -62,6 +62,7 @@ import app.aaps.core.interfaces.overview.graph.SeriesType
 import app.aaps.core.interfaces.overview.graph.StepsGraphData
 import app.aaps.core.interfaces.overview.graph.TargetLineData
 import app.aaps.core.interfaces.overview.graph.buildTargetLine
+import app.aaps.core.interfaces.overview.graph.buildTemporaryTargetSegments
 import app.aaps.core.interfaces.overview.graph.targetMiddleMgdl
 import app.aaps.core.interfaces.overview.graph.TbrDisplayData
 import app.aaps.core.interfaces.overview.graph.TbrState
@@ -1071,7 +1072,10 @@ class OverviewDataCacheImpl(
         // The same step line the watch gets (DataHandlerMobile.sendTreatments)
         val targets = buildTargetLine(fromTime, endTime, temporaryTargets, profile::targetMiddleMgdl) { profileUtil.fromMgdlToUnits(it) }
 
-        _targetLineFlow.value = TargetLineData(targets.finite("target line"))
+        val temporaryTargetSegments = buildTemporaryTargetSegments(fromTime, endTime, temporaryTargets) { profileUtil.fromMgdlToUnits(it) }
+            .filter { it.value.isFinite() }
+
+        _targetLineFlow.value = TargetLineData(targets.finite("target line"), temporaryTargetSegments)
     }
 
     /**

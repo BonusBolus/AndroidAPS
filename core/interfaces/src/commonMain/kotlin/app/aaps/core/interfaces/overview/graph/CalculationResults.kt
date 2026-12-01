@@ -237,7 +237,9 @@ data class BasalGraphData(
  * Rendered as a step line on the BG (start) Y-axis.
  */
 data class TargetLineData(
-    val targets: List<GraphDataPoint>  // step-function transition points (timestamp, value in user units)
+    val targets: List<GraphDataPoint>,  // step-function transition points (timestamp, value in user units)
+    /** The parts of [targets] where a temporary target runs, drawn in the colour of its reason. */
+    val temporaryTargets: List<TemporaryTargetSegment> = emptyList()
 )
 
 // ============================================================================
