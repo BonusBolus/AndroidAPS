@@ -1,6 +1,7 @@
 package app.aaps.ui.compose.overview.graphs
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +47,7 @@ import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
 import com.patrykandpatrick.vico.compose.common.Fill
 import com.patrykandpatrick.vico.compose.common.Position
 import com.patrykandpatrick.vico.compose.common.component.LineComponent
+import com.patrykandpatrick.vico.compose.common.component.ShapeComponent
 import com.patrykandpatrick.vico.compose.common.component.TextComponent
 import com.patrykandpatrick.vico.compose.common.component.rememberTextComponent
 import com.patrykandpatrick.vico.compose.common.data.ExtraStore
@@ -85,8 +87,8 @@ private data class ModelInput(
  * Shows one or more series. Every series draws the same way, on either axis:
  * - IOB: Blue line with area fill + extended boluses. Manual boluses and SMBs are on the BG graph only:
  *   shown here too, they competed with BG
- * - COB: Orange adaptive-step line with area fill, nothing more. The carbs are marked on the BG graph,
- *   and the failover is dots on the treatment belt: shown here too, they competed with BG.
+ * - COB: Orange adaptive-step line with area fill, and small faint failover dots on the line (also shown
+ *   on the treatment belt). The carbs are marked on the BG graph only.
  * - Simple line series (AbsIOB, BGI, Sensitivity, VarSens, DevSlope): Colored line with gradient fill
  * - Deviations: Per-type colored step lines with gradient fill (POSITIVE/NEGATIVE/EQUAL/UAM/CSF)
  * - Steps: Columns like the deviations, see [processStepsColumns]
@@ -266,10 +268,16 @@ fun SecondaryGraphCompose(
         if (!hasRealTimeRange || cobData == null) return@remember emptyList()
         processPoints(cobData.cob, minTimestamp, minX, maxX)
     }
+    // COB failover: a small dot on the COB line where the carbs absorption was guessed
+    val processedCobFailover = remember(cobData, stableTimeRange) {
+        if (!hasRealTimeRange || cobData == null) return@remember emptyList()
+        filterToRange(cobData.failOverPoints.map { timestampToX(it.timestamp, minTimestamp) to it.cobValue }, minX, maxX)
+    }
 
     // What each series draws: its line and its markers, the same on either axis
     val seriesSpecs = remember(
-        seriesTypes, processedDeviationLines, processedSteps, processedIob, processedExtBoluses, processedCob, processedSimpleSeries, processedDevSlopeMin
+        seriesTypes, processedDeviationLines, processedSteps, processedIob, processedExtBoluses, processedCob, processedCobFailover,
+        processedSimpleSeries, processedDevSlopeMin
     ) {
         seriesTypes.associateWith { type ->
             buildList {
@@ -287,7 +295,10 @@ fun SecondaryGraphCompose(
                         }
                     }
 
-                    SeriesType.COB        -> addPoints(processedCob, SeriesSlot.CobLine)
+                    SeriesType.COB        -> {
+                        addPoints(processedCob, SeriesSlot.CobLine)
+                        addPoints(processedCobFailover, SeriesSlot.CobFailoverDots)
+                    }
 
                     else                  -> {
                         processedSimpleSeries.filter { it.first == type }.forEach { (_, points) -> addPoints(points, SeriesSlot.SimpleLine(type)) }
@@ -347,6 +358,7 @@ fun SecondaryGraphCompose(
     val seriesColors = rememberSeriesColors()
     val iobLineStyle = rememberIobLineStyles()
     val cobLine = rememberCobLine()
+    val cobFailoverDots = rememberCobFailoverDotsLine()
     val normalizerLine = remember { createNormalizerLine() }
 
     // The normalizer comes first, here and in the model below. Vico pairs lines and series by index,
@@ -354,11 +366,11 @@ fun SecondaryGraphCompose(
     // new model is built. With the normalizer at index 0 it is still paired with itself then, so the
     // point spacing stays the same as in the other graphs. When it came last, the spacing shrank for
     // that moment, Vico cut the scroll down to the new end, and the graph stayed shifted sideways.
-    val leftLines = remember(leftSpecs, seriesColors, iobLineStyle, cobLine, normalizerLine) {
-        listOf(normalizerLine) + leftSpecs.map { lineFor(it.slot, seriesColors, iobLineStyle, cobLine) }
+    val leftLines = remember(leftSpecs, seriesColors, iobLineStyle, cobLine, cobFailoverDots, normalizerLine) {
+        listOf(normalizerLine) + leftSpecs.map { lineFor(it.slot, seriesColors, iobLineStyle, cobLine, cobFailoverDots) }
     }
-    val rightLines = remember(rightSpecs, seriesColors, iobLineStyle, cobLine, normalizerLine) {
-        listOf(normalizerLine) + rightSpecs.map { lineFor(it.slot, seriesColors, iobLineStyle, cobLine) }
+    val rightLines = remember(rightSpecs, seriesColors, iobLineStyle, cobLine, cobFailoverDots, normalizerLine) {
+        listOf(normalizerLine) + rightSpecs.map { lineFor(it.slot, seriesColors, iobLineStyle, cobLine, cobFailoverDots) }
     }
 
     // =========================================================================
@@ -505,12 +517,19 @@ fun SecondaryGraphCompose(
 private val COLUMN_SERIES = setOf(SeriesType.DEVIATIONS, SeriesType.STEPS)
 
 /** The line style of one series. */
-private fun lineFor(slot: SeriesSlot, colors: SeriesColors, iobStyles: IobLineStyles, cobLine: LineCartesianLayer.Line): LineCartesianLayer.Line = when (slot) {
+private fun lineFor(
+    slot: SeriesSlot,
+    colors: SeriesColors,
+    iobStyles: IobLineStyles,
+    cobLine: LineCartesianLayer.Line,
+    cobFailoverDots: LineCartesianLayer.Line
+): LineCartesianLayer.Line = when (slot) {
     is SeriesSlot.DeviationLine -> createColumnLine(deviationColor(slot.type))
     SeriesSlot.StepsColumns     -> createColumnLine(colors.steps)
     SeriesSlot.IobLine          -> iobStyles.iobLine
     SeriesSlot.ExtBolus         -> iobStyles.extBolusLine
     SeriesSlot.CobLine          -> cobLine
+    SeriesSlot.CobFailoverDots  -> cobFailoverDots
     SeriesSlot.DevSlopeMin      -> createDevSlopeMinLine()
     is SeriesSlot.SimpleLine    -> createSeriesLine(slot.type, colors)
 }
@@ -533,6 +552,7 @@ internal sealed class SeriesSlot {
     data object IobLine : SeriesSlot()
     data object ExtBolus : SeriesSlot()
     data object CobLine : SeriesSlot()
+    data object CobFailoverDots : SeriesSlot()
     data class SimpleLine(val type: SeriesType) : SeriesSlot()
     data object DevSlopeMin : SeriesSlot()
 }
@@ -804,6 +824,30 @@ fun rememberCobLine(): LineCartesianLayer.Line {
         )
     }
 }
+
+/**
+ * The COB failover dots on the COB graph: only the points, no line. Smaller and fainter than in 4.0.0
+ * (4 dp, at [SECOND_TIER_ALPHA]), so they mark the guessed absorption without hiding the COB line.
+ */
+@Composable
+fun rememberCobFailoverDotsLine(): LineCartesianLayer.Line {
+    val cobColor = AapsTheme.generalColors.cobPrediction
+    return remember(cobColor) {
+        LineCartesianLayer.Line(
+            fill = LineCartesianLayer.LineFill.single(Fill(Color.Transparent)),
+            areaFill = null,
+            pointProvider = LineCartesianLayer.PointProvider.single(
+                LineCartesianLayer.Point(
+                    component = ShapeComponent(fill = Fill(cobColor.copy(alpha = SECOND_TIER_ALPHA)), shape = CircleShape),
+                    size = COB_FAILOVER_DOT_SIZE
+                )
+            )
+        )
+    }
+}
+
+/** The size of a COB failover dot on the COB graph. */
+private val COB_FAILOVER_DOT_SIZE = 4.dp
 
 // =========================================================================
 // Label formatters (shared by the IOB and BG graphs)
