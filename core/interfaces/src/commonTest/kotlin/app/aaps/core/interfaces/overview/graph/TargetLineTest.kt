@@ -91,4 +91,53 @@ class TargetLineTest {
 
         assertEquals(100.0 / 18.0, line.first().value)
     }
+
+    @Test
+    fun withoutATemporaryTargetThereIsNoSegment() {
+        assertEquals(emptyList(), buildTemporaryTargetSegments(from, from + 2 * hour, emptyList()) { it })
+    }
+
+    /** A segment covers the same time as the step of the line, with its value and its reason. */
+    @Test
+    fun aTemporaryTargetIsOneSegmentFromItsStartToItsEnd() {
+        val eatingSoon = tt(from + hour, hour, 80.0, 100.0).copy(reason = TT.Reason.EATING_SOON)
+
+        val segments = buildTemporaryTargetSegments(from, from + 3 * hour, listOf(eatingSoon)) { it }
+
+        assertEquals(listOf(TemporaryTargetSegment(from + hour, from + 2 * hour, 90.0, TT.Reason.EATING_SOON)), segments)
+    }
+
+    /** One running at the start counts from the start; one lasting past the end stops at the end. */
+    @Test
+    fun aSegmentIsCutToTheRange() {
+        val segments = buildTemporaryTargetSegments(
+            from, from + 2 * hour,
+            listOf(tt(from - hour, 2 * hour, 80.0, 80.0), tt(from + 3 * hour / 2, 5 * hour, 140.0, 140.0))
+        ) { it }
+
+        assertEquals(
+            listOf(
+                TemporaryTargetSegment(from, from + hour, 80.0, TT.Reason.CUSTOM),
+                TemporaryTargetSegment(from + 3 * hour / 2, from + 2 * hour, 140.0, TT.Reason.CUSTOM)
+            ),
+            segments
+        )
+    }
+
+    /** A second temporary target that starts while the first runs replaces it: two segments, no gap. */
+    @Test
+    fun aTemporaryTargetThatReplacesAnotherStartsANewSegment() {
+        val hypo = tt(from + hour, 2 * hour, 120.0, 120.0).copy(reason = TT.Reason.HYPOGLYCEMIA)
+        val activity = tt(from + 2 * hour, hour, 140.0, 140.0).copy(reason = TT.Reason.ACTIVITY)
+
+        val segments = buildTemporaryTargetSegments(from, from + 4 * hour, listOf(hypo, activity)) { it }
+
+        assertEquals(
+            listOf(
+                TemporaryTargetSegment(from + hour, from + 2 * hour, 120.0, TT.Reason.HYPOGLYCEMIA),
+                TemporaryTargetSegment(from + 2 * hour, from + 3 * hour, 140.0, TT.Reason.ACTIVITY)
+            ),
+            segments
+        )
+    }
 }

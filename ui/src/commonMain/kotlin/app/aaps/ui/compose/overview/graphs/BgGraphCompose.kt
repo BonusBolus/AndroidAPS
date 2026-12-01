@@ -42,6 +42,7 @@ import app.aaps.core.ui.compose.LocalDecimalFormatter
 import app.aaps.core.ui.compose.LocalProfileUtil
 import app.aaps.core.ui.compose.icons.IcBgCheck
 import app.aaps.core.ui.compose.icons.IcProfile
+import app.aaps.core.ui.compose.ttReasonColor
 import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
 import com.patrykandpatrick.vico.compose.cartesian.CartesianDrawingContext
 import com.patrykandpatrick.vico.compose.cartesian.VicoScrollState
@@ -86,6 +87,12 @@ private val BAND_WIDTH = 4.dp
 
 /** The target band: grey, with no core line, which would look like the grid again. */
 private const val TARGET_BAND_ALPHA = 0.2f
+
+/**
+ * The target band while a temporary target runs, in the colour of its reason, over the grey band. A little
+ * stronger than the grey, so the colour still reads through it.
+ */
+private const val TEMPORARY_TARGET_BAND_ALPHA = 0.35f
 
 /** The LOW and HIGH bands, in the colour of the readings beyond them. Their colour comes from the core, see [RANGE_CORE_ALPHA]. */
 private const val RANGE_BAND_ALPHA = 0.2f
@@ -407,7 +414,13 @@ fun BgGraphCompose(
     // every reading and marker inside it. A layer and not a decoration: the layers are drawn after the grid,
     // and this one before BG, so the grid passes behind the bands and the readings stay on top of them.
     // The order of the lines is the order of the series in submitBgModel.
-    val bandLines = remember(targetLineColor, lowColor, highColor) {
+    // A temporary target is the same band in the colour of its reason (the temp target chip's colour), drawn
+    // over the grey one. These come last, so the lines of the fixed bands keep their index when their number changes.
+    val generalColors = AapsTheme.generalColors
+    val temporaryTargetColors = remember(targetData.temporaryTargets, generalColors) {
+        targetData.temporaryTargets.map { it.reason.ttReasonColor(generalColors) }
+    }
+    val bandLines = remember(targetLineColor, lowColor, highColor, temporaryTargetColors) {
         fun band(color: Color, alpha: Float, width: Dp) = LineCartesianLayer.Line(
             fill = LineCartesianLayer.LineFill.single(Fill(color.copy(alpha = alpha))),
             stroke = LineCartesianLayer.LineStroke.Continuous(thickness = width),
@@ -420,7 +433,7 @@ fun BgGraphCompose(
             band(highColor, RANGE_BAND_ALPHA, BAND_WIDTH),
             band(lowColor, RANGE_CORE_ALPHA, RANGE_CORE_WIDTH),
             band(highColor, RANGE_CORE_ALPHA, RANGE_CORE_WIDTH)
-        )
+        ) + temporaryTargetColors.map { band(it, TEMPORARY_TARGET_BAND_ALPHA, BAND_WIDTH) }
     }
 
     // =========================================================================
@@ -778,6 +791,13 @@ private suspend fun submitBgModel(
             val fullWidth = listOf(0.0, input.maxX)
             for (value in listOf(chartConfig.lowMark, chartConfig.highMark, chartConfig.lowMark, chartConfig.highMark)) {
                 series(x = fullWidth, y = listOf(value, value))
+            }
+            // The temporary targets, one series each, after the fixed bands (see bandLines)
+            for (segment in input.targetData.temporaryTargets) {
+                series(
+                    x = listOf(timestampToX(segment.start, minTimestamp), timestampToX(segment.end, minTimestamp)),
+                    y = listOf(segment.value, segment.value)
+                )
             }
         }
 
