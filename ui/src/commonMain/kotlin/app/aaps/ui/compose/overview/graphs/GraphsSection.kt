@@ -89,7 +89,8 @@ import kotlin.math.abs
  * Pattern: Observe Primary + Sync to Secondary
  * - Each graph has its OWN VicoScrollState and VicoZoomState
  * - BG graph: Interactive - user can scroll/zoom
- * - Secondary graphs: Non-interactive - scroll/zoom disabled
+ * - Secondary graphs: no scroll/zoom state of their own - a sideways drag on one scrolls BG, a
+ *   two-finger pinch on one zooms BG, and they all follow it
  * - One LaunchedEffect observes BG graph's state changes and syncs to secondary
  *
  * Synchronization Implementation:
@@ -286,6 +287,8 @@ fun GraphsSection(
     }
     // A sideways drag on a graph below BG scrolls BG, and they all follow it
     val bgScrollForwarder = rememberBgScrollForwarder(bgScrollState)
+    // A two-finger pinch on a graph below BG zooms BG, and they all follow it. BG's own zoom limits apply.
+    val bgZoomForwarder = rememberBgZoomForwarder(bgZoomState)
 
     // Pre-allocate secondary graph scroll/zoom states (up to MAX_SECONDARY_GRAPHS)
     // These are always created to keep Compose's remember slots stable
@@ -650,6 +653,7 @@ fun GraphsSection(
                         .pullUp(if (i == 0) FIRST_GRAPH_PULL_UP else GRAPH_OVERLAP)
                         .graphInspectTouch(inspect)
                         .scrollsBgGraph(bgScrollForwarder, inspect, graphViewModel::onGraphInteraction)
+                        .zoomsBgGraph(bgZoomForwarder, inspect, graphViewModel::onGraphInteraction)
                 ) {
                     SecondaryGraphCompose(
                         viewModel = graphViewModel,
