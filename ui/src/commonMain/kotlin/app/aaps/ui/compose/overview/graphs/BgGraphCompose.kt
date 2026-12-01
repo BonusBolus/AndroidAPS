@@ -14,6 +14,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
@@ -410,8 +411,8 @@ fun BgGraphCompose(
 
     // A soft band at each value that means something: the target in grey, LOW and HIGH in the colour of the
     // readings beyond them, as Trio draws its lines, so a band also says which side is bad. LOW and HIGH get a
-    // thin core line in that colour. Only the edges of the range: a filled area between LOW and HIGH tinted
-    // every reading and marker inside it. A layer and not a decoration: the layers are drawn after the grid,
+    // thin core line in that colour. The range between them has only a faint shade under the layers, see
+    // InRangeShade. A layer and not a decoration: the layers are drawn after the grid,
     // and this one before BG, so the grid passes behind the bands and the readings stay on top of them.
     // The order of the lines is the order of the series in submitBgModel.
     // A temporary target is the same band in the colour of its reason (the temp target chip's colour), drawn
@@ -550,8 +551,14 @@ fun BgGraphCompose(
             profileUtil.fromMgdlToStringInUnits(profileUtil.convertToMgdl(value, profileUtil.units))
         }
     }
-    val decorations = remember(nowLine, clockChanges, treatmentLabels, inspectLine) {
-        listOfNotNull(nowLine, clockChanges, treatmentLabels, inspectLine)
+    // A faint shade of the graph's in-range green between LOW and HIGH, so the range reads at a glance. Much
+    // fainter than 4.0.0's 20 %: the soft LOW and HIGH bands stay the edges, and it is drawn under the layers,
+    // so the readings and markers inside it keep their own colour.
+    val inRangeShade = remember(chartConfig.lowMark, chartConfig.highMark, inRangeColor) {
+        InRangeShade(low = chartConfig.lowMark, high = chartConfig.highMark, color = inRangeColor.copy(alpha = IN_RANGE_SHADE_ALPHA))
+    }
+    val decorations = remember(inRangeShade, nowLine, clockChanges, treatmentLabels, inspectLine) {
+        listOfNotNull(inRangeShade, nowLine, clockChanges, treatmentLabels, inspectLine)
     }
 
     // =========================================================================
@@ -948,6 +955,37 @@ private fun createMarkerLine(color: Color, shapeOf: (tipInset: Float) -> Shape, 
  *
  * @param formatGlucose a measured value, given in the user's units, as text with the user's decimals
  */
+/** The strength of [InRangeShade]: a hint of green, not a fill that competes with the readings. */
+private const val IN_RANGE_SHADE_ALPHA = 0.08f
+
+/**
+ * The in-range shade between [low] and [high] on the BG axis, drawn under the layers. Vico's
+ * `HorizontalBox` draws over them, and its translucent green then tinted every reading and marker
+ * inside the range, so a bolus looked one colour in range and another out of it.
+ */
+private data class InRangeShade(private val low: Double, private val high: Double, private val color: Color) : Decoration {
+
+    override fun drawUnderLayers(context: CartesianDrawingContext) {
+        with(context) {
+            val yRange = ranges.getYRange(Axis.Position.Vertical.Start)
+            if (yRange.length == 0.0) return
+            fun canvasY(value: Double): Float =
+                (layerBounds.bottom - ((value - yRange.minY) / yRange.length).toFloat() * layerBounds.height)
+                    .coerceIn(layerBounds.top, layerBounds.bottom)
+            val top = canvasY(high)
+            val bottom = canvasY(low)
+            if (bottom <= top) return
+            with(mutableDrawScope) {
+                drawRect(
+                    color = this@InRangeShade.color,
+                    topLeft = Offset(layerBounds.left, top),
+                    size = Size(layerBounds.width, bottom - top)
+                )
+            }
+        }
+    }
+}
+
 private class TreatmentLabels(
     insulinColor: Color,
     carbsColor: Color,
