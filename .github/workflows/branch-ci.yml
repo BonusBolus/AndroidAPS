@@ -191,6 +191,11 @@ jobs:
             VERSION=$(grep 'val appVersion' buildSrc/src/main/kotlin/Versions.kt | awk -F '"' '{print $2}')
           fi
           echo "VERSION=$VERSION" >> $GITHUB_ENV
+          # Branch and build time in the APK name, so builds of different branches do not get the same name
+          # "test/4.0.1-topbar-A" -> "test-4.0.1-topbar-A": a "/" is not allowed in a file name
+          SAFE_BRANCH=$(echo "$BRANCH_NAME" | sed 's#[^A-Za-z0-9._-]#-#g')
+          BUILD_TIME=$(TZ=Europe/Amsterdam date +%Y%m%d-%H%M)
+          echo "APK_NAME=${VERSION}${VERSION_SUFFIX}-${SAFE_BRANCH}-${BUILD_TIME}" >> $GITHUB_ENV
 
       - name: Set up JDK
         uses: actions/setup-java@v5
@@ -219,8 +224,8 @@ jobs:
 
       - name: Rename APKs with version
         run: |
-          mv app/build/outputs/apk/${{ env.VARIANT_FLAVOR }}/${{ env.VARIANT_TYPE }}/*.apk aaps-${{ env.VERSION }}${{ env.VERSION_SUFFIX }}.apk
-          mv wear/build/outputs/apk/${{ env.VARIANT_FLAVOR }}/${{ env.VARIANT_TYPE }}/*.apk aaps-wear-${{ env.VERSION }}${{ env.VERSION_SUFFIX }}.apk
+          mv app/build/outputs/apk/${{ env.VARIANT_FLAVOR }}/${{ env.VARIANT_TYPE }}/*.apk aaps-${{ env.APK_NAME }}.apk
+          mv wear/build/outputs/apk/${{ env.VARIANT_FLAVOR }}/${{ env.VARIANT_TYPE }}/*.apk aaps-wear-${{ env.APK_NAME }}.apk
 
       - name: Upload APKs to Google Drive
         run: |
@@ -302,8 +307,8 @@ jobs:
             echo "✅ Uploaded: $NAME"
           }
 
-          upload_to_gdrive "aaps-${VERSION}${VERSION_SUFFIX}.apk" "aaps-${VERSION}${VERSION_SUFFIX}.apk"
-          upload_to_gdrive "aaps-wear-${VERSION}${VERSION_SUFFIX}.apk" "aaps-wear-${VERSION}${VERSION_SUFFIX}.apk"
+          upload_to_gdrive "aaps-${APK_NAME}.apk" "aaps-${APK_NAME}.apk"
+          upload_to_gdrive "aaps-wear-${APK_NAME}.apk" "aaps-wear-${APK_NAME}.apk"
 
           echo "🎉 APKs successfully uploaded to Google Drive!"
 
