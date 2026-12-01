@@ -956,7 +956,7 @@ private fun createMarkerLine(color: Color, shapeOf: (tipInset: Float) -> Shape, 
  * @param formatGlucose a measured value, given in the user's units, as text with the user's decimals
  */
 /** The strength of [InRangeShade]: a hint of green, not a fill that competes with the readings. */
-private const val IN_RANGE_SHADE_ALPHA = 0.08f
+private const val IN_RANGE_SHADE_ALPHA = 0.15f
 
 /**
  * The in-range shade between [low] and [high] on the BG axis, drawn under the layers. Vico's

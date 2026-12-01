@@ -458,7 +458,8 @@ fun SecondaryGraphCompose(
     val startAxis = VerticalAxis.rememberStart(
         itemPlacer = startAxisItemPlacer,
         label = rememberTextComponent(
-            style = TextStyle(color = MaterialTheme.colorScheme.onSurface),
+            // In the color of its first series, as the right axis
+            style = TextStyle(color = sides.left.firstOrNull()?.let { seriesColors.colorFor(it) } ?: MaterialTheme.colorScheme.onSurface),
             minWidth = TextComponent.MinWidth.fixed(30.dp)
         ),
         // No axis line and no ticks, as on the BG graph: the labels show the scale, and the default
