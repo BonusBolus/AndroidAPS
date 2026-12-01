@@ -634,16 +634,18 @@ data class SeriesColors(
 fun rememberSeriesColors(): SeriesColors {
     val iobColor = AapsTheme.generalColors.iobPrediction
     val cobColor = AapsTheme.generalColors.cobPrediction
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    return remember(iobColor, cobColor, onSurface) {
+    // The same colours as the overview chips: autosens ratio = autosens chip, variable ISF = ISF chip.
+    val sensitivityColor = AapsTheme.elementColors.autosens
+    val varSensitivityColor = AapsTheme.elementColors.sensitivity
+    return remember(iobColor, cobColor, sensitivityColor, varSensitivityColor) {
         SeriesColors(
             iob = iobColor,                         // #1e88e5 blue (matches @color/iob)
             absIob = iobColor,                      // same blue as IOB
             cob = cobColor,                         // #FB8C00 orange (matches @color/cob)
             bgi = Color(0xFF00EEEE),                // cyan (matches @color/bgi)
             deviations = Color(0xFF00EEEE),         // cyan (matches @color/bgi — legacy uses per-type colors)
-            sensitivity = onSurface,                // #000000 light / #FFFFFF dark (matches @color/ratio)
-            varSensitivity = onSurface,             // same as sensitivity
+            sensitivity = sensitivityColor,
+            varSensitivity = varSensitivityColor,
             devSlope = Color(0xFFFFFF00),            // yellow (matches @color/devSlopePos)
             heartRate = Color(0xFFFFFF66),           // pale yellow (matches @color/heartRate #FFFFFF66)
             steps = Color(0xFF66FFB8),              // mint green (matches @color/steps)
