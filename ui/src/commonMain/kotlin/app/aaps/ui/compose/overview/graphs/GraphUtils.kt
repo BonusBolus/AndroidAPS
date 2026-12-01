@@ -845,8 +845,8 @@ fun rememberNowLine(minTimestamp: Long, nowTimestamp: Long, color: Color): NowLi
 
 /**
  * The second tier of the overview graphs, at a little more than half the strength of its colour: what
- * the loop calculates or guesses. On BG the basal, the SMBs and the profile switch, and on the belt and
- * on the COB graph the COB failover dots. The series lines on the graphs below BG are at full colour.
+ * the loop calculates or guesses. On BG the basal, the SMBs and the profile switch, and on the belt the
+ * COB failover dots. The series lines on the graphs below BG are at full colour.
  */
 internal const val SECOND_TIER_ALPHA = 0.6f
 
