@@ -1,5 +1,6 @@
 package app.aaps.ui.compose.overview
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,6 +31,7 @@ import app.aaps.core.ui.compose.LocalConfig
 import app.aaps.core.ui.compose.navigation.NavigationRequest
 import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
 import app.aaps.ui.compose.main.TempTargetChipState
+import app.aaps.ui.compose.main.VersionOverlay
 import app.aaps.ui.compose.manageSheet.ManageViewModel
 import app.aaps.ui.compose.overview.aapsClient.AapsClientStatusCard
 import app.aaps.ui.compose.overview.chips.ChipsViewModel
@@ -86,8 +88,11 @@ fun OverviewScreenStacked(
     overlaidBarsHeight: Dp = 0.dp,
     /** Progress of the IOB / graph calculation, 100 when done. Shown as a thin ring inside the BG ring. */
     calcProgress: Int = 100,
-    /** Not used in this layout: the top bar here shows on a pull at the top, see [onScrollAtTopChange]. */
-    @Suppress("UNUSED_PARAMETER") onCompactMenuClick: (() -> Unit)? = null,
+    /**
+     * Opens the menu while the top bar is hidden: then the version line at the top holds the menu button on
+     * its right. Null while the top bar shows.
+     */
+    onCompactMenuClick: (() -> Unit)? = null,
     onScrollAtTopChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -122,6 +127,19 @@ fun OverviewScreenStacked(
             formatDuration = formatDuration
         )
         eatReminderBanner()
+        // The version in its own line above the content, so the main screen does not draw it over the chips. While
+        // the top bar is hidden the menu button is on the right of this line, with its own height: the chips start
+        // right under it and a button over them would cover the profile chip.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End
+        ) {
+            VersionOverlay()
+            if (onCompactMenuClick != null) CompactMenuButton(onClick = onCompactMenuClick)
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
