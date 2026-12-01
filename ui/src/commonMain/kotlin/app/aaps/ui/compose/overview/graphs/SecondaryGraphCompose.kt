@@ -839,7 +839,7 @@ fun rememberCobLine(): LineCartesianLayer.Line {
 
 /**
  * The COB failover dots on the COB graph: only the points, no line. Smaller and fainter than in 4.0.0
- * (4 dp, at [SECOND_TIER_ALPHA]), so they mark the guessed absorption without hiding the COB line.
+ * (6 dp, full colour), so they mark the guessed absorption without hiding the COB line.
  */
 @Composable
 fun rememberCobFailoverDotsLine(): LineCartesianLayer.Line {
@@ -850,7 +850,7 @@ fun rememberCobFailoverDotsLine(): LineCartesianLayer.Line {
             areaFill = null,
             pointProvider = LineCartesianLayer.PointProvider.single(
                 LineCartesianLayer.Point(
-                    component = ShapeComponent(fill = Fill(cobColor.copy(alpha = SECOND_TIER_ALPHA)), shape = CircleShape),
+                    component = ShapeComponent(fill = Fill(cobColor.copy(alpha = COB_FAILOVER_DOT_ALPHA)), shape = CircleShape),
                     size = COB_FAILOVER_DOT_SIZE
                 )
             )
@@ -859,7 +859,10 @@ fun rememberCobFailoverDotsLine(): LineCartesianLayer.Line {
 }
 
 /** The size of a COB failover dot on the COB graph. */
-private val COB_FAILOVER_DOT_SIZE = 4.dp
+private val COB_FAILOVER_DOT_SIZE = 5.dp
+
+/** The strength of a COB failover dot on the COB graph. */
+private const val COB_FAILOVER_DOT_ALPHA = 0.8f
 
 // =========================================================================
 // Label formatters (shared by the IOB and BG graphs)
