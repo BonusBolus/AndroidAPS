@@ -180,7 +180,7 @@ class GraphConfigRepositoryImpl(
                 if (stripIob && type == SeriesType.IOB) continue
                 if (type !in series) series.add(type)
             }
-            return series.take(2)
+            return series
         }
 
         fun fromJson(json: String): GraphConfig {

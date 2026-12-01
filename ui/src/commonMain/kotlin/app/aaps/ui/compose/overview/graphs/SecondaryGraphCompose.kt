@@ -81,7 +81,7 @@ private data class ModelInput(
 /**
  * General-purpose secondary graph composable.
  *
- * Shows one or two series. Every series draws the same way, on either axis:
+ * Shows one or more series. Every series draws the same way, on either axis:
  * - IOB: Blue line with area fill + extended boluses. Manual boluses and SMBs are on the BG graph only:
  *   shown here too, they competed with BG
  * - COB: Orange adaptive-step line with area fill, nothing more. The carbs are marked on the BG graph,
