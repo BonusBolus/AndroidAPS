@@ -1091,7 +1091,8 @@ internal const val AXIS_LABEL_SPACING = 1.5
  *
  * When that spacing leaves fewer than two labels, they may come closer, down to just touching. One
  * label alone says nothing about the scale. On the 100 dp IOB graph an IOB of 4.4 U would otherwise
- * get only "0": the step is 5, and the labels stop at the IOB top of 4.5.
+ * get only "0": the step is 5, and the labels stop at the IOB top of 4.5. When even that leaves one
+ * label, a step of 2.5 x 10^n is tried, see the end of the function.
  */
 internal fun niceAxisLabelValues(
     min: Double,
@@ -1107,17 +1108,28 @@ internal fun niceAxisLabelValues(
     val high = minOf(max, labelMax)
     if (low > high) return emptyList()
 
-    fun labels(spacing: Double): List<Double> {
-        // While the axis is measured for its width there may be no height yet. Any round step does
-        // there: the widest label is at one end of the axis either way.
-        val minStep = if (axisHeight > 0f && labelHeight > 0f) span * labelHeight * spacing / axisHeight else span / 4.0
-        val step = niceNum(minStep, round = false)
+    val hasHeight = axisHeight > 0f && labelHeight > 0f
+
+    fun labelsWithStep(step: Double): List<Double> {
         val first = ceil(low / step - GRID_EPSILON).toLong()
         val last = floor(high / step + GRID_EPSILON).toLong()
         return (first..last).map { it * step }
     }
 
-    return labels(AXIS_LABEL_SPACING).takeIf { it.size >= 2 } ?: labels(spacing = 1.0)
+    // While the axis is measured for its width there may be no height yet. Any round step does
+    // there: the widest label is at one end of the axis either way.
+    fun minStep(spacing: Double): Double = if (hasHeight) span * labelHeight * spacing / axisHeight else span / 4.0
+
+    fun labels(spacing: Double): List<Double> = labelsWithStep(niceNum(minStep(spacing), round = false))
+
+    val closest = labels(AXIS_LABEL_SPACING).takeIf { it.size >= 2 } ?: labels(spacing = 1.0)
+    if (closest.size >= 2 || !hasHeight) return closest
+    // Still one label: a narrow free axis, e.g. a target of 7.1..7.9 on a short graph, where both spacings
+    // give a step of 0.5 and only 7.5 is inside. A step of 2.5 x 10^n lies between two 1, 2, 5 steps and can
+    // still fit two labels that just touch: 7.25, 7.5, 7.75. It is the smallest such step that is not below
+    // the touching distance, so the labels never overlap.
+    val quarterStep = 2.5 * 10.0.pow(ceil(log10(minStep(spacing = 1.0) / 2.5)))
+    return labelsWithStep(quarterStep).takeIf { it.size >= 2 } ?: closest
 }
 
 /**

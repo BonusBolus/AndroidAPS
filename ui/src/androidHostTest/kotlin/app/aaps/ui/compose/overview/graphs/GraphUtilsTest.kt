@@ -304,12 +304,18 @@ internal class GraphUtilsTest {
             assertThat(niceAxisLabelValues(0.0, 9.5 / 0.75, axisHeight = 148f, labelHeight = 42f, labelMax = 9.5)).containsExactly(0.0, 5.0).inOrder()
         }
 
+        /** An algorithm target of 7.1..7.9 mmol/L on a short graph: both spacings give a step of 0.5, and only 7.5 was inside. */
+        @Test
+        fun `a narrow free axis gets a quarter step rather than a single label`() {
+            assertThat(niceAxisLabelValues(7.1, 7.9, axisHeight = 150f, labelHeight = 42f)).containsExactly(7.25, 7.5, 7.75).inOrder()
+        }
+
         @Test
         fun `labels never overlap, and an axis from zero always gets at least two`() {
             // From zero: IOB-like, with labels to the top or only to a top below the axis end
             val fromZero = listOf(0.0 to 0.7, 0.0 to 4.0, -0.05 to 13.3)
                 .flatMap { (min, max) -> listOf(Triple(min, max, max), Triple(min, max, max * 0.75)) }
-            val free = listOf(3.5 to 10.0, 40.0 to 260.0, 95.0 to 105.0).map { (min, max) -> Triple(min, max, max) }
+            val free = listOf(3.5 to 10.0, 40.0 to 260.0, 95.0 to 105.0, 7.1 to 7.9).map { (min, max) -> Triple(min, max, max) }
             for (axisHeight in listOf(60f, 100f, 170f, 250f, 600f)) {
                 for ((min, max, labelMax) in fromZero + free) {
                     val labels = niceAxisLabelValues(min, max, axisHeight, labelHeight = 20f, labelMax = labelMax)
