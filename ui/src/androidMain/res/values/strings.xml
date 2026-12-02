@@ -402,7 +402,6 @@
     <string name="chip_details_isf_at_bg">ISF at each BG</string>
     <string name="chip_details_fixed" comment="Label under a fixed number in a sum">Fixed</string>
     <string name="chip_details_factor" comment="Label under the adjustment factor in the ISF sum">Factor</string>
-    <string name="chip_details_bg_term" comment="The BG part of the ISF sum. ln is the natural logarithm. %1$s=BG, %2$s=insulin divisor, %3$s=result. Example: = ln( 6.7 ÷ 3.6 + 1 ) = 1.05">= ln( %1$s ÷ %2$s + 1 ) = %3$s</string>
     <string name="chip_details_now" comment="Heading of the bar that shows the IOB of this moment">Now</string>
     <string name="chip_details_next_hours">Next hours</string>
     <string name="chip_details_zero_mark" comment="Legend: the vertical line in the bar marks zero">| = 0</string>
@@ -470,24 +469,22 @@
     <string name="chip_details_profile_value" comment="Label of the profile basal line in the basal chart. %1$s=rate. Example: profile 0.60">profile %1$s</string>
     <string name="chip_details_no_smb_value" comment="Label of the dashed rate it would be without SMB. %1$s=rate. Example: no SMB 2.0">no SMB %1$s</string>
     <string name="chip_details_new_temp" comment="Legend of the new temp basal. %1$s=rate with unit, %2$s=duration. Example: New: 0 U/h · 30 min">New: %1$s · %2$s</string>
-    <string name="chip_details_tap_a_name">Tap a name to see what the line means.</string>
     <string name="chip_details_what_is" comment="Screen-reader action of a legend name that opens an explanation. %1$s=name of the line. Example: What is IOB line">What is %1$s</string>
-    <string name="chip_details_guard" comment="Note under the temp basal sums. %1$s=lowest BG of the guard, %2$s=low limit. Example: Guard 6.4 &gt; low 3.5 → no stop for low BG.">Guard %1$s &gt; low %2$s → no stop for low BG.</string>
     <string name="chip_details_marker_naive" comment="Label in the prediction chart. %1$s=naive eventual BG. Example: naive 1.6">naive %1$s</string>
     <string name="chip_details_iob_line">IOB line</string>
-    <string name="chip_details_iob_line_1">BG with only the insulin on board acting.</string>
+    <string name="chip_details_iob_line_1">BG with the insulin on board (the running temp included) and the rise or fall of now.</string>
     <string name="chip_details_iob_line_2">The rise or fall of now fades out within 1 hour.</string>
     <string name="chip_details_zt_line">ZT line (zero temp)</string>
-    <string name="chip_details_zt_line_1">BG if no more insulin is given from now on.</string>
+    <string name="chip_details_zt_line_1">BG if the basal is stopped from now on (zero temp).</string>
     <string name="chip_details_zt_line_2" comment="UAM = unannounced meal">Not part of the SMB guard. Below the low limit it pulls the UAM part down.</string>
     <string name="chip_details_cob_line">COB line</string>
-    <string name="chip_details_cob_line_1">BG with the insulin and the carbs still on board.</string>
-    <string name="chip_details_cob_line_2">The carbs are taken up over the next hours.</string>
+    <string name="chip_details_cob_line_1">BG with the insulin on board and the carbs still to absorb.</string>
+    <string name="chip_details_cob_line_2">A rise of now is not added: the carbs give the rise. A fall of now is added.</string>
     <string name="chip_details_uam_line" comment="UAM = unannounced meal">UAM line</string>
-    <string name="chip_details_uam_line_1">BG if the rise of now goes on and slowly fades.</string>
-    <string name="chip_details_uam_line_2">For a meal you did not enter. Fades within 3 hours.</string>
+    <string name="chip_details_uam_line_1">BG with the insulin on board and a meal you did not enter, guessed from the rise of now.</string>
+    <string name="chip_details_uam_line_2">The guessed meal fades within 3 hours. A fall of now is added too.</string>
     <string name="chip_details_naive_line">Naive eventual BG</string>
-    <string name="chip_details_naive_line_1">Where BG ends from the insulin on board alone.</string>
+    <string name="chip_details_naive_line_1">BG − IOB × ISF: where BG ends from the insulin on board alone.</string>
     <string name="chip_details_naive_line_2">No carbs, no rise or fall of now.</string>
     <string name="a11y_basal_chart" comment="Screen-reader text of the basal chart. %1$s=new rate with unit, %2$s=duration. Example: Basal of the last 3 hours. From now 0 U/h for 30 min">Basal of the last 3 hours. From now %1$s for %2$s</string>
     <string name="chip_details_grams_per_5_min" comment="Unit: grams of carbs per 5 minutes">g / 5 min</string>
@@ -497,7 +494,6 @@
     <string name="chip_details_not_given" comment="The insulin the temp basal could not give because of max basal. %1$s=insulin with unit. Example: not given: 0.31 U">not given: %1$s</string>
     <string name="chip_details_no_smb_line">No SMB: the temp stops at max basal. The rest is not given.</string>
     <string name="chip_details_with_smb_line" comment="%1$s=SMB with unit. Example: With SMB: SMB 0.30 U is given anyway. Max basal does not limit it.">With SMB: SMB %1$s is given anyway. Max basal does not limit it.</string>
-    <string name="chip_details_max_basal_source" comment="Where max basal comes from: the smallest of three values. %1$s=max basal, %2$s=max basal allowed (setting after the limits), %3$s and %6$s=multipliers, %4$s=max daily basal, %5$s=%3$s × %4$s, %7$s=current basal, %8$s=%6$s × %7$s, all in U/h. Example: Max basal 2.00 = smallest of: max basal allowed 2.00, 3 × 0.80 = 2.40, 4 × 0.60 = 2.40">Max basal %1$s = smallest of: max basal allowed %2$s, %3$s × %4$s = %5$s, %6$s × %7$s = %8$s</string>
     <string name="chip_details_now_tick" comment="Time label on a chart axis: this moment">now</string>
     <string name="chip_details_hours_ago" comment="Time label on a chart axis. %1$d=hours before now. Example: −3h">−%1$dh</string>
     <string name="chip_details_hours_ahead" comment="Time label on a chart axis. %1$d=hours after now. Example: +2h">+%1$dh</string>
@@ -509,20 +505,40 @@
     <string name="chip_details_temp_cancelled">Temp cancelled → profile basal</string>
     <string name="chip_details_loop_run" comment="When the loop ran. %1$s=time, %2$s=how long ago. Example: Loop run 14:05 · 3 min ago">Loop run %1$s · %2$s</string>
     <string name="chip_details_no_data">No data yet</string>
+    <string name="chip_details_divisor" comment="Label under the insulin divisor in a sum">Divisor</string>
+    <string name="chip_details_includes" comment="Heading of the list of what a prediction line includes">Includes</string>
+    <string name="chip_details_included" comment="Screen-reader text of a check mark: this part is included">Included</string>
+    <string name="chip_details_not_included" comment="Screen-reader text of a cross: this part is not included">Not included</string>
+    <string name="chip_details_part_insulin">Insulin on board</string>
+    <string name="chip_details_part_insulin_zero_temp">Insulin on board, with the basal stopped from now</string>
+    <string name="chip_details_part_deviation">Rise or fall of now</string>
+    <string name="chip_details_part_deviation_fall">Only a fall of now</string>
+    <string name="chip_details_part_uam">A meal guessed from the rise of now</string>
+    <string name="chip_details_part_carbs">Entered carbs</string>
+    <string name="chip_details_max_basal_how" comment="Screen-reader action of the max basal value: shows how it is made">Show how max basal is made</string>
+    <string name="chip_details_used" comment="Mark at the smallest value, the one that is used">← used</string>
+    <string name="chip_details_max_basal_allowed" comment="Label under the max basal setting after the limits">Max basal allowed</string>
+    <string name="chip_details_max_daily_basal" comment="Label under the largest basal rate of the profile">Max daily basal</string>
+    <string name="chip_details_current_basal" comment="Label under the basal rate of now">Current basal</string>
+    <string name="chip_details_note_smb_no_low_temp">SMB given without a low temp: no No SMB and With SMB bars.</string>
+    <string name="chip_details_note_below_max">Rate below max basal: all of it is given.</string>
+    <string name="chip_details_smb_allowed">SMB allowed</string>
+    <string name="chip_details_smb_blocked">SMB blocked</string>
+    <string name="chip_details_no_low_stop">No stop for low BG</string>
+    <string name="chip_details_guard_label" comment="Label under the lowest BG of the guard (minGuardBG) in a sum">Guard</string>
+    <string name="chip_details_low_label" comment="Label under the low BG limit in a sum">Low</string>
+    <string name="chip_details_minutes" comment="Label under a number of minutes in a sum">Minutes</string>
+    <string name="chip_details_uam_minutes">UAM minutes: IOB is more than COB ÷ IC.</string>
     <string name="chip_details_smb_given" comment="%1$s=SMB with unit. Example: SMB given: 0.30 U">SMB given: %1$s</string>
     <string name="chip_details_smb_asked_not_given" comment="The algorithm asked for an SMB, but none was given in this run. %1$s=SMB with unit. Example: SMB asked for: 0.30 U, not given">SMB asked for: %1$s, not given</string>
     <string name="chip_details_smb_none">No SMB in this run</string>
     <string name="chip_details_smb_off">SMB is off for this run (settings or conditions).</string>
     <string name="chip_details_smb_max_delta">BG rises fast (max delta above 20% of BG): SMB blocked.</string>
     <string name="chip_details_smb_too_soon" comment="%1$d=SMB interval in minutes. Example: Too soon after the last bolus (SMB interval 3 min).">Too soon after the last bolus (SMB interval %1$d min).</string>
-    <string name="chip_details_smb_guard_allowed" comment="%1$s=lowest BG of the guard, %2$s=low limit. Example: Guard 6.4 ≥ low 3.5 → SMB allowed">Guard %1$s ≥ low %2$s → SMB allowed</string>
-    <string name="chip_details_smb_guard_blocked" comment="%1$s=lowest BG of the guard, %2$s=low limit. Example: Guard 3.2 &lt; low 3.5 → SMB blocked">Guard %1$s &lt; low %2$s → SMB blocked</string>
     <string name="chip_details_half" comment="Label under half of the insulin needed in a sum">Half</string>
     <string name="chip_details_max_smb" comment="Label under the largest SMB allowed in a sum">Max SMB</string>
     <string name="chip_details_limited" comment="Label under the smaller of half and max SMB, before rounding">Limited</string>
     <string name="chip_details_steps_of" comment="Label under the number of pump steps. %1$s=size of one step in U. Example: steps of 0.05">steps of %1$s</string>
-    <string name="chip_details_max_smb_source" comment="%1$s=max SMB in U, %2$d=minutes of basal, %3$s=current basal with unit. Example: Max SMB 0.30 = 30 min × 0.60 U/h ÷ 60">Max SMB %1$s = %2$d min × %3$s ÷ 60</string>
-    <string name="chip_details_max_smb_source_uam" comment="As chip_details_max_smb_source, with the UAM minutes because IOB is more than COB ÷ IC">Max SMB %1$s = %2$d min (UAM: IOB &gt; COB ÷ IC) × %3$s ÷ 60</string>
     <string name="chip_details_smb_not_max_basal">Max basal does not limit the SMB.</string>
     <string name="chip_details_max_iob">Max IOB</string>
     <string name="chip_details_room" comment="Insulin that still fits under max IOB. %1$s=insulin with unit. Example: room 2.08 U">room %1$s</string>

@@ -343,6 +343,14 @@ internal class ChipDetailsBuildersTest {
     }
 
     @Test
+    fun `hidden bars and the not given part are explained`() {
+        val s = tbr().build(run(rt(highTemp.copy(requestedRate = 1.6), rate = 1.6, duration = 30)), 1.0, null, null)
+        assertThat(s.barNotes).containsExactly("No SMB in this run", "Rate below max basal: all of it is given.").inOrder()
+        val withSmb = tbr().build(run(rt(highTemp, rate = 2.0, duration = 30, units = 0.4), smbGiven = 0.4), 1.0, null, null)
+        assertThat(withSmb.barNotes).containsExactly("SMB given without a low temp: no No SMB and With SMB bars.")
+    }
+
+    @Test
     fun `other path shows only the reason`() {
         val s = tbr().build(run(rt(RtDetails(algorithmBasal = 1.0, maxSafeBasal = 2.0), rate = 0.0, duration = 30)), 1.0, null, null)
         assertThat(s.needed).isNull()
@@ -362,7 +370,7 @@ internal class ChipDetailsBuildersTest {
         assertThat(s.algorithmBasal).isNull()
         assertThat(s.maxBasal).isEmpty()
         assertThat(s.needed).isNull()
-        assertThat(s.maxBasalSource).isEmpty()
+        assertThat(s.maxBasalSource).isNull()
     }
 
     @Test
@@ -381,7 +389,11 @@ internal class ChipDetailsBuildersTest {
         whenever(p.current_basal_safety_multiplier).thenReturn(4.0)
         whenever(p.current_basal).thenReturn(0.6)
         val s = tbr().build(run(rt(highTemp), profile = p), 0.6, null, null)
-        assertThat(s.maxBasalSource).isEqualTo("Max basal 2.00 = smallest of: max basal allowed 2.00, 3 × 0.80 = 2.40, 4 × 0.60 = 2.40")
+        val m = s.maxBasalSource!!
+        assertThat(listOf(m.allowed, m.dailyFactor, m.maxDaily, m.fromDaily, m.currentFactor, m.current, m.fromCurrent, m.result))
+            .containsExactly("2.00", "3", "0.80", "2.40", "4", "0.60", "2.40", "2.00").inOrder()
+        // The max basal allowed is the smallest: it is the one used
+        assertThat(m.used).isEqualTo(0)
     }
 
     @Test
@@ -498,7 +510,8 @@ internal class ChipDetailsBuildersTest {
         assertThat(listOf(c.needed, c.half, c.maxSmb, c.limited, c.steps, c.step, c.smb)).containsExactly("0.86", "0.43", "0.30", "0.30", "6", "0.05", "0.30").inOrder()
         assertThat(c.cut).isTrue()
         assertThat(c.approx).isFalse()
-        assertThat(c.maxSmbSource).isEqualTo("Max SMB 0.30 = 30 min × 0.60 U/h ÷ 60")
+        assertThat(listOf(c.minutes, c.currentBasal)).containsExactly("30", "0.60").inOrder()
+        assertThat(c.uamMinutes).isFalse()
         assertThat(s.guard!!.allowed).isTrue()
         assertThat(s.tempLine).isEqualTo("With this SMB: temp basal 0.00 U/h · 30 min")
         assertThat(s.iobRoom!!.room).isEqualTo("room 2.08 U")

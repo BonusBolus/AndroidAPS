@@ -376,29 +376,10 @@ fun BgGraphCompose(
     // =========================================================================
 
     // Profile basal: dashed line, no fill, step connector
-    val profileBasalLine = remember(basalColor) {
-        LineCartesianLayer.Line(
-            fill = LineCartesianLayer.LineFill.single(Fill(basalColor)),
-            stroke = LineCartesianLayer.LineStroke.Dashed(
-                thickness = 1.dp,
-                cap = StrokeCap.Round,
-                dashLength = 1.dp,
-                gapLength = 2.dp
-            ),
-            areaFill = null,
-            interpolator = Square
-        )
-    }
+    val profileBasalLine = remember(basalColor) { createProfileBasalLine(basalColor) }
 
     // Actual delivered basal: solid line with semi-transparent area fill, step connector
-    val actualBasalLine = remember(basalColor) {
-        LineCartesianLayer.Line(
-            fill = LineCartesianLayer.LineFill.single(Fill(basalColor)),
-            stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.dp),
-            areaFill = LineCartesianLayer.AreaFill.single(Fill(basalColor.copy(alpha = BASAL_AREA_ALPHA))),
-            interpolator = Square
-        )
-    }
+    val actualBasalLine = remember(basalColor) { createActualBasalLine(basalColor) }
 
     // Profile last, so its dashed line is drawn over the fill of the actual basal
     val basalLines = remember(actualBasalLine, profileBasalLine) {
@@ -956,14 +937,14 @@ private fun createMarkerLine(color: Color, shapeOf: (tipInset: Float) -> Shape, 
  * @param formatGlucose a measured value, given in the user's units, as text with the user's decimals
  */
 /** The strength of [InRangeShade]: a hint of green, not a fill that competes with the readings. */
-private const val IN_RANGE_SHADE_ALPHA = 0.15f
+internal const val IN_RANGE_SHADE_ALPHA = 0.15f
 
 /**
  * The in-range shade between [low] and [high] on the BG axis, drawn under the layers. Vico's
  * `HorizontalBox` draws over them, and its translucent green then tinted every reading and marker
  * inside the range, so a bolus looked one colour in range and another out of it.
  */
-private data class InRangeShade(private val low: Double, private val high: Double, private val color: Color) : Decoration {
+internal data class InRangeShade(private val low: Double, private val high: Double, private val color: Color) : Decoration {
 
     override fun drawUnderLayers(context: CartesianDrawingContext) {
         with(context) {

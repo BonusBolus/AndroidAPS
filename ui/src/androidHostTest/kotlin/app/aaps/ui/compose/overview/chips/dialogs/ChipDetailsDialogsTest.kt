@@ -42,7 +42,7 @@ class ChipDetailsDialogsTest {
     @Test
     fun `isf dialog shows the tdd parts, the sum and the average`() {
         compose.setAapsContent(AapsScreenFixture()) { IsfDetailsDialog(ChipDetailsSamples.isfMmol, onDismiss = {}) }
-        assertShown("Variable ISF: 5.6", "31.3 U", "36.0 U", "34%", "100", "0.55", "1.05", "= ln( 6.7 ÷ 3.6 + 1 ) = 1.05", "1469", "288", "5.1")
+        assertShown("Variable ISF: 5.6", "31.3 U", "36.0 U", "34%", "100", "0.55", "1.05", "ln(", "Divisor", "3.6", "1469", "288", "5.1")
         compose.onNodeWithContentDescription("ISF at each BG. At BG 6.7 the ISF is 5.6").assertExists()
         compose.onNodeWithContentDescription("Variable ISF of the last 24 hours. Average 5.1, now 5.6").assertExists()
     }
@@ -50,7 +50,7 @@ class ChipDetailsDialogsTest {
     @Test
     fun `isf dialog without a variable isf in the newest result has no average part`() {
         compose.setAapsContent(AapsScreenFixture()) { IsfDetailsDialog(ChipDetailsSamples.isfMgdl, onDismiss = {}) }
-        assertShown("1800", "= ln( 121 ÷ 65 + 1 ) = 1.05", "101")
+        assertShown("1800", "121", "65", "101")
         compose.onAllNodesWithText("Sum 24 h").assertCountEquals(0)
     }
 
@@ -94,7 +94,7 @@ class ChipDetailsDialogsTest {
     @Test
     fun `temp basal dialog shows the guard and the basal chart`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
-        assertShown("Guard 6.4 > low 3.5 → no stop for low BG.", "New: 0 U/h · 30 min")
+        assertShown("Guard", "6.4", "≥", "3.5", "No stop for low BG", "New: 0 U/h · 30 min")
         compose.onNodeWithContentDescription("Basal of the last 3 hours. From now 0 U/h for 30 min").assertExists()
     }
 
@@ -111,7 +111,7 @@ class ChipDetailsDialogsTest {
     fun `the naive popup shows how the naive eventual BG is made`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
         compose.onAllNodesWithText("Naive").onFirst().performScrollTo().performClick()
-        assertShown("Naive eventual BG", "Where BG ends from the insulin on board alone.", "6.7", "0.92", "≈")
+        assertShown("Naive eventual BG", "BG − IOB × ISF: where BG ends from the insulin on board alone.", "Includes", "Insulin on board", "Entered carbs", "6.7", "0.92", "≈")
     }
 
     @Test
@@ -143,5 +143,18 @@ class ChipDetailsDialogsTest {
         compose.setAapsContent(AapsScreenFixture()) { IobDetailsDialog(ChipDetailsSamples.iob, onDismiss = { dismissed++ }) }
         compose.onNodeWithText("OK").performClick()
         assertThat(dismissed).isEqualTo(1)
+    }
+
+    @Test
+    fun `a tap on max basal shows how it is made`() {
+        compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp, onDismiss = {}) }
+        compose.onAllNodesWithText("max 2.0 U/h").onFirst().performScrollTo().performClick()
+        assertShown("Max basal allowed", "Max daily basal", "Current basal", "← used", "2.40")
+    }
+
+    @Test
+    fun `temp basal dialog says why parts are hidden`() {
+        compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp.copy(barNotes = listOf("No SMB in this run")), onDismiss = {}) }
+        assertShown("No SMB in this run")
     }
 }

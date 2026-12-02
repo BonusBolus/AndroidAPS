@@ -14,7 +14,12 @@ import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
+import app.aaps.core.interfaces.overview.graph.SeriesType
 import app.aaps.ui.UiStrings
+import app.aaps.ui.compose.overview.graphs.createPredictionLine
+import app.aaps.ui.compose.overview.graphs.createSeriesLine
+import app.aaps.ui.compose.overview.graphs.rememberSeriesColors
+import androidx.compose.runtime.remember
 
 /** Alpha of the shade for the 7-day average bars and the autosens line of the 24 h chart. */
 private const val SHADE_ALPHA = 0.6f
@@ -22,8 +27,9 @@ private const val SHADE_ALPHA = 0.6f
 /** Alpha of the autosens min..max band in the 24 h chart. */
 private const val BAND_ALPHA = 0.12f
 
-/** Alpha of the deviation dots. */
-private const val DOT_ALPHA = 0.55f
+/** Heights of the 8 h and 24 h rows of deviation dots. */
+private const val ROW_8H = 0.75f
+private const val ROW_24H = 0.25f
 
 /** What the autosens dialog shows. All values are display-ready. */
 @Immutable
@@ -246,21 +252,22 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                 if (calc != null || tdd != null) HorizontalDivider()
                 Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
                     SectionHeader(last24h, autosens, unit = stringResource(UiStrings.chip_details_ratio_unit))
-                    ChartCanvas(
+                    // The overview series: autosens as on the SENS graph, the algorithm ratio dashed as its partner
+                    val colors = rememberSeriesColors()
+                    DetailsChart(
+                        series = listOf(
+                            ChartSeries(history.autosens, createSeriesLine(SeriesType.SENSITIVITY, colors)),
+                            ChartSeries(history.algorithm, createSeriesLine(SeriesType.ALGO_AUTOSENS, colors))
+                        ),
                         xTicks = history.xTicks,
                         yTicks = history.yTicks,
-                        description = stringResource(UiStrings.a11y_autosens_history, history.autosensNow, history.algorithmNow)
-                    ) { plot, _ ->
-                        val top = plot.yAt(history.bandHigh)
-                        if (history.showBand) drawRect(autosens.copy(alpha = BAND_ALPHA), Offset(plot.left, top), Size(plot.width, plot.yAt(history.bandLow) - top))
-                        drawPolyline(plot, history.autosens, autosens.copy(alpha = SHADE_ALPHA))
-                        drawPolyline(plot, history.algorithm, autosens, dashed = true)
-                        history.autosens.lastOrNull()?.let { drawCircle(autosens.copy(alpha = SHADE_ALPHA), CHART_DOT_RADIUS.toPx() * 0.8f, plot.at(it)) }
-                        history.algorithm.lastOrNull()?.let { drawCircle(autosens, CHART_DOT_RADIUS.toPx(), plot.at(it)) }
-                    }
+                        description = stringResource(UiStrings.a11y_autosens_history, history.autosensNow, history.algorithmNow),
+                        shades = if (history.showBand) listOf(ChartShade(history.bandLow, history.bandHigh, autosens.copy(alpha = BAND_ALPHA))) else emptyList(),
+                        marks = listOfNotNull(history.algorithm.lastOrNull()?.let { ChartMark(it, autosens) })
+                    )
                     LegendRow {
-                        LegendItem(stringResource(UiStrings.chip_details_autosens), autosens.copy(alpha = SHADE_ALPHA), SwatchStyle.LINE)
-                        LegendItem(stringResource(UiStrings.chip_details_algorithm), autosens, SwatchStyle.DASHED_LINE)
+                        LegendItem(stringResource(UiStrings.chip_details_autosens), colors.colorFor(SeriesType.SENSITIVITY), SwatchStyle.LINE)
+                        LegendItem(stringResource(UiStrings.chip_details_algorithm), colors.colorFor(SeriesType.ALGO_AUTOSENS), SwatchStyle.DASHED_LINE)
                         if (history.showBand) LegendItem(stringResource(UiStrings.chip_details_autosens_limits, history.bandLowLabel, history.bandHighLabel), autosens.copy(alpha = BAND_ALPHA))
                     }
                 }
@@ -288,32 +295,30 @@ private fun PeriodRow(badge: String, period: AutosensPeriod, medianLabel: String
 /** Two rows of deviation dots (8 h, 24 h) with their median as a mark. */
 @Composable
 private fun DeviationChart(state: AutosensCalc) {
-    val dots = MaterialTheme.colorScheme.onSurface.copy(alpha = DOT_ALPHA)
+    val dots = MaterialTheme.colorScheme.onSurface
     val median = AapsTheme.elementColors.autosens
     val axis = MaterialTheme.colorScheme.outlineVariant
     val strips = state.deviations
+    // The rows of dots, drawn like the prediction dots of the overview
+    val dotLine = remember(dots) { createPredictionLine(dots) }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(
             stringResource(UiStrings.chip_details_deviations),
             MaterialTheme.colorScheme.onSurfaceVariant,
             unit = stringResource(UiStrings.chip_details_per_5_min, state.bgUnit)
         )
-        ChartCanvas(
+        DetailsChart(
+            series = listOf(
+                ChartSeries(strips.dots8h.sorted().map { ChartPoint(it, ROW_8H) }, dotLine),
+                ChartSeries(strips.dots24h.sorted().map { ChartPoint(it, ROW_24H) }, dotLine)
+            ),
             xTicks = strips.ticks,
-            yTicks = listOf(ScaleTick(0.75f, stringResource(UiStrings.chip_details_8h)), ScaleTick(0.25f, stringResource(UiStrings.chip_details_24h))),
-            description = stringResource(UiStrings.a11y_deviation_strips, state.period8h.median, state.period24h.median)
-        ) { plot, _ ->
-            val zeroX = plot.xAt(strips.zero)
-            drawLine(axis, Offset(zeroX, plot.top), Offset(zeroX, plot.bottom))
-            listOf(Triple(0.75f, strips.dots8h, strips.median8h), Triple(0.25f, strips.dots24h, strips.median24h)).forEach { (row, xs, med) ->
-                val y = plot.yAt(row)
-                xs.forEach { drawCircle(dots, CHART_DOT_RADIUS.toPx() / 2, Offset(plot.xAt(it), y)) }
-                val medX = plot.xAt(med)
-                val half = plot.height / 8
-                drawLine(median, Offset(medX, y - half), Offset(medX, y + half), CHART_STROKE.toPx())
-            }
-        }
-        LegendRow { LegendItem(stringResource(UiStrings.agp_median), median, SwatchStyle.LINE) }
+            yTicks = listOf(ScaleTick(ROW_8H, stringResource(UiStrings.chip_details_8h)), ScaleTick(ROW_24H, stringResource(UiStrings.chip_details_24h))),
+            description = stringResource(UiStrings.a11y_deviation_strips, state.period8h.median, state.period24h.median),
+            vLines = listOf(ChartVLine(strips.zero, axis)),
+            marks = listOf(ChartMark(ChartPoint(strips.median8h, ROW_8H), median, MarkStyle.RING), ChartMark(ChartPoint(strips.median24h, ROW_24H), median, MarkStyle.RING))
+        )
+        LegendRow { LegendItem(stringResource(UiStrings.agp_median), median, SwatchStyle.DOT) }
     }
 }
 

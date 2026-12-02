@@ -19,6 +19,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
+import app.aaps.core.graph.vico.Square
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -1254,3 +1256,21 @@ fun activityOverlayScale(
 
 /** Alpha of the area under the delivered basal on the BG graph (and in the temp basal details). */
 internal const val BASAL_AREA_ALPHA = 0.15f
+
+/** The profile basal of the BG graph: a dotted step line, no fill. Also used by the chip detail dialogs. */
+internal fun createProfileBasalLine(color: Color): LineCartesianLayer.Line =
+    LineCartesianLayer.Line(
+        fill = LineCartesianLayer.LineFill.single(Fill(color)),
+        stroke = LineCartesianLayer.LineStroke.Dashed(thickness = 1.dp, cap = StrokeCap.Round, dashLength = 1.dp, gapLength = 2.dp),
+        areaFill = null,
+        interpolator = Square
+    )
+
+/** The delivered basal of the BG graph: a solid step line with a light area. Also used by the chip detail dialogs. */
+internal fun createActualBasalLine(color: Color): LineCartesianLayer.Line =
+    LineCartesianLayer.Line(
+        fill = LineCartesianLayer.LineFill.single(Fill(color)),
+        stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.dp),
+        areaFill = LineCartesianLayer.AreaFill.single(Fill(color.copy(alpha = BASAL_AREA_ALPHA))),
+        interpolator = Square
+    )

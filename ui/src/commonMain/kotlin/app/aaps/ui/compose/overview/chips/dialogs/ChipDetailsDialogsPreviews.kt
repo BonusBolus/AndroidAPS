@@ -255,6 +255,9 @@ internal object ChipDetailsSamples {
     /** High temp path, no SMB: basal + 2 × insulinReq. */
     val tbrHighTemp = TbrDetailsUiState(
         tempSet = true,
+        maxBasalSource = MaxBasalSource(
+            allowed = "2.00", dailyFactor = "3", maxDaily = "0.80", fromDaily = "2.40", currentFactor = "4", current = "0.60", fromCurrent = "2.40", result = "2.00", used = 0
+        ),
         lines = listOf(DialogLine("Profile basal: 0.60 U/h"), DialogLine("Basal in algorithm: 0.89 U/h"), DialogLine("Temp basal: 2.0 U/h · 30 min", emphasis = LineEmphasis.VALUE)),
         profileBasal = BarValue("0.60", 0.24f),
         algorithmBasal = BarValue("0.89", 0.36f),

@@ -8,11 +8,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
+import app.aaps.ui.compose.overview.graphs.createPredictionLine
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -68,8 +69,12 @@ data class SmbChain(
     val step: String,
     /** The micro bolus the algorithm asked for. */
     val smb: String,
-    /** How max SMB is made, e.g. "Max SMB 0.30 = 30 min × 0.60 U/h ÷ 60". */
-    val maxSmbSource: String,
+    /** The minutes of basal of max SMB, e.g. "30". */
+    val minutes: String,
+    /** The current basal of the algorithm in U/h, e.g. "0.60". Empty on a client: then the max SMB sum is not shown. */
+    val currentBasal: String,
+    /** True when the UAM minutes were used (IOB > COB ÷ IC). */
+    val uamMinutes: Boolean,
     /** True when rounding makes the shown numbers not give the next value exactly: "≈". */
     val approx: Boolean = false
 )
@@ -111,12 +116,7 @@ fun SmbDetailsSection(state: SmbDetailsUiState) {
         val guard = state.guard
         if (guard != null || state.notes.isNotEmpty()) {
             EquationBox {
-                guard?.let {
-                    EquationNote(
-                        stringResource(if (it.allowed) UiStrings.chip_details_smb_guard_allowed else UiStrings.chip_details_smb_guard_blocked, it.guardBg, it.low),
-                        color = if (it.allowed) null else limit
-                    )
-                }
+                guard?.let { GuardRow(it.guardBg, it.low, allowed = it.allowed, result = stringResource(if (it.allowed) UiStrings.chip_details_smb_allowed else UiStrings.chip_details_smb_blocked)) }
                 state.notes.forEach { EquationNote(it) }
             }
         }
@@ -146,7 +146,19 @@ fun SmbDetailsSection(state: SmbDetailsUiState) {
                     EquationOp(if (chain.approx) Op.APPROX else Op.EQUALS)
                     EquationTerm(chain.smb, stringResource(CoreUiStrings.smb_shortname), insulin, result = true)
                 }
-                if (chain.maxSmbSource.isNotEmpty()) EquationNote(chain.maxSmbSource)
+                // round( minutes × basal ÷ 60 , 1 ) = max SMB
+                if (chain.currentBasal.isNotEmpty()) {
+                    EquationRow {
+                        EquationTerm(chain.minutes, stringResource(UiStrings.chip_details_minutes))
+                        EquationOp(Op.TIMES)
+                        EquationTerm(chain.currentBasal, stringResource(CoreUiStrings.basal), AapsTheme.elementColors.tempBasal)
+                        EquationOp(Op.DIVIDE)
+                        EquationOp("60")
+                        EquationOp(Op.APPROX)
+                        EquationTerm(chain.maxSmb, stringResource(UiStrings.chip_details_max_smb), result = true)
+                    }
+                    if (chain.uamMinutes) EquationNote(stringResource(UiStrings.chip_details_uam_minutes))
+                }
                 EquationNote(stringResource(UiStrings.chip_details_smb_not_max_basal))
             }
         }
@@ -164,12 +176,15 @@ fun SmbDetailsSection(state: SmbDetailsUiState) {
         state.timeline?.let { timeline ->
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
                 SectionHeader(stringResource(UiStrings.chip_details_last_smbs), insulin, unit = stringResource(CoreUiStrings.insulin_unit_shortname))
-                ChartCanvas(xTicks = timeline.xTicks, yTicks = timeline.yTicks, description = timeline.description) { plot, _ ->
-                    timeline.points.forEach { p ->
-                        val x = plot.xAt(p.x)
-                        drawLine(insulin, Offset(x, plot.bottom), Offset(x, plot.yAt(p.y)), CHART_STROKE.toPx() * 2)
-                    }
-                }
+                // One dot per SMB at its amount, as the prediction dots of the overview
+                val dots = remember(insulin) { createPredictionLine(insulin) }
+                DetailsChart(
+                    series = listOf(ChartSeries(timeline.points, dots)),
+                    xTicks = timeline.xTicks,
+                    yTicks = timeline.yTicks,
+                    description = timeline.description,
+                    marks = timeline.points.map { ChartMark(it, insulin, size = 4.dp) }
+                )
             }
         }
         if (state.tempLine.isNotEmpty()) EquationNote(state.tempLine)

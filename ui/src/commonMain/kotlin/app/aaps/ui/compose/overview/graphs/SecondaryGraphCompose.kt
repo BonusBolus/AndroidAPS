@@ -901,7 +901,7 @@ private fun deviationColor(type: DeviationType): Color = when (type) {
 }
 
 /** Columns: a step line with solid area fill and no stroke. Used for the deviations (one color per type) and the steps. */
-private fun createColumnLine(color: Color): LineCartesianLayer.Line {
+internal fun createColumnLine(color: Color): LineCartesianLayer.Line {
     return LineCartesianLayer.Line(
         fill = LineCartesianLayer.LineFill.single(Fill(color)),
         stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 0.dp),

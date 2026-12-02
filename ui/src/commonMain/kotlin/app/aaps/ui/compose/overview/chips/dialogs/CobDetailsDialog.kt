@@ -8,15 +8,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.unit.dp
 import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
@@ -24,7 +21,10 @@ import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.overview.graphs.COB_FAILOVER_DOT_ALPHA
-import app.aaps.ui.compose.overview.graphs.COB_FAILOVER_DOT_SIZE
+import app.aaps.ui.compose.overview.graphs.createColumnLine
+import app.aaps.ui.compose.overview.graphs.rememberCobFailoverDotsLine
+import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.compose.common.Fill
 
 /** Absorbed carbs are drawn as a lighter shade of the COB colour. */
 private const val ABSORBED_ALPHA = 0.45f
@@ -129,25 +129,24 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
     val deviationColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = DEVIATION_ALPHA)
     val gramsPerHour = stringResource(UiStrings.chip_details_grams_per_hour)
     val badgeColor = MaterialTheme.colorScheme.outlineVariant
-    val badgeStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
-    val measurer = rememberTextMeasurer()
     val chart = state.chart
     val minLabel = if (state.minVaries) stringResource(UiStrings.chip_details_min_latest, state.minDeviation) else stringResource(UiStrings.chip_details_min, state.minDeviation)
     val usedColor = AapsTheme.elementColors.cob
     // Off by default: the line of the deviation that was really used, drawn over the bars.
     var showUsedLine by rememberSaveable { mutableStateOf(false) }
 
-    /** The meal markers: a dashed line and a round number at the top, in both charts. */
-    fun DrawScope.mealMarkers(plot: Rect, numbered: Boolean) = chart.mealX.forEachIndexed { i, x ->
-        val lineX = plot.xAt(x)
-        drawLine(badgeColor, Offset(lineX, plot.top), Offset(lineX, plot.bottom), CHART_STROKE.toPx() / 2, pathEffect = dashEffect())
-        if (numbered) {
-            val center = Offset(lineX, plot.top + CHART_DOT_RADIUS.toPx())
-            drawCircle(badgeColor, CHART_DOT_RADIUS.toPx() * 1.4f, center)
-            val layout = measurer.measure((i + 1).toString(), badgeStyle)
-            drawText(layout, topLeft = Offset(center.x - layout.size.width / 2f, center.y - layout.size.height / 2f))
-        }
+    // The overview styles: deviations as columns standing on 0, the failover dots of the COB graph
+    val columnLine = remember(deviationColor) { createColumnLine(deviationColor) }
+    val failoverDots = rememberCobFailoverDotsLine()
+    val minLine = remember(cob) {
+        LineCartesianLayer.Line(
+            fill = LineCartesianLayer.LineFill.single(Fill(cob)),
+            stroke = LineCartesianLayer.LineStroke.Dashed(thickness = 1.dp, cap = StrokeCap.Round, dashLength = 4.dp, gapLength = 3.dp)
+        )
     }
+    val solidCobLine = remember(cob) { LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(cob))) }
+    /** The meal starts: a dashed line, numbered in the first chart. */
+    fun mealLines(numbered: Boolean) = chart.mealX.mapIndexed { i, x -> ChartVLine(x, badgeColor, if (numbered) (i + 1).toString() else "") }
 
     // Without an active meal there is nothing to draw: only the lines.
     ChipDetailsDialog(title = stringResource(CoreUiStrings.cob), lines = state.lines, onDismiss = onDismiss, content = if (state.meals.isEmpty()) null else ({
@@ -176,43 +175,36 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 unit = stringResource(UiStrings.chip_details_per_5_min, state.bgUnit)
             )
             // No time labels here: the rate chart below has them, on the same axis.
-            ChartCanvas(
+            DetailsChart(
+                series = buildList {
+                    add(ChartSeries(chart.points.map { ChartPoint(it.x, it.deviationY) }, columnLine))
+                    // The min carb impact of each point: it can change over time (AAPS, weighted average)
+                    add(ChartSeries(chart.points.map { ChartPoint(it.x, it.minImpactY) }, minLine))
+                    add(ChartSeries(chart.points.filter { it.minUsed }.map { ChartPoint(it.x, it.minImpactY) }, failoverDots))
+                    if (showUsedLine) add(ChartSeries(chart.points.map { ChartPoint(it.x, it.usedDeviationY) }, solidCobLine))
+                },
                 xTicks = emptyList(),
                 yTicks = chart.deviationTicks,
-                description = stringResource(UiStrings.a11y_cob_deviations, state.minDeviation)
-            ) { plot, text ->
-                mealMarkers(plot, numbered = true)
-                val zeroY = plot.yAt(chart.zeroY)
-                val barWidth = (plot.width / chart.points.size.coerceAtLeast(1)) * 0.6f
-                chart.points.forEach { point ->
-                    val x = plot.xAt(point.x)
-                    drawLine(deviationColor, Offset(x, zeroY), Offset(x, plot.yAt(point.deviationY)), barWidth)
-                }
-                // The min carb impact of each point: it can change over time (AAPS, weighted average)
-                drawPolyline(plot, chart.points.map { ChartPoint(it.x, it.minImpactY) }, cob, dashed = true)
-                text.draw(this, minLabel, Offset(plot.right - plot.width / 10, plot.yAt(chart.minImpactY)), color = cob)
-                chart.points.filter { it.minUsed }.forEach { drawCircle(failover, COB_FAILOVER_DOT_SIZE.toPx() / 2, Offset(plot.xAt(it.x), plot.yAt(it.minImpactY))) }
-                if (showUsedLine) drawPolyline(plot, chart.points.map { ChartPoint(it.x, it.usedDeviationY) }, usedColor)
-            }
+                description = stringResource(UiStrings.a11y_cob_deviations, state.minDeviation),
+                zeroY = chart.zeroY,
+                vLines = mealLines(numbered = true),
+                marks = listOf(ChartMark(ChartPoint(0.9f, chart.minImpactY), cob, text = minLabel, size = 0.dp))
+            )
             FilterChip(
                 selected = showUsedLine,
                 onClick = { showUsedLine = !showUsedLine },
                 label = { Text(stringResource(UiStrings.chip_details_dev_line)) }
             )
             SectionHeader(stringResource(UiStrings.chip_details_absorption), cob, unit = gramsPerHour)
-            ChartCanvas(
+            // A line only: the rate axis is zoomed to the data and does not start at 0, so no area
+            DetailsChart(
+                series = listOf(ChartSeries(chart.points.map { ChartPoint(it.x, it.rateY) }, solidCobLine)),
                 xTicks = chart.xTicks,
                 yTicks = chart.rateTicks,
-                description = stringResource(UiStrings.a11y_cob_curve, state.rate)
-            ) { plot, text ->
-                mealMarkers(plot, numbered = false)
-                drawPolyline(plot, chart.points.map { ChartPoint(it.x, it.rateY) }, cob)
-                chart.points.lastOrNull()?.let { last ->
-                    val dot = plot.at(ChartPoint(last.x, last.rateY))
-                    drawCircle(cob, CHART_DOT_RADIUS.toPx(), dot)
-                    text.draw(this, state.rate, dot)
-                }
-            }
+                description = stringResource(UiStrings.a11y_cob_curve, state.rate),
+                vLines = mealLines(numbered = false),
+                marks = listOfNotNull(chart.points.lastOrNull()?.let { ChartMark(ChartPoint(it.x, it.rateY), cob, text = state.rate) })
+            )
             LegendRow {
                 LegendItem(stringResource(UiStrings.chip_details_deviation), deviationColor)
                 LegendItem(stringResource(UiStrings.chip_details_min_used), failover, SwatchStyle.DOT)

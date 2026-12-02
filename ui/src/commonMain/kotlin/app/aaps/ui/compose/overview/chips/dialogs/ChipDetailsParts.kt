@@ -40,12 +40,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -107,6 +104,9 @@ internal object Op {
     const val TIMES_2 = "× 2"
     const val TIMES_12 = "×12"
     const val APPROX = "≈"
+    const val LN_OPEN = "ln("
+    const val PLUS_ONE_CLOSE = "+ 1 )"
+    const val GREATER_EQUAL = "≥"
 }
 
 /** How a top line is drawn. */
@@ -571,50 +571,6 @@ internal class ChartText(private val measurer: TextMeasurer, private val style: 
     }
 }
 
-/**
- * A chart frame: axes with [xTicks] and [yTicks] labels, then [draw] inside the plot area. [description]
- * is what a screen reader says for the whole chart. Time charts run left to right in every language.
- */
-@Composable
-internal fun ChartCanvas(
-    xTicks: List<ScaleTick>,
-    yTicks: List<ScaleTick>,
-    description: String,
-    draw: DrawScope.(plot: Rect, text: ChartText) -> Unit
-) {
-    val measurer = rememberTextMeasurer()
-    val labelStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
-    val valueStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
-    val axisColor = MaterialTheme.colorScheme.outlineVariant
-    val chartText = ChartText(measurer, valueStyle)
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(CHART_HEIGHT)
-            .semantics { contentDescription = description }
-    ) {
-        val gap = AapsSpacing.small.toPx()
-        val yLabels = yTicks.map { measurer.measure(it.label, labelStyle) }
-        val xLabels = xTicks.map { measurer.measure(it.label, labelStyle) }
-        val left = (yLabels.maxOfOrNull { it.size.width } ?: 0) + gap
-        val bottom = size.height - (xLabels.maxOfOrNull { it.size.height } ?: 0) - gap
-        val plot = Rect(left, gap, size.width - gap, bottom)
-        drawLine(axisColor, Offset(plot.left, plot.top), Offset(plot.left, plot.bottom))
-        drawLine(axisColor, Offset(plot.left, plot.bottom), Offset(plot.right, plot.bottom))
-        yTicks.forEachIndexed { i, tick ->
-            val layout = yLabels[i]
-            val y = (plot.yAt(tick.fraction) - layout.size.height / 2f).coerceIn(0f, size.height - layout.size.height)
-            drawText(layout, topLeft = Offset(left - gap - layout.size.width, y))
-        }
-        xTicks.forEachIndexed { i, tick ->
-            val layout = xLabels[i]
-            val x = (plot.xAt(tick.fraction) - layout.size.width / 2f).coerceIn(0f, size.width - layout.size.width)
-            drawText(layout, topLeft = Offset(x, bottom + gap))
-        }
-        draw(plot, chartText)
-    }
-}
-
 /** A one-line scale (autosens ratio, target): a track with tick labels under it and [draw] on top. */
 @Composable
 internal fun ScaleCanvas(
@@ -648,69 +604,7 @@ internal fun ScaleCanvas(
 }
 
 internal fun Rect.xAt(fraction: Float): Float = left + width * fraction.coerceIn(0f, 1f)
-internal fun Rect.yAt(fraction: Float): Float = bottom - height * fraction.coerceIn(0f, 1f)
-internal fun Rect.at(point: ChartPoint): Offset = Offset(xAt(point.x), yAt(point.y))
-
 internal fun DrawScope.dashEffect(): PathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
 
 /** Dots of 1 dp with 2 dp gaps, as the profile basal line of the overview graph. */
 internal fun DrawScope.dotEffect(): PathEffect = PathEffect.dashPathEffect(floatArrayOf(1.dp.toPx(), 2.dp.toPx()))
-
-/** A line through [points] inside [plot]: solid, [dashed], or [dotted] like the prediction lines of the overview graph. */
-internal fun DrawScope.drawPolyline(plot: Rect, points: List<ChartPoint>, color: Color, dashed: Boolean = false, dotted: Boolean = false) {
-    if (points.size < 2) return
-    val path = Path()
-    points.forEachIndexed { i, point ->
-        val p = plot.at(point)
-        if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
-    }
-    val effect = when {
-        dotted -> PathEffect.dashPathEffect(floatArrayOf(0.1f, CHART_STROKE.toPx() * 3))
-        dashed -> dashEffect()
-        else   -> null
-    }
-    val width = if (dotted) CHART_STROKE.toPx() * 1.5f else CHART_STROKE.toPx()
-    drawPath(path, color, style = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = effect))
-}
-
-/** Fills the area between the [lower] and [upper] lines, which must have the same x values. */
-internal fun DrawScope.drawBand(plot: Rect, lower: List<ChartPoint>, upper: List<ChartPoint>, color: Color) {
-    if (lower.size < 2 || lower.size != upper.size) return
-    val path = Path()
-    upper.forEachIndexed { i, point ->
-        val p = plot.at(point)
-        if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
-    }
-    lower.asReversed().forEach { point ->
-        val p = plot.at(point)
-        path.lineTo(p.x, p.y)
-    }
-    path.close()
-    drawPath(path, color)
-}
-
-/**
- * A step line: each point holds its value until the next point, as the basal of the overview graph.
- * [fill] colours the area under it; [dotted] draws it like the profile basal.
- */
-internal fun DrawScope.drawStepLine(plot: Rect, points: List<ChartPoint>, color: Color, width: Float, fill: Color? = null, dotted: Boolean = false) {
-    if (points.size < 2) return
-    val line = Path()
-    points.forEachIndexed { i, point ->
-        val p = plot.at(point)
-        if (i == 0) line.moveTo(p.x, p.y) else {
-            line.lineTo(p.x, plot.yAt(points[i - 1].y))
-            line.lineTo(p.x, p.y)
-        }
-    }
-    if (fill != null) {
-        val area = Path().apply {
-            addPath(line)
-            lineTo(plot.xAt(points.last().x), plot.bottom)
-            lineTo(plot.xAt(points.first().x), plot.bottom)
-            close()
-        }
-        drawPath(area, fill)
-    }
-    drawPath(line, color, style = Stroke(width = width, cap = StrokeCap.Round, pathEffect = if (dotted) dotEffect() else null))
-}

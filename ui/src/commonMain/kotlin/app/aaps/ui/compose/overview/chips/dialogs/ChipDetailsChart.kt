@@ -1,0 +1,291 @@
+package app.aaps.ui.compose.overview.chips.dialogs
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.aaps.core.ui.compose.AapsTheme
+import app.aaps.core.ui.compose.LeftToRight
+import app.aaps.ui.compose.overview.graphs.rememberGridLine
+import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
+import com.patrykandpatrick.vico.compose.cartesian.CartesianDrawingContext
+import com.patrykandpatrick.vico.compose.cartesian.CartesianMeasuringContext
+import com.patrykandpatrick.vico.compose.cartesian.Zoom
+import com.patrykandpatrick.vico.compose.cartesian.axis.Axis
+import com.patrykandpatrick.vico.compose.cartesian.axis.HorizontalAxis
+import com.patrykandpatrick.vico.compose.cartesian.axis.VerticalAxis
+import com.patrykandpatrick.vico.compose.cartesian.data.CartesianChartModelProducer
+import com.patrykandpatrick.vico.compose.cartesian.data.CartesianLayerRangeProvider
+import com.patrykandpatrick.vico.compose.cartesian.data.CartesianValueFormatter
+import com.patrykandpatrick.vico.compose.cartesian.data.lineModel
+import com.patrykandpatrick.vico.compose.cartesian.decoration.Decoration
+import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
+import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
+import com.patrykandpatrick.vico.compose.cartesian.rememberVicoScrollState
+import com.patrykandpatrick.vico.compose.cartesian.rememberVicoZoomState
+import com.patrykandpatrick.vico.compose.common.Fill
+import com.patrykandpatrick.vico.compose.common.Position
+import com.patrykandpatrick.vico.compose.common.component.LineComponent
+import com.patrykandpatrick.vico.compose.common.component.TextComponent
+import com.patrykandpatrick.vico.compose.common.component.rememberTextComponent
+import kotlin.math.abs
+
+/** Height of a chart in a chip detail dialog. */
+internal val DETAILS_CHART_HEIGHT: Dp = 140.dp
+
+/**
+ * The plot of a dialog chart runs from 0 to this on both axes. The UiStates give positions as fractions
+ * 0..1 (already scaled by the builders); the chart multiplies them by this.
+ */
+private const val SCALE = 1000.0
+
+/** One series of a dialog chart: its points (fractions of the plot) and an overview line style. */
+@Immutable
+internal data class ChartSeries(val points: List<ChartPoint>, val line: LineCartesianLayer.Line)
+
+/** A shade between two heights (fractions), drawn under the series, as the in-range shade of the BG graph. */
+@Immutable
+internal data class ChartShade(val from: Float, val to: Float, val color: Color)
+
+/** A horizontal line at a height (fraction), under the series. */
+@Immutable
+internal data class ChartHLine(val y: Float, val color: Color, val dashed: Boolean = true)
+
+/** A vertical line at a position (fraction), e.g. now or a meal start. */
+@Immutable
+internal data class ChartVLine(val x: Float, val color: Color, val number: String = "")
+
+/** How a marked point is drawn. */
+internal enum class MarkStyle { DOT, RING, DIAMOND }
+
+/** A marked point with an optional [text] above it (or [below]). */
+@Immutable
+internal data class ChartMark(val point: ChartPoint, val color: Color, val style: MarkStyle = MarkStyle.DOT, val text: String = "", val below: Boolean = false, val size: Dp = 5.dp)
+
+/**
+ * A chart of a chip detail dialog, drawn with Vico as the overview graphs: the same axis style (labels
+ * only, dotted grid, a quiet baseline) and the line styles of the overview series, passed in [series].
+ * Not scrollable or zoomable: it shows the whole range.
+ *
+ * [zeroY] is where the value 0 is (a fraction): area fills and columns stand on it, as on the overview,
+ * also when a series goes below 0 (basal IOB, deviations).
+ */
+@Composable
+internal fun DetailsChart(
+    series: List<ChartSeries>,
+    xTicks: List<ScaleTick>,
+    yTicks: List<ScaleTick>,
+    description: String,
+    modifier: Modifier = Modifier,
+    zeroY: Float = 0f,
+    shades: List<ChartShade> = emptyList(),
+    hLines: List<ChartHLine> = emptyList(),
+    vLines: List<ChartVLine> = emptyList(),
+    marks: List<ChartMark> = emptyList(),
+    height: Dp = DETAILS_CHART_HEIGHT
+) {
+    // Vico needs at least one point per series
+    val drawn = series.filter { it.points.isNotEmpty() }
+    val zero = zeroY.toDouble() * SCALE
+    fun y(fraction: Float) = fraction * SCALE - zero
+    val modelProducer = remember { CartesianChartModelProducer() }
+    LaunchedEffect(drawn, zero) {
+        if (drawn.isEmpty()) return@LaunchedEffect
+        modelProducer.runTransaction {
+            lineModel { drawn.forEach { s -> series(x = s.points.map { it.x * SCALE }, y = s.points.map { y(it.y) }) } }
+        }
+    }
+    val rangeProvider = remember(zero) { CartesianLayerRangeProvider.fixed(minX = 0.0, maxX = SCALE, minY = -zero, maxY = SCALE - zero) }
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val valueStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+    val gridColor = AapsTheme.generalColors.graphGrid
+    val surface = MaterialTheme.colorScheme.surfaceContainerHigh
+    val decoration = remember(shades, hLines, vLines, marks, zero, valueStyle, surface) {
+        DetailsDecoration(shades, hLines, vLines, marks, zero, TextComponent(textStyle = valueStyle), surface)
+    }
+    val yValues = remember(yTicks, zero) { yTicks.map { y(it.fraction) } }
+    val xValues = remember(xTicks) { xTicks.map { it.fraction * SCALE } }
+    val yFormatter = remember(yTicks, yValues) { tickFormatter(yValues, yTicks) }
+    val xFormatter = remember(xTicks, xValues) { tickFormatter(xValues, xTicks) }
+    if (drawn.isEmpty()) return
+    LeftToRight {
+        CartesianChartHost(
+            chart = rememberCartesianChart(
+                rememberLineCartesianLayer(
+                    lineProvider = LineCartesianLayer.LineProvider.series(drawn.map { it.line }),
+                    rangeProvider = rangeProvider,
+                    verticalAxisPosition = Axis.Position.Vertical.Start
+                ),
+                startAxis = VerticalAxis.rememberStart(
+                    itemPlacer = remember(yValues) { FixedVerticalPlacer(yValues) },
+                    valueFormatter = yFormatter,
+                    label = rememberTextComponent(style = TextStyle(color = labelColor)),
+                    line = null,
+                    tick = null,
+                    guideline = rememberGridLine()
+                ),
+                bottomAxis = HorizontalAxis.rememberBottom(
+                    itemPlacer = remember(xValues) { FixedHorizontalPlacer(xValues) },
+                    valueFormatter = xFormatter,
+                    // No labels when the chart has no time ticks (a chart above another one with the same time axis)
+                    label = rememberTextComponent(style = TextStyle(color = labelColor)).takeIf { xTicks.isNotEmpty() },
+                    line = LineComponent(fill = Fill(gridColor)),
+                    tick = null,
+                    guideline = rememberGridLine()
+                ),
+                decorations = listOf(decoration),
+                getXStep = { _, _, _ -> 1.0 }
+            ),
+            modelProducer = modelProducer,
+            scrollState = rememberVicoScrollState(scrollEnabled = false),
+            zoomState = rememberVicoZoomState(zoomEnabled = false, initialZoom = Zoom.Content),
+            modifier = modifier
+                .fillMaxWidth()
+                .height(height)
+                .semantics { contentDescription = description }
+        )
+    }
+}
+
+/**
+ * The label of the tick nearest to [value]. Vico labels only the tick values (see the placers), but it
+ * also asks for other values to measure the axis, and it does not accept a blank label.
+ */
+private fun tickFormatter(values: List<Double>, ticks: List<ScaleTick>): CartesianValueFormatter =
+    CartesianValueFormatter { _, value, _ ->
+        values.indices.minByOrNull { abs(values[it] - value) }?.let { ticks[it].label }?.takeIf { it.isNotBlank() } ?: NO_LABEL
+    }
+
+/** What an axis without ticks is measured with. */
+private const val NO_LABEL = "0"
+
+/** Labels and grid lines exactly at the ticks of the UiState. */
+private data class FixedVerticalPlacer(private val values: List<Double>) : VerticalAxis.ItemPlacer by VerticalAxis.ItemPlacer.step() {
+
+    override fun getLabelValues(context: CartesianDrawingContext, axisHeight: Float, maxLabelHeight: Float, position: Axis.Position.Vertical): List<Double> = values
+
+    override fun getWidthMeasurementLabelValues(context: CartesianMeasuringContext, axisHeight: Float, maxLabelHeight: Float, position: Axis.Position.Vertical): List<Double> = values
+}
+
+/** Labels and grid lines exactly at the ticks of the UiState. */
+private data class FixedHorizontalPlacer(private val values: List<Double>) : HorizontalAxis.ItemPlacer by HorizontalAxis.ItemPlacer.aligned() {
+
+    override fun getLabelValues(
+        context: CartesianDrawingContext,
+        visibleXRange: ClosedFloatingPointRange<Double>,
+        fullXRange: ClosedFloatingPointRange<Double>,
+        maxLabelWidth: Float
+    ): List<Double> = values
+}
+
+/** The shades, lines and marked points of a dialog chart, in the canvas of the Vico chart. */
+private data class DetailsDecoration(
+    val shades: List<ChartShade>,
+    val hLines: List<ChartHLine>,
+    val vLines: List<ChartVLine>,
+    val marks: List<ChartMark>,
+    val zero: Double,
+    val text: TextComponent,
+    val surface: Color
+) : Decoration {
+
+    private fun CartesianDrawingContext.canvasX(fraction: Float): Float =
+        layerBounds.left + layerDimensions.startPadding +
+            layerDimensions.xSpacing * ((fraction * SCALE - ranges.minX) / ranges.xStep).toFloat() - scroll
+
+    private fun CartesianDrawingContext.canvasY(fraction: Float): Float {
+        val yRange = ranges.getYRange(Axis.Position.Vertical.Start)
+        if (yRange.length == 0.0) return layerBounds.bottom
+        return (layerBounds.bottom - ((fraction * SCALE - zero - yRange.minY) / yRange.length).toFloat() * layerBounds.height)
+            .coerceIn(layerBounds.top, layerBounds.bottom)
+    }
+
+    override fun drawUnderLayers(context: CartesianDrawingContext) {
+        with(context) {
+            if (ranges.xStep == 0.0) return
+            val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.pixels, 3.dp.pixels))
+            with(mutableDrawScope) {
+                shades.forEach { shade ->
+                    val top = canvasY(maxOf(shade.from, shade.to))
+                    val bottom = canvasY(minOf(shade.from, shade.to))
+                    if (bottom > top) drawRect(shade.color, Offset(layerBounds.left, top), Size(layerBounds.width, bottom - top))
+                }
+                hLines.forEach { line ->
+                    val y = canvasY(line.y)
+                    drawLine(line.color, Offset(layerBounds.left, y), Offset(layerBounds.right, y), 1.dp.pixels, pathEffect = if (line.dashed) dash else null)
+                }
+            }
+        }
+    }
+
+    override fun drawOverLayers(context: CartesianDrawingContext) {
+        with(context) {
+            if (ranges.xStep == 0.0) return
+            val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.pixels, 3.dp.pixels))
+            with(mutableDrawScope) {
+                vLines.forEach { line ->
+                    val x = canvasX(line.x)
+                    drawLine(line.color, Offset(x, layerBounds.top), Offset(x, layerBounds.bottom), 1.dp.pixels, StrokeCap.Round, dash)
+                }
+                marks.forEach { mark ->
+                    val at = Offset(canvasX(mark.point.x), canvasY(mark.point.y))
+                    val r = mark.size.pixels
+                    when (mark.style) {
+                        MarkStyle.DOT     -> drawCircle(mark.color, r, at)
+                        MarkStyle.RING    -> {
+                            drawCircle(surface, r, at)
+                            drawCircle(mark.color, r, at, style = Stroke(2.dp.pixels))
+                        }
+                        MarkStyle.DIAMOND -> drawPath(
+                            Path().apply {
+                                moveTo(at.x, at.y - r)
+                                lineTo(at.x + r, at.y)
+                                lineTo(at.x, at.y + r)
+                                lineTo(at.x - r, at.y)
+                                close()
+                            },
+                            mark.color
+                        )
+                    }
+                }
+            }
+            vLines.filter { it.number.isNotEmpty() }.forEach { line ->
+                text.draw(context, line.number, canvasX(line.x), layerBounds.top, verticalPosition = Position.Vertical.Bottom)
+            }
+            marks.filter { it.text.isNotEmpty() }.forEach { mark ->
+                val x = canvasX(mark.point.x)
+                val gap = mark.size.pixels + 2.dp.pixels
+                val y = canvasY(mark.point.y)
+                val width = text.getWidth(context, mark.text)
+                // Kept inside the plot, so a label at an edge is not cut off
+                val left = (x - width / 2).coerceIn(layerBounds.left, (layerBounds.right - width).coerceAtLeast(layerBounds.left))
+                text.draw(
+                    context,
+                    mark.text,
+                    left,
+                    if (mark.below) y + gap else y - gap,
+                    horizontalPosition = Position.Horizontal.End,
+                    verticalPosition = if (mark.below) Position.Vertical.Bottom else Position.Vertical.Top
+                )
+            }
+        }
+    }
+}

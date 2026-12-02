@@ -13,7 +13,14 @@ import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
+import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.dp
+import app.aaps.core.interfaces.overview.graph.SeriesType
 import app.aaps.ui.UiStrings
+import app.aaps.ui.compose.overview.graphs.createSeriesLine
+import app.aaps.ui.compose.overview.graphs.rememberSeriesColors
+import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.compose.common.Fill
 
 /** Alpha of the part of the scale below the lowest possible target. */
 private const val FLOOR_ALPHA = 0.3f
@@ -135,25 +142,28 @@ private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
         HorizontalDivider()
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
             SectionHeader(stringResource(UiStrings.chip_details_last_24h), target, unit = adjustment.bgUnit)
-            ChartCanvas(
+            // The algorithm target dashed, as the overview's algorithm target series; the target before it thin and solid
+            val colors = rememberSeriesColors()
+            val algorithmColor = colors.colorFor(SeriesType.ALGO_TARGET)
+            val beforeColor = target.copy(alpha = PROFILE_ALPHA)
+            val beforeLine = remember(beforeColor) { LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(beforeColor)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.dp)) }
+            DetailsChart(
+                series = listOf(
+                    ChartSeries(history.profile, beforeLine),
+                    ChartSeries(history.algorithm, createSeriesLine(SeriesType.ALGO_TARGET, colors))
+                ),
                 xTicks = history.xTicks,
                 yTicks = history.yTicks,
-                description = stringResource(UiStrings.a11y_target_history, adjustment.profileTarget, adjustment.algorithmTarget, adjustment.floorTarget)
-            ) { plot, text ->
-                val floorY = plot.yAt(history.floorY)
-                drawLine(floor, Offset(plot.left, floorY), Offset(plot.right, floorY), CHART_STROKE.toPx() / 2, pathEffect = dashEffect())
-                text.draw(this, floorLabel, Offset(plot.right - plot.width / 10, floorY), below = true, color = floor)
-                drawPolyline(plot, history.profile, target.copy(alpha = PROFILE_ALPHA), dashed = true)
-                drawPolyline(plot, history.algorithm, target)
-                history.profile.lastOrNull()?.let { text.draw(this, adjustment.profileTarget, plot.at(it)) }
-                history.algorithm.lastOrNull()?.let {
-                    drawCircle(target, CHART_DOT_RADIUS.toPx(), plot.at(it))
-                    text.draw(this, adjustment.algorithmTarget, plot.at(it), below = true)
-                }
-            }
+                description = stringResource(UiStrings.a11y_target_history, adjustment.profileTarget, adjustment.algorithmTarget, adjustment.floorTarget),
+                hLines = listOf(ChartHLine(history.floorY, floor)),
+                marks = listOfNotNull(
+                    ChartMark(ChartPoint(0.9f, history.floorY), floor, text = floorLabel, below = true, size = 0.dp),
+                    history.algorithm.lastOrNull()?.let { ChartMark(it, algorithmColor, text = adjustment.algorithmTarget, below = true) }
+                )
+            )
             LegendRow {
-                LegendItem(stringResource(UiStrings.chip_details_target_before), target.copy(alpha = PROFILE_ALPHA), SwatchStyle.DASHED_LINE)
-                LegendItem(stringResource(UiStrings.chip_details_algorithm_target), target, SwatchStyle.LINE)
+                LegendItem(stringResource(UiStrings.chip_details_target_before), beforeColor, SwatchStyle.LINE)
+                LegendItem(stringResource(UiStrings.chip_details_algorithm_target), algorithmColor, SwatchStyle.DASHED_LINE)
             }
         }
     }

@@ -5,14 +5,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
+import androidx.compose.ui.unit.dp
+import app.aaps.core.interfaces.overview.graph.SeriesType
 import app.aaps.ui.UiStrings
+import app.aaps.ui.compose.overview.graphs.createSeriesLine
+import app.aaps.ui.compose.overview.graphs.rememberSeriesColors
 
 /** Alpha of the shade for the 7-day TDD bar and the 24 h ISF line. */
 private const val SHADE_ALPHA = 0.6f
@@ -117,6 +120,7 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
     val bgColor = AapsTheme.generalColors.bgInRange
     val dynamic = state.dynamic
     val average = state.average
+    val colors = rememberSeriesColors()
     ChipDetailsDialog(
         title = stringResource(UiStrings.chip_details_variable_isf),
         lines = state.lines,
@@ -144,7 +148,13 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
                         EquationTerm(dynamic.isf, stringResource(UiStrings.chip_details_variable_isf), isfText, result = true, italic = true)
                     }
                     EquationRow {
-                        EquationNote(stringResource(UiStrings.chip_details_bg_term, dynamic.bg, dynamic.divisor, dynamic.bgTerm))
+                        EquationOp(Op.LN_OPEN)
+                        EquationTerm(dynamic.bg, stringResource(CoreUiStrings.bg_label), bgColor)
+                        EquationOp(Op.DIVIDE)
+                        EquationTerm(dynamic.divisor, stringResource(UiStrings.chip_details_divisor))
+                        EquationOp(Op.PLUS_ONE_CLOSE)
+                        EquationOp(Op.EQUALS)
+                        EquationTerm(dynamic.bgTerm, stringResource(CoreUiStrings.bg_label), bgColor, result = true)
                     }
                 }
             }
@@ -164,38 +174,37 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
                 HorizontalDivider()
                 Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
                     SectionHeader(stringResource(UiStrings.chip_details_isf_at_bg), isfText, unit = state.bgUnit)
-                    ChartCanvas(
+                    // No overview graph shows ISF over BG: the variable ISF series style of the overview
+                    DetailsChart(
+                        series = listOf(ChartSeries(dynamic.curve.points, createSeriesLine(SeriesType.VAR_SENSITIVITY, colors))),
                         xTicks = dynamic.curve.xTicks,
                         yTicks = dynamic.curve.yTicks,
-                        description = stringResource(UiStrings.a11y_isf_curve, dynamic.bg, dynamic.isf)
-                    ) { plot, text ->
-                        drawPolyline(plot, dynamic.curve.points, isfColor)
-                        val dot = plot.at(dynamic.curve.current)
-                        drawLine(isfColor, dot, Offset(dot.x, plot.bottom), CHART_STROKE.toPx() / 2, pathEffect = dashEffect())
-                        drawCircle(isfColor, CHART_DOT_RADIUS.toPx(), dot)
-                        text.draw(this, dynamic.isf, dot, fontStyle = FontStyle.Italic)
-                    }
+                        description = stringResource(UiStrings.a11y_isf_curve, dynamic.bg, dynamic.isf),
+                        vLines = listOf(ChartVLine(dynamic.curve.current.x, isfColor)),
+                        marks = listOf(ChartMark(dynamic.curve.current, isfColor, text = dynamic.isf))
+                    )
                 }
             }
             if (average != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
                     SectionHeader(stringResource(UiStrings.chip_details_isf_last_24h), isfText, unit = state.bgUnit)
-                    ChartCanvas(
+                    // As on the overview: variable ISF solid, the wizard (average) ISF dashed
+                    DetailsChart(
+                        series = listOf(
+                            ChartSeries(average.points, createSeriesLine(SeriesType.VAR_SENSITIVITY, colors)),
+                            ChartSeries(listOf(ChartPoint(0f, average.averageY), ChartPoint(1f, average.averageY)), createSeriesLine(SeriesType.WIZARD_ISF, colors))
+                        ),
                         xTicks = average.xTicks,
                         yTicks = average.yTicks,
-                        description = stringResource(UiStrings.a11y_isf_average_curve, average.averageIsf, average.nowIsf)
-                    ) { plot, text ->
-                        drawPolyline(plot, average.points, isfColor.copy(alpha = SHADE_ALPHA))
-                        val y = plot.yAt(average.averageY)
-                        drawLine(isfColor, Offset(plot.left, y), Offset(plot.right, y), CHART_STROKE.toPx(), pathEffect = dashEffect())
-                        text.draw(this, average.averageIsf, Offset(plot.left + plot.width / 8, y), fontWeight = FontWeight.Bold)
-                        val dot = plot.at(average.current)
-                        drawCircle(isfColor, CHART_DOT_RADIUS.toPx(), dot)
-                        text.draw(this, average.nowIsf, dot, fontStyle = FontStyle.Italic)
-                    }
+                        description = stringResource(UiStrings.a11y_isf_average_curve, average.averageIsf, average.nowIsf),
+                        marks = listOf(
+                            ChartMark(average.current, isfColor, text = average.nowIsf),
+                            ChartMark(ChartPoint(0.1f, average.averageY), colors.colorFor(SeriesType.WIZARD_ISF), text = average.averageIsf, size = 0.dp)
+                        )
+                    )
                     LegendRow {
-                        LegendItem(stringResource(UiStrings.chip_details_variable_isf), isfColor.copy(alpha = SHADE_ALPHA), SwatchStyle.LINE, fontStyle = FontStyle.Italic)
-                        LegendItem(stringResource(UiStrings.chip_details_average), isfColor, SwatchStyle.DASHED_LINE, fontWeight = FontWeight.Bold)
+                        LegendItem(stringResource(UiStrings.chip_details_variable_isf), colors.colorFor(SeriesType.VAR_SENSITIVITY), SwatchStyle.LINE, fontStyle = FontStyle.Italic)
+                        LegendItem(stringResource(UiStrings.chip_details_average), colors.colorFor(SeriesType.WIZARD_ISF), SwatchStyle.DASHED_LINE, fontWeight = FontWeight.Bold)
                     }
                 }
             }

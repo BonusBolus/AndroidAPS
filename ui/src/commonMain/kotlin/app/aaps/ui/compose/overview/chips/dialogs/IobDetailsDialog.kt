@@ -6,7 +6,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import app.aaps.core.interfaces.InterfacesStrings
@@ -14,7 +13,13 @@ import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.unit.dp
 import app.aaps.ui.UiStrings
+import app.aaps.ui.compose.overview.graphs.rememberIobLineStyles
+import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.compose.common.Fill
 
 /** Basal IOB is drawn as a lighter shade of the insulin colour. */
 private const val BASAL_ALPHA = 0.5f
@@ -96,20 +101,29 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
         }
         state.curve?.let { curve -> Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
             SectionHeader(stringResource(UiStrings.chip_details_next_hours), bolusColor, unit = stringResource(CoreUiStrings.insulin_unit_shortname))
-            ChartCanvas(
+            // IOB as on the overview IOB graph (line with area, standing on 0); the bolus part dashed
+            val iobStyles = rememberIobLineStyles()
+            val iobColor = AapsTheme.generalColors.iobPrediction
+            val bolusLine = remember(iobColor) {
+                LineCartesianLayer.Line(
+                    fill = LineCartesianLayer.LineFill.single(Fill(iobColor)),
+                    stroke = LineCartesianLayer.LineStroke.Dashed(thickness = 1.dp, cap = StrokeCap.Round, dashLength = 4.dp, gapLength = 3.dp)
+                )
+            }
+            DetailsChart(
+                series = listOf(
+                    ChartSeries(curve.points.map { ChartPoint(it.x, it.totalY) }, iobStyles.iobLine),
+                    ChartSeries(curve.points.map { ChartPoint(it.x, it.bolusY) }, bolusLine)
+                ),
                 xTicks = curve.xTicks,
                 yTicks = curve.yTicks,
-                description = stringResource(UiStrings.a11y_iob_curve, curve.xTicks.lastOrNull()?.label.orEmpty(), state.totalText)
-            ) { plot, text ->
-                val points = curve.points
-                drawBand(plot, points.map { ChartPoint(it.x, curve.zeroY) }, points.map { ChartPoint(it.x, it.bolusY) }, bolusColor.copy(alpha = AREA_ALPHA))
-                drawBand(plot, points.map { ChartPoint(it.x, it.bolusY) }, points.map { ChartPoint(it.x, it.totalY) }, basalColor.copy(alpha = AREA_ALPHA * BASAL_ALPHA))
-                drawPolyline(plot, points.map { ChartPoint(it.x, it.totalY) }, totalColor)
-                points.firstOrNull()?.let { first ->
-                    val dot = plot.at(ChartPoint(first.x, first.totalY))
-                    drawCircle(totalColor, CHART_DOT_RADIUS.toPx() * 0.8f, dot)
-                    text.draw(this, state.total, Offset(dot.x + plot.width / 10, dot.y))
-                }
+                description = stringResource(UiStrings.a11y_iob_curve, curve.xTicks.lastOrNull()?.label.orEmpty(), state.totalText),
+                zeroY = curve.zeroY,
+                marks = listOfNotNull(curve.points.firstOrNull()?.let { ChartMark(ChartPoint(it.x, it.totalY), totalColor, text = state.total) })
+            )
+            LegendRow {
+                LegendItem(stringResource(CoreUiStrings.iob), iobColor, SwatchStyle.LINE)
+                LegendItem(bolusLabel, iobColor, SwatchStyle.DASHED_LINE)
             }
         } }
         EquationBox {

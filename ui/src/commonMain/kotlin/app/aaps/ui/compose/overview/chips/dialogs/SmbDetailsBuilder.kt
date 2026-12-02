@@ -107,13 +107,6 @@ class SmbDetailsBuilder(
         val df = source.decimalFormatter
         val half = insulinReq / 2
         val steps = (smb / step).roundToInt()
-        // round(current basal × minutes ÷ 60, 1) = maxBolus. The basal is the algorithm's input: master only.
-        val sourceLine = currentBasal?.let {
-            source.rh.gs(
-                if (d.smbUamMinutes == true) UiStrings.chip_details_max_smb_source_uam else UiStrings.chip_details_max_smb_source,
-                df.to2Decimal(maxBolus), minutes, source.rateUnits(it)
-            )
-        }.orEmpty()
         return SmbChain(
             needed = df.to2Decimal(insulinReq),
             half = df.to2Decimal(half),
@@ -123,7 +116,10 @@ class SmbDetailsBuilder(
             steps = steps.toString(),
             step = df.to2Decimal(step),
             smb = df.to2Decimal(smb),
-            maxSmbSource = sourceLine,
+            minutes = minutes.toString(),
+            // round(current basal × minutes ÷ 60, 1) = maxBolus. The basal is the algorithm's input: master only.
+            currentBasal = currentBasal?.let { df.to2Decimal(it) }.orEmpty(),
+            uamMinutes = d.smbUamMinutes == true,
             approx = df.to2Decimal(floor(round(limited, 2) / step + 1e-9) * step) != df.to2Decimal(smb)
         )
     }

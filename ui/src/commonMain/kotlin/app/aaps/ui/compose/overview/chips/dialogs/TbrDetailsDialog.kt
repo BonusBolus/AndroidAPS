@@ -1,27 +1,37 @@
 package app.aaps.ui.compose.overview.chips.dialogs
 
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.graphics.StrokeCap
+import app.aaps.ui.compose.overview.graphs.createPredictionLine
+import app.aaps.ui.compose.overview.graphs.createActualBasalLine
+import app.aaps.ui.compose.overview.graphs.createProfileBasalLine
+import app.aaps.ui.compose.overview.graphs.IN_RANGE_SHADE_ALPHA
+import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
+import com.patrykandpatrick.vico.compose.common.Fill
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -32,7 +42,6 @@ import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.ui.UiStrings
-import app.aaps.ui.compose.overview.graphs.BASAL_AREA_ALPHA
 import app.aaps.ui.compose.overview.graphs.SECOND_TIER_ALPHA
 
 /** Shades of the temp basal colour for the profile and the algorithm basal bars. */
@@ -86,8 +95,27 @@ data class TbrDetailsUiState(
     val notGiven: TbrNotGiven? = null,
     /** The SMB really given in this run, with unit, e.g. "0.30 U". Empty when none was given. */
     val smbGiven: String = "",
-    /** Where max basal comes from, e.g. "Max basal 2.0 = smallest of: setting 2.0, 3 × 0.80 = 2.4, 4 × 0.60 = 2.4". Empty when not known. */
-    val maxBasalSource: String = ""
+    /** Where max basal comes from, shown when the max basal value is tapped. Master only, null otherwise. */
+    val maxBasalSource: MaxBasalSource? = null,
+    /** One short line for each part that is not shown, and why, e.g. "No SMB in this run." */
+    val barNotes: List<String> = emptyList()
+)
+
+/**
+ * `min( max basal allowed , 3 × max daily basal , 4 × current basal )`, as `DetermineBasalSMB.getMaxSafeBasal`.
+ * Plain numbers in U/h; [used] is the index of the smallest (0, 1 or 2), the one used.
+ */
+@Immutable
+data class MaxBasalSource(
+    val allowed: String,
+    val dailyFactor: String,
+    val maxDaily: String,
+    val fromDaily: String,
+    val currentFactor: String,
+    val current: String,
+    val fromCurrent: String,
+    val result: String,
+    val used: Int
 )
 
 /** The rate asked for, above max basal. */
@@ -253,6 +281,7 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
     val limit = MaterialTheme.colorScheme.error
     val smbPath = state.smbLowTemp != null
     var info by remember { mutableStateOf<PredictionInfo?>(null) }
+    var showMaxBasal by remember { mutableStateOf(false) }
     ChipDetailsDialog(title = stringResource(CoreUiStrings.temp_basal), lines = state.lines, onDismiss = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
             state.profileBasal?.let { BarRow(stringResource(CoreUiStrings.profile), it, tempBasal.copy(alpha = PROFILE_ALPHA), state.maxBasalFraction, limit) }
@@ -289,10 +318,14 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
             }
             if (state.cancelled) EquationNote(stringResource(UiStrings.chip_details_temp_cancelled))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                val source = state.maxBasalSource
+                // A tap on max basal shows how it is made (master only)
                 Text(
                     text = if (state.maxBasal.isEmpty()) "" else stringResource(UiStrings.chip_details_max, state.maxBasal),
                     style = MaterialTheme.typography.labelSmall,
-                    color = limit
+                    color = limit,
+                    textDecoration = if (source != null) TextDecoration.Underline else null,
+                    modifier = if (source != null) Modifier.clickable(role = Role.Button, onClickLabel = stringResource(UiStrings.chip_details_max_basal_how)) { showMaxBasal = true } else Modifier
                 )
                 notGiven?.let {
                     Text(
@@ -306,7 +339,7 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
             if (notGiven != null) EquationNote(stringResource(UiStrings.chip_details_no_smb_line))
             // Max basal cut the rate, but the SMB really given in this run gives that insulin anyway
             if (state.rate?.cappedAt != null && state.smbGiven.isNotEmpty()) EquationNote(stringResource(UiStrings.chip_details_with_smb_line, state.smbGiven))
-            if (state.maxBasalSource.isNotEmpty()) EquationNote(state.maxBasalSource)
+            state.barNotes.forEach { EquationNote(it) }
         }
         state.prediction?.let { chart -> PredictionSection(chart, onInfo = { info = it }) }
         val needed = state.needed
@@ -351,13 +384,70 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
                         EquationNote(stringResource(UiStrings.chip_details_smb_holds_basal))
                     }
                 }
-                state.guard?.let { EquationNote(stringResource(UiStrings.chip_details_guard, it.guardBg, it.low)) }
+                state.guard?.let { GuardRow(it.guardBg, it.low, allowed = true, result = stringResource(UiStrings.chip_details_no_low_stop)) }
             }
         }
         if (state.reason.isNotEmpty()) EquationBox { EquationNote(state.reason) }
         state.basal?.let { BasalSection(it) }
     }
     info?.let { PredictionInfoDialog(it, state.prediction?.naive, onDismiss = { info = null }) }
+    state.maxBasalSource?.let { if (showMaxBasal) MaxBasalDialog(it, onDismiss = { showMaxBasal = false }) }
+}
+
+/** How max basal is made: one row per candidate, the smallest one is used. */
+@Composable
+private fun MaxBasalDialog(source: MaxBasalSource, onDismiss: () -> Unit) {
+    val limit = MaterialTheme.colorScheme.error
+    val tempBasal = AapsTheme.elementColors.tempBasal
+    val used = stringResource(UiStrings.chip_details_used)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(UiStrings.chip_details_max_basal), modifier = Modifier.semantics { heading() }) },
+        text = {
+            EquationBox {
+                EquationRow(badge = "1") {
+                    EquationTerm(source.allowed, stringResource(UiStrings.chip_details_max_basal_allowed), result = source.used == 0, limit = source.used == 0)
+                    if (source.used == 0) EquationOp(used)
+                }
+                EquationRow(badge = "2") {
+                    EquationTerm(source.dailyFactor, stringResource(UiStrings.chip_details_factor))
+                    EquationOp(Op.TIMES)
+                    EquationTerm(source.maxDaily, stringResource(UiStrings.chip_details_max_daily_basal), tempBasal)
+                    EquationOp(Op.EQUALS)
+                    EquationTerm(source.fromDaily, stringResource(CoreUiStrings.units_insulin_rate), result = source.used == 1, limit = source.used == 1)
+                    if (source.used == 1) EquationOp(used)
+                }
+                EquationRow(badge = "3") {
+                    EquationTerm(source.currentFactor, stringResource(UiStrings.chip_details_factor))
+                    EquationOp(Op.TIMES)
+                    EquationTerm(source.current, stringResource(UiStrings.chip_details_current_basal), tempBasal)
+                    EquationOp(Op.EQUALS)
+                    EquationTerm(source.fromCurrent, stringResource(CoreUiStrings.units_insulin_rate), result = source.used == 2, limit = source.used == 2)
+                    if (source.used == 2) EquationOp(used)
+                }
+                EquationRow {
+                    EquationOp(Op.MIN_OPEN)
+                    EquationOp("1 , 2 , 3")
+                    EquationOp(Op.CLOSE)
+                    EquationOp(Op.EQUALS)
+                    EquationTerm(source.result, stringResource(UiStrings.chip_details_max_basal), limit, result = true)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(CoreUiStrings.ok)) } }
+    )
+}
+
+/** `guard ≥ low → result` (or `<` when not [allowed]): the low BG guard of the temp basal and the SMB. */
+@Composable
+internal fun GuardRow(guardBg: String, low: String, allowed: Boolean, result: String) {
+    EquationRow {
+        EquationTerm(guardBg, stringResource(UiStrings.chip_details_guard_label), AapsTheme.generalColors.cobPrediction)
+        EquationOp(if (allowed) Op.GREATER_EQUAL else Op.LESS)
+        EquationTerm(low, stringResource(UiStrings.chip_details_low_label), MaterialTheme.colorScheme.error)
+        EquationOp(Op.ARROW)
+        EquationTerm(result, "", result = true, limit = !allowed)
+    }
 }
 
 /** `( lowest BG − target ) ÷ ISF = needed`: step 1 of the temp basal and of the SMB. */
@@ -426,37 +516,24 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
     val naiveText = naive?.let { stringResource(UiStrings.chip_details_marker_naive, it.value) }.orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(stringResource(UiStrings.chip_details_predicted_bg), MaterialTheme.colorScheme.onSurfaceVariant)
-        ChartCanvas(
+        // The prediction dots of the overview BG graph, its faint in-range shade and the target as a dashed line
+        val lines = remember(colors) { colors.mapValues { (_, color) -> createPredictionLine(color) } }
+        DetailsChart(
+            series = curves.map { (curve, points) -> ChartSeries(points, lines.getValue(curve)) },
             xTicks = chart.xTicks,
             yTicks = chart.yTicks,
-            description = stringResource(UiStrings.a11y_prediction, chart.xTicks.lastOrNull()?.label.orEmpty(), chart.lowest, chart.eventual, chart.target)
-        ) { plot, text ->
-            val top = plot.yAt(chart.rangeHighY)
-            drawRect(range, Offset(plot.left, top), Size(plot.width, plot.yAt(chart.rangeLowY) - top))
-            val targetY = plot.yAt(chart.targetY)
-            drawLine(target, Offset(plot.left, targetY), Offset(plot.right, targetY), CHART_STROKE.toPx() * 0.75f, pathEffect = dashEffect())
-            text.draw(this, targetText, Offset(plot.left + plot.width / 8, targetY), color = target)
-            curves.forEach { (curve, points) -> drawPolyline(plot, points, colors.getValue(curve).copy(alpha = PREDICTION_ALPHA), dotted = true) }
-            curves.values.firstOrNull { it.isNotEmpty() }?.first()?.let { drawCircle(start, CHART_DOT_RADIUS.toPx() * 0.8f, plot.at(it)) }
-            chart.markers.forEachIndexed { i, marker ->
-                val at = plot.at(marker.point)
-                drawCircle(colors.getValue(marker.curve), CHART_DOT_RADIUS.toPx(), at, style = Stroke(CHART_STROKE.toPx()))
-                text.draw(this, markerTexts[i], at, below = marker.kind == PredictionMarkerKind.MIN_IOB)
-            }
-            naive?.let {
-                val at = plot.at(it.point)
-                val r = CHART_DOT_RADIUS.toPx()
-                val diamond = Path().apply {
-                    moveTo(at.x, at.y - r)
-                    lineTo(at.x + r, at.y)
-                    lineTo(at.x, at.y + r)
-                    lineTo(at.x - r, at.y)
-                    close()
+            description = stringResource(UiStrings.a11y_prediction, chart.xTicks.lastOrNull()?.label.orEmpty(), chart.lowest, chart.eventual, chart.target),
+            shades = listOf(ChartShade(chart.rangeLowY, chart.rangeHighY, range.copy(alpha = IN_RANGE_SHADE_ALPHA))),
+            hLines = listOf(ChartHLine(chart.targetY, target)),
+            marks = buildList {
+                add(ChartMark(ChartPoint(0.12f, chart.targetY), target, text = targetText, size = 0.dp))
+                curves.values.firstOrNull { it.isNotEmpty() }?.first()?.let { add(ChartMark(it, start, size = 4.dp)) }
+                chart.markers.forEachIndexed { i, marker ->
+                    add(ChartMark(marker.point, colors.getValue(marker.curve), MarkStyle.RING, markerTexts[i], below = marker.kind == PredictionMarkerKind.MIN_IOB))
                 }
-                drawPath(diamond, start)
-                text.draw(this, naiveText, at, below = true)
+                naive?.let { add(ChartMark(it.point, start, MarkStyle.DIAMOND, naiveText, below = true)) }
             }
-        }
+        )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
             val items = buildList {
                 add(Triple(PredictionInfo.IOB, stringResource(CoreUiStrings.iob), SwatchStyle.DOT))
@@ -475,7 +552,6 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
                 )
             }
         }
-        EquationNote(stringResource(UiStrings.chip_details_tap_a_name))
     }
 }
 
@@ -491,6 +567,20 @@ private fun NaiveRow(naive: NaiveEventual) {
         EquationOp(Op.APPROX)
         EquationTerm(naive.value, stringResource(UiStrings.chip_details_naive), AapsTheme.generalColors.iobPrediction, result = true)
     }
+}
+
+/**
+ * What each prediction of `DetermineBasalSMB` adds to BG, as its predBGs loop does: the insulin
+ * (IOB: the current temp; ZT: with the basal stopped from now), the deviation of now (`predDev`, COB and
+ * UAM only its fall: `min(0, predDev)`) and the entered carbs (`predCI`, COB only). UAM adds a meal guessed
+ * from the rise of now instead (`predUCI`). Naive is `BG − IOB × ISF`.
+ */
+private fun infoParts(info: PredictionInfo): List<Pair<TextRef, Boolean>> = when (info) {
+    PredictionInfo.IOB   -> listOf(UiStrings.chip_details_part_insulin to true, UiStrings.chip_details_part_deviation to true, UiStrings.chip_details_part_carbs to false)
+    PredictionInfo.ZT    -> listOf(UiStrings.chip_details_part_insulin_zero_temp to true, UiStrings.chip_details_part_deviation to false, UiStrings.chip_details_part_carbs to false)
+    PredictionInfo.COB   -> listOf(UiStrings.chip_details_part_insulin to true, UiStrings.chip_details_part_deviation_fall to true, UiStrings.chip_details_part_carbs to true)
+    PredictionInfo.UAM   -> listOf(UiStrings.chip_details_part_insulin to true, UiStrings.chip_details_part_uam to true, UiStrings.chip_details_part_carbs to false)
+    PredictionInfo.NAIVE -> listOf(UiStrings.chip_details_part_insulin to true, UiStrings.chip_details_part_deviation to false, UiStrings.chip_details_part_carbs to false)
 }
 
 /** The small explanation of one prediction line, over the temp basal dialog. */
@@ -509,6 +599,22 @@ internal fun PredictionInfoDialog(info: PredictionInfo, naive: NaiveEventual?, o
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
                 Text(text = stringResource(line1), style = MaterialTheme.typography.bodyMedium)
+                // What the line includes and leaves out, one row each
+                Text(text = stringResource(UiStrings.chip_details_includes), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                infoParts(info).forEach { (part, included) ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+                        Icon(
+                            imageVector = if (included) Icons.Default.Check else Icons.Default.Close,
+                            contentDescription = stringResource(if (included) UiStrings.chip_details_included else UiStrings.chip_details_not_included),
+                            tint = if (included) AapsTheme.generalColors.bgInRange else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = stringResource(part),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (included) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 Text(text = stringResource(line2), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (info == PredictionInfo.NAIVE && naive != null) {
                     EquationBox { NaiveRow(naive) }
@@ -531,35 +637,35 @@ private fun BasalSection(chart: BasalChart) {
     val noSmbText = stringResource(UiStrings.chip_details_no_smb_value, chart.noSmbRate)
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(stringResource(UiStrings.chip_details_basal_last_3h), MaterialTheme.colorScheme.onSurfaceVariant, unit = stringResource(CoreUiStrings.units_insulin_rate))
-        ChartCanvas(
+        // The basal lines of the overview BG graph: delivered with its light area, profile dotted
+        val actualLine = remember(basal) { createActualBasalLine(basal) }
+        val profileLine = remember(basal) { createProfileBasalLine(basal) }
+        val newTempLine = remember(basal) { LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(basal)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 3.dp)) }
+        val noSmbLine = remember(basal) {
+            LineCartesianLayer.Line(
+                fill = LineCartesianLayer.LineFill.single(Fill(basal)),
+                stroke = LineCartesianLayer.LineStroke.Dashed(thickness = 1.dp, cap = StrokeCap.Round, dashLength = 4.dp, gapLength = 3.dp)
+            )
+        }
+        DetailsChart(
+            series = buildList {
+                add(ChartSeries(chart.delivered, actualLine))
+                add(ChartSeries(chart.profile, profileLine))
+                chart.noSmbY?.let { add(ChartSeries(listOf(ChartPoint(chart.nowX, it), ChartPoint(chart.newTempEndX, it)), noSmbLine)) }
+                chart.newTempY?.let { add(ChartSeries(listOf(ChartPoint(chart.nowX, it), ChartPoint(chart.newTempEndX, it)), newTempLine)) }
+            },
             xTicks = chart.xTicks,
             yTicks = chart.yTicks,
-            description = if (chart.newTempY == null) stringResource(UiStrings.chip_details_basal_last_3h) else stringResource(UiStrings.a11y_basal_chart, chart.newTempRate, chart.newTempDuration)
-        ) { plot, text ->
-            val thin = 1.dp.toPx()
-            drawStepLine(plot, chart.delivered, basal, thin, fill = basal.copy(alpha = BASAL_AREA_ALPHA))
-            chart.noSmbY?.let { y ->
-                val topLeft = Offset(plot.xAt(chart.nowX), plot.yAt(y))
-                drawRect(
-                    basal,
-                    topLeft = topLeft,
-                    size = Size(plot.xAt(chart.newTempEndX) - topLeft.x, plot.bottom - topLeft.y),
-                    style = Stroke(width = thin, pathEffect = dashEffect())
-                )
-                text.draw(this, noSmbText, Offset(topLeft.x, topLeft.y))
+            description = if (chart.newTempY == null) stringResource(UiStrings.chip_details_basal_last_3h) else stringResource(UiStrings.a11y_basal_chart, chart.newTempRate, chart.newTempDuration),
+            vLines = listOf(ChartVLine(chart.nowX, nowColor)),
+            marks = buildList {
+                chart.profile.firstOrNull()?.let { add(ChartMark(ChartPoint(0.15f, it.y), nowColor, text = profileText, size = 0.dp)) }
+                chart.noSmbY?.let { add(ChartMark(ChartPoint(chart.nowX, it), basal, text = noSmbText, size = 0.dp)) }
             }
-            chart.newTempY?.let { y ->
-                val newY = plot.yAt(y)
-                drawLine(basal, Offset(plot.xAt(chart.nowX), newY), Offset(plot.xAt(chart.newTempEndX), newY), CHART_STROKE.toPx() * 1.5f)
-            }
-            drawStepLine(plot, chart.profile, basal, thin, dotted = true)
-            chart.profile.firstOrNull()?.let { text.draw(this, profileText, Offset(plot.left + plot.width / 6, plot.yAt(it.y)), color = nowColor) }
-            val nowX = plot.xAt(chart.nowX)
-            drawLine(nowColor, Offset(nowX, plot.top), Offset(nowX, plot.bottom), thin, pathEffect = dashEffect())
-        }
+        )
         LegendRow {
             LegendItem(stringResource(CoreUiStrings.profile), basal, SwatchStyle.DOTTED_LINE)
-            LegendItem(stringResource(CoreUiStrings.temp_basal), basal, SwatchStyle.LINE)
+            LegendItem(stringResource(CoreUiStrings.temp_basal), basal, SwatchStyle.BOX)
             if (chart.newTempY != null) LegendItem(stringResource(UiStrings.chip_details_new_temp, chart.newTempRate, chart.newTempDuration), basal, SwatchStyle.LINE)
         }
     }

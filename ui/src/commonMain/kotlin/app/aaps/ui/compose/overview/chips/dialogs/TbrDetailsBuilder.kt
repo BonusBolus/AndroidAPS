@@ -125,7 +125,12 @@ class TbrDetailsBuilder(
             reason = if (showReason) rt?.reason?.toString().orEmpty() else "",
             notGiven = notGiven,
             smbGiven = smbGiven?.let { source.insulinUnits(it) }.orEmpty(),
-            maxBasalSource = run?.oapsProfile?.let { maxBasalSource(it, maxSafe) }.orEmpty()
+            maxBasalSource = run?.oapsProfile?.let { maxBasalSource(it, maxSafe) },
+            barNotes = buildList {
+                // Say why a part of the bars is not shown, so nobody looks for it
+                if (path != null && !smbPath) add(rh.gs(if (smbGiven != null) UiStrings.chip_details_note_smb_no_low_temp else UiStrings.chip_details_smb_none))
+                if (path != null && requested != null && maxSafe != null && !capped) add(rh.gs(UiStrings.chip_details_note_below_max))
+            }
         )
     }
 
@@ -153,14 +158,22 @@ class TbrDetailsBuilder(
     }
 
     /** `min(max basal allowed, 3 × max daily basal, 4 × current basal)`, as `DetermineBasalSMB.getMaxSafeBasal`. max_basal is `getMaxBasalAllowed`. */
-    private fun maxBasalSource(p: OapsProfile, maxSafe: Double?): String? {
+    internal fun maxBasalSource(p: OapsProfile, maxSafe: Double?): MaxBasalSource? {
         maxSafe ?: return null
         val df = source.decimalFormatter
-        return source.rh.gs(
-            UiStrings.chip_details_max_basal_source,
-            df.to2Decimal(maxSafe), df.to2Decimal(p.max_basal),
-            df.to0Decimal(p.max_daily_safety_multiplier), df.to2Decimal(p.max_daily_basal), df.to2Decimal(p.max_daily_safety_multiplier * p.max_daily_basal),
-            df.to0Decimal(p.current_basal_safety_multiplier), df.to2Decimal(p.current_basal), df.to2Decimal(p.current_basal_safety_multiplier * p.current_basal)
+        val fromDaily = p.max_daily_safety_multiplier * p.max_daily_basal
+        val fromCurrent = p.current_basal_safety_multiplier * p.current_basal
+        val candidates = listOf(p.max_basal, fromDaily, fromCurrent)
+        return MaxBasalSource(
+            allowed = df.to2Decimal(p.max_basal),
+            dailyFactor = df.to0Decimal(p.max_daily_safety_multiplier),
+            maxDaily = df.to2Decimal(p.max_daily_basal),
+            fromDaily = df.to2Decimal(fromDaily),
+            currentFactor = df.to0Decimal(p.current_basal_safety_multiplier),
+            current = df.to2Decimal(p.current_basal),
+            fromCurrent = df.to2Decimal(fromCurrent),
+            result = df.to2Decimal(maxSafe),
+            used = candidates.indexOf(candidates.min())
         )
     }
 
