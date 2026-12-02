@@ -111,6 +111,7 @@ class OverviewScreenVariantsTest {
                     graphViewModel = graph, chipsViewModel = chips, manageViewModel = manage,
                     statusViewModel = status, statusLightsDef = statusLightsDef,
                     onNavigate = {}, onTbrChipClick = {}, onSmbChipClick = {}, onIobChipClick = {},
+                    onCobChipClick = {}, onAutosensChipClick = {}, onIsfChipClick = {}, onTargetChipLongClick = null,
                     paddingValues = PaddingValues(0.dp)
                 )
 
@@ -124,6 +125,7 @@ class OverviewScreenVariantsTest {
                     graphViewModel = graph, chipsViewModel = chips, manageViewModel = manage,
                     statusViewModel = status, statusLightsDef = statusLightsDef,
                     onNavigate = {}, onTbrChipClick = {}, onSmbChipClick = {}, onIobChipClick = {},
+                    onCobChipClick = {}, onAutosensChipClick = {}, onIsfChipClick = {}, onTargetChipLongClick = null,
                     paddingValues = PaddingValues(0.dp)
                 )
 
@@ -137,6 +139,7 @@ class OverviewScreenVariantsTest {
                     graphViewModel = graph, chipsViewModel = chips, manageViewModel = manage,
                     statusViewModel = status, statusLightsDef = statusLightsDef,
                     onNavigate = {}, onTbrChipClick = {}, onSmbChipClick = {}, onIobChipClick = {},
+                    onCobChipClick = {}, onAutosensChipClick = {}, onIsfChipClick = {}, onTargetChipLongClick = null,
                     paddingValues = PaddingValues(0.dp)
                 )
             }

@@ -37,7 +37,7 @@ class OverviewChipsTest {
     @Test
     fun cobChipRendersText() {
         compose.setContent {
-            MaterialTheme { CobChip(state = CobUiState(text = "20g")) }
+            MaterialTheme { CobChip(state = CobUiState(text = "20g"), onClick = {}) }
         }
         compose.onNodeWithText("20g").assertIsDisplayed()
     }

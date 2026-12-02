@@ -4,6 +4,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,7 +25,7 @@ class CobChipTest {
     fun showsCobText() {
         compose.setContent {
             MaterialTheme {
-                CobChip(state = CobUiState(text = "24g", cobValue = 24.0))
+                CobChip(state = CobUiState(text = "24g", cobValue = 24.0), onClick = {})
             }
         }
 
@@ -34,10 +36,24 @@ class CobChipTest {
     fun showsCobText_zeroValue() {
         compose.setContent {
             MaterialTheme {
-                CobChip(state = CobUiState(text = "0g", cobValue = 0.0))
+                CobChip(state = CobUiState(text = "0g", cobValue = 0.0), onClick = {})
             }
         }
 
         compose.onNodeWithText("0g").assertIsDisplayed()
+    }
+
+    @Test
+    fun click_firesCallback() {
+        var clicks = 0
+        compose.setContent {
+            MaterialTheme {
+                CobChip(state = CobUiState(text = "24g", cobValue = 24.0), onClick = { clicks++ })
+            }
+        }
+
+        compose.onNodeWithText("24g").performClick()
+
+        assertThat(clicks).isEqualTo(1)
     }
 }

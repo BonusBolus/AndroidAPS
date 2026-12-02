@@ -7,6 +7,7 @@ import app.aaps.core.data.time.SystemTimeZone
 import app.aaps.core.interfaces.aps.AutosensDataStore
 import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.Sensitivity.SensitivityType
+import app.aaps.core.interfaces.aps.finiteOrNull
 import app.aaps.core.interfaces.constraints.Constraint
 import app.aaps.core.interfaces.constraints.PluginConstraints
 import app.aaps.core.interfaces.logging.AAPSLogger
@@ -159,6 +160,9 @@ class SensitivityOref1Plugin(
         }
         var hourUsed = 0
         val sens = current.sens
+        // Display only: kept for the autosens detail dialog
+        val medianArray = mutableListOf(0.0, 0.0)
+        val sortedDeviations = arrayOfNulls<DoubleArray>(2)
         while (hourUsed < deviationsHour.size) {
             val deviationsArray: ArrayList<Double> = deviationsHour[hourUsed]
             val pastSensitivity = pastSensitivityArray[hourUsed]
@@ -170,6 +174,8 @@ class SensitivityOref1Plugin(
             deviations.sort()
             // the median is used for both the sensitive and resistant thresholds (as in oref0 autosens)
             val median = Percentile.percentile(deviations, 0.50)
+            medianArray[hourUsed] = median
+            sortedDeviations[hourUsed] = deviations
             var basalOff = 0.0
             when {
                 median < 0 -> { // sensitive
@@ -202,6 +208,16 @@ class SensitivityOref1Plugin(
         }
         //String message = hoursDetection.get(key) + " of sensitivity used";
         val output = fillResult(ratioArray[key], current.cob, pastSensitivityArray[key].toString(), ratioLimitArray[key], sensResultArray[key] + comparison, deviationsHour[key].size)
+        // Display only (autosens detail dialog): the values computed above, stored as they are.
+        output.median8h = medianArray[0].finiteOrNull()
+        output.median24h = medianArray[1].finiteOrNull()
+        output.ratio8h = ratioArray[0].finiteOrNull()
+        output.ratio24h = ratioArray[1].finiteOrNull()
+        output.hoursUsed = hoursDetection[key].toInt()
+        output.sensUsed = sens.finiteOrNull()
+        output.maxDailyBasal = profile.getMaxDailyBasal().finiteOrNull()
+        output.deviations8h = sortedDeviations[0]
+        output.deviations24h = sortedDeviations[1]
         aapsLogger.debug(
             LTag.AUTOSENS, "Sensitivity to: "
                 + dateUtil.dateAndTimeString(toTime) +

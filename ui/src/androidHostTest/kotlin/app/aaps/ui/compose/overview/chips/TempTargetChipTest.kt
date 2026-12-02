@@ -12,7 +12,9 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import app.aaps.core.data.model.TT
 import app.aaps.core.interfaces.overview.IsfStep
 import app.aaps.core.interfaces.resources.TextRefIdRegistry
@@ -149,5 +151,59 @@ class TempTargetChipTest {
         }
 
         compose.onNodeWithTag("ttChip").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, expected))
+    }
+
+    @Test
+    fun longPress_firesLongClick_andShortPressStillFiresClick() {
+        var clicks = 0
+        var longClicks = 0
+        compose.setContent {
+            MaterialTheme {
+                TempTargetChip(
+                    targetText = "5.0 - 7.0",
+                    state = TempTargetChipState.None,
+                    progress = 0f,
+                    reason = null,
+                    onClick = { clicks++ },
+                    onLongClick = { longClicks++ },
+                    modifier = Modifier.testTag("ttChip")
+                )
+            }
+        }
+
+        compose.onNodeWithTag("ttChip").performTouchInput { longClick() }
+        assertThat(longClicks).isEqualTo(1)
+        assertThat(clicks).isEqualTo(0)
+
+        compose.onNodeWithTag("ttChip").performClick()
+        assertThat(clicks).isEqualTo(1)
+        assertThat(longClicks).isEqualTo(1)
+    }
+
+    /** The long press only shows details, so it also works where the short press (a command) is disabled. */
+    @Test
+    fun longPress_worksWhenTheChipIsDisabled() {
+        var clicks = 0
+        var longClicks = 0
+        compose.setContent {
+            MaterialTheme {
+                TempTargetChip(
+                    targetText = "5.0 - 7.0",
+                    state = TempTargetChipState.None,
+                    progress = 0f,
+                    reason = null,
+                    onClick = { clicks++ },
+                    onLongClick = { longClicks++ },
+                    enabled = false,
+                    modifier = Modifier.testTag("ttChip")
+                )
+            }
+        }
+
+        compose.onNodeWithTag("ttChip").performTouchInput { longClick() }
+        compose.onNodeWithTag("ttChip").performClick()
+
+        assertThat(longClicks).isEqualTo(1)
+        assertThat(clicks).isEqualTo(0)
     }
 }

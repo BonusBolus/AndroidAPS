@@ -50,7 +50,7 @@ class ChipAnnouncementTest {
     fun `cob chip is named COB and says its value once`() {
         compose.setContent {
             MaterialTheme {
-                CobChip(state = CobUiState(text = "45 g", carbsReq = 0, cobValue = 45.0))
+                CobChip(state = CobUiState(text = "45 g", carbsReq = 0, cobValue = 45.0), onClick = {})
             }
         }
         compose.onNodeWithContentDescription("COB").assertContentDescriptionEquals("COB")
@@ -58,14 +58,14 @@ class ChipAnnouncementTest {
     }
 
     /**
-     * The COB chip has no onClick, so unlike its six siblings it does not merge on its own and
-     * needs an explicit mergeDescendants. Without it the noun and the value are two separate stops.
+     * The noun and the value must be one stop, not two. The COB chip now has an onClick (it opens
+     * the COB details), which merges it like its siblings.
      */
     @Test
     fun `cob chip merges into a single node`() {
         compose.setContent {
             MaterialTheme {
-                CobChip(state = CobUiState(text = "45 g", carbsReq = 0, cobValue = 45.0))
+                CobChip(state = CobUiState(text = "45 g", carbsReq = 0, cobValue = 45.0), onClick = {})
             }
         }
         val node = compose.onNodeWithContentDescription("COB").fetchSemanticsNode()

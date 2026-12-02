@@ -17,6 +17,7 @@ fun IobCobChipsRow(
     iobUiState: IobUiState,
     cobUiState: CobUiState,
     onIobChipClick: () -> Unit,
+    onCobChipClick: () -> Unit,
     modifier: Modifier = Modifier,
     // The IOB chip is at least this wide, so it can line up with the autosens chip below it.
     iobMinWidth: Dp = 0.dp
@@ -32,7 +33,7 @@ fun IobCobChipsRow(
         // First pass: measure intrinsic widths with icons
         val withIcons = subcompose("withIcons") {
             IobChip(state = iobUiState, onClick = onIobChipClick, showIcon = true)
-            CobChip(state = cobUiState, showIcon = true)
+            CobChip(state = cobUiState, onClick = onCobChipClick, showIcon = true)
         }
         val intrinsicsWithIcons = withIcons.map { it.maxIntrinsicWidth(constraints.maxHeight) }
         val totalWithIcons = intrinsicsWithIcons.sum()
@@ -48,7 +49,7 @@ fun IobCobChipsRow(
         } else {
             subcompose("withoutIcons") {
                 IobChip(state = iobUiState, onClick = onIobChipClick, showIcon = false)
-                CobChip(state = cobUiState, showIcon = false)
+                CobChip(state = cobUiState, onClick = onCobChipClick, showIcon = false)
             }
         }
 

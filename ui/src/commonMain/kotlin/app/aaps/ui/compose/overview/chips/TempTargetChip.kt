@@ -1,5 +1,6 @@
 package app.aaps.ui.compose.overview.chips
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -63,7 +65,9 @@ fun TempTargetChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     sceneManaged: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    /** Long press: opens the target details. Works also when [enabled] is false, it changes nothing. */
+    onLongClick: (() -> Unit)? = null
 ) {
     val iconColor = when (state) {
         TempTargetChipState.Active   -> reason.toIconColor()
@@ -88,14 +92,22 @@ fun TempTargetChip(
         TempTargetChipState.Adjusted -> stringResource(UiStrings.a11y_tt_adjusted)
         TempTargetChipState.None     -> stringResource(UiStrings.a11y_tt_none)
     }
+    val shape = RoundedCornerShape(AapsSpacing.chipCornerRadius)
+    val longClickLabel = stringResource(UiStrings.chip_details_target_long_click)
     Surface(
-        onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onClick() },
-        enabled = enabled,
-        shape = RoundedCornerShape(AapsSpacing.chipCornerRadius),
+        shape = shape,
         color = containerColor,
         modifier = modifier
             .fillMaxWidth()
             .height(AapsSpacing.chipHeight * LocalAapsScale.current)
+            .clip(shape)
+            // The long press only shows details, so it stays on when the short press (a command) is disabled.
+            .combinedClickable(
+                enabled = enabled || onLongClick != null,
+                onClick = { if (enabled) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onClick() } },
+                onLongClickLabel = if (onLongClick != null) longClickLabel else null,
+                onLongClick = onLongClick?.let { { haptic.performHapticFeedback(HapticFeedbackType.LongPress); it() } }
+            )
             .then(
                 if (reasonState != null) Modifier.semantics { stateDescription = reasonState }
                 else Modifier

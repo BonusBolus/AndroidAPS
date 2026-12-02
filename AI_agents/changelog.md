@@ -1,5 +1,13 @@
 ## UI
 
+- Overview chips: a detail dialog for each chip that shows how its value is made: autosens (tap),
+  variable ISF and average ISF for calculator and carbs (tap), target (long press; short press still opens
+  temp targets), IOB, temp basal and COB (tap). Bars, equations with the values the loop really used, and
+  graphs (24 h ISF, ratio and target, IOB split, predictions with popups, basal, COB deviations and absorption).
+- Algorithm: determine_basal, dynamic ISF and oref1 autosens store the values they already compute for these
+  dialogs (RtDetails, AutosensResult). Display only: no calculation changed.
+## UI
+
 - Overview: show the profile glucose target and the current sensitivity-adjusted target, with the active target highlighted. Use a direction arrow for the adjusted target.
 - Overview: show the effective algorithm ISF and Wizard ISF in the sensitivity section. Mark Wizard ISF with the bolus wizard icon.
 - Overview: show SMB on/off status and the configured SMB maximum basal minutes beside the loop indicator.## UI

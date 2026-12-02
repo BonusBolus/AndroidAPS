@@ -11,7 +11,8 @@ internal fun IobCobChipsRowPreview() {
         IobCobChipsRow(
             iobUiState = IobUiState(text = "1.25 U", iobTotal = 1.25),
             cobUiState = CobUiState(text = "24g", cobValue = 24.0),
-            onIobChipClick = {}
+            onIobChipClick = {},
+            onCobChipClick = {}
         )
     }
 }
@@ -23,7 +24,8 @@ internal fun IobCobChipsRowCarbsReqPreview() {
         IobCobChipsRow(
             iobUiState = IobUiState(text = "1.25 U", iobTotal = 1.25),
             cobUiState = CobUiState(text = "12g\n45 required", carbsReq = 45, cobValue = 12.0),
-            onIobChipClick = {}
+            onIobChipClick = {},
+            onCobChipClick = {}
         )
     }
 }

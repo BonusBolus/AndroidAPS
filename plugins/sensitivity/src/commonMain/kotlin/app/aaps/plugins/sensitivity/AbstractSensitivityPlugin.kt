@@ -81,6 +81,7 @@ abstract class AbstractSensitivityPlugin(
         output.pastSensitivity = pastSensitivity
         output.ratioLimit = ratioLimit
         output.sensResult = sensResult
+        output.dataFactor = autosensContrib.takeIf { it.isFinite() } // display only
         return output
     }
 

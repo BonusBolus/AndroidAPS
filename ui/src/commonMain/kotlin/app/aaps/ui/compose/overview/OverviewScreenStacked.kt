@@ -71,6 +71,13 @@ fun OverviewScreenStacked(
     onTbrChipClick: () -> Unit,
     onSmbChipClick: () -> Unit,
     onIobChipClick: () -> Unit,
+    onCobChipClick: () -> Unit,
+    /** Opens the autosens details. Null: the old sensitivity text dialog. */
+    onAutosensChipClick: () -> Unit,
+    /** Opens the variable ISF details. Null: the old sensitivity text dialog. */
+    onIsfChipClick: () -> Unit,
+    /** Long press on the target chip: opens the target details. Null: no long press. */
+    onTargetChipLongClick: (() -> Unit)?,
     paddingValues: PaddingValues,
     activeSceneState: ActiveSceneState? = null,
     sceneExpired: Boolean = false,
@@ -169,6 +176,10 @@ fun OverviewScreenStacked(
                 sensitivityUiState = sensitivityUiState,
                 onTbrChipClick = onTbrChipClick,
                 onIobChipClick = onIobChipClick,
+                onCobChipClick = onCobChipClick,
+                onAutosensChipClick = onAutosensChipClick,
+                onIsfChipClick = onIsfChipClick,
+                onTargetChipLongClick = onTargetChipLongClick,
                 onNavigate = onNavigate,
                 commandsAllowed = commandsAllowed,
                 modifier = Modifier

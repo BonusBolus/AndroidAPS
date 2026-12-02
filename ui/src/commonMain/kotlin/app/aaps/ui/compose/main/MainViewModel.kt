@@ -81,7 +81,6 @@ import app.aaps.core.ui.compose.icons.IcTtEatingSoon
 import app.aaps.core.ui.compose.icons.IcTtHypo
 import app.aaps.core.ui.compose.icons.IcTtManual
 import app.aaps.core.ui.compose.navigation.icon
-import app.aaps.core.ui.extensions.toStringFull
 import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.aboutDialog.AboutDialogData
 import app.aaps.ui.compose.quickLaunch.QuickLaunchAction
@@ -797,26 +796,6 @@ class MainViewModel(
         if (!canChangeUseSmb()) return
         protectionCheck.requestProtection(ProtectionCheck.Protection.PREFERENCES) { result ->
             if (result == ProtectionResult.GRANTED && canChangeUseSmb()) preferences.put(BooleanKey.ApsUseSmb, enabled)
-        }
-    }
-
-    fun showTbrInfo() {
-        viewModelScope.launch {
-            val activeTb = persistenceLayer.getTemporaryBasalActiveAt(dateUtil.now())
-            val profile = profileFunction.getProfile()
-            val title: String
-            val message: String
-            if (activeTb != null && profile != null) {
-                title = rh.gs(CoreUiStrings.temp_basal)
-                message = activeTb.toStringFull(profile, dateUtil, rh)
-            } else {
-                title = rh.gs(CoreUiStrings.base_basal_rate_label)
-                message = if (profile != null)
-                    rh.gs(CoreUiStrings.pump_base_basal_rate, profile.getBasal())
-                else
-                    rh.gs(UiStrings.no_temp_basal_running)
-            }
-            rxBus.send(EventShowDialog.Ok(title = title, message = message))
         }
     }
 

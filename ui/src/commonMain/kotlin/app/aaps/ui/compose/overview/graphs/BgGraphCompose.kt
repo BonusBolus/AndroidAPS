@@ -395,7 +395,7 @@ fun BgGraphCompose(
         LineCartesianLayer.Line(
             fill = LineCartesianLayer.LineFill.single(Fill(basalColor)),
             stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.dp),
-            areaFill = LineCartesianLayer.AreaFill.single(Fill(basalColor.copy(alpha = 0.15f))),
+            areaFill = LineCartesianLayer.AreaFill.single(Fill(basalColor.copy(alpha = BASAL_AREA_ALPHA))),
             interpolator = Square
         )
     }

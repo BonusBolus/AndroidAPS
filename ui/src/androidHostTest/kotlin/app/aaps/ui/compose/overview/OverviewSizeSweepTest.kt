@@ -208,6 +208,7 @@ class OverviewSizeSweepTest {
             manageViewModel = viewModels.manageViewModel, statusViewModel = status,
             statusLightsDef = PreferenceSubScreenDef(key = "statuslights", titleResId = CoreUiR.string.statuslights),
             onNavigate = {}, onTbrChipClick = {}, onSmbChipClick = {}, onIobChipClick = {},
+                    onCobChipClick = {}, onAutosensChipClick = {}, onIsfChipClick = {}, onTargetChipLongClick = null,
             notifications = emptyList(), onDismissNotification = {}, onNotificationActionClick = {},
             autoShowNotificationSheet = false, onAutoShowConsumed = {},
             paddingValues = PaddingValues(0.dp)

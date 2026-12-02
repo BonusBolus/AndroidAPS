@@ -79,7 +79,8 @@ class IobCobChipsRowTest {
                     IobCobChipsRow(
                         iobUiState = IobUiState(text = "2.66 U", iobTotal = 2.66),
                         cobUiState = CobUiState(text = COB_TEXT, carbsReq = carbsReq, cobValue = 43.0),
-                        onIobChipClick = {}
+                        onIobChipClick = {},
+                        onCobChipClick = {}
                     )
                 }
             }

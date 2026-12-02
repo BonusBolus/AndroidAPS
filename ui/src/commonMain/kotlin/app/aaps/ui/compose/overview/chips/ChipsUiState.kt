@@ -30,7 +30,6 @@ data class SensitivityUiState(
     val isfTo: String = "",
     val wizardIsf: String = "",
     val isfStep: IsfStep = IsfStep.SAME,
-    val dialogText: String = "",
     val ratio: Double = 1.0,
     val isEnabled: Boolean = true,
     val hasData: Boolean = false

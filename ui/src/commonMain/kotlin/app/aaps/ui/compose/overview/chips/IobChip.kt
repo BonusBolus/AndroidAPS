@@ -42,7 +42,7 @@ internal fun IobChip(
     val hasValue = state.iobTotal != 0.0
     val haptic = LocalHapticFeedback.current
     // Disable the clickable Surface's 48dp minimum interactive size so the chip keeps its
-    // compact height and stays vertically aligned with the (non-clickable) CobChip.
+    // compact height and stays vertically aligned with the CobChip next to it.
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         // Name the whole chip, not the icon. state.text is only a bare value like "1.20 U", so
         // without a noun a screen reader cannot tell it from a bolus. It goes on the Surface and

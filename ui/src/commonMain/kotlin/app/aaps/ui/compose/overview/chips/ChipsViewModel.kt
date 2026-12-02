@@ -11,8 +11,6 @@ import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.overview.SensitivityOverview
 import app.aaps.core.interfaces.overview.graph.OverviewDataCache
 import app.aaps.core.interfaces.resources.TextResolver
-import app.aaps.core.interfaces.rx.bus.RxBus
-import app.aaps.core.interfaces.rx.events.EventShowDialog
 import app.aaps.core.interfaces.utils.DecimalFormatter
 import app.aaps.core.objects.extensions.round
 import app.aaps.core.ui.CoreUiStrings
@@ -21,8 +19,22 @@ import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
 import kotlinx.coroutines.delay
+import app.aaps.ui.compose.overview.chips.dialogs.AutosensDetailsBuilder
+import app.aaps.ui.compose.overview.chips.dialogs.AutosensDetailsUiState
+import app.aaps.ui.compose.overview.chips.dialogs.CobDetailsBuilder
+import app.aaps.ui.compose.overview.chips.dialogs.CobDetailsUiState
+import app.aaps.ui.compose.overview.chips.dialogs.IobDetailsBuilder
+import app.aaps.ui.compose.overview.chips.dialogs.IobDetailsUiState
+import app.aaps.ui.compose.overview.chips.dialogs.IsfDetailsBuilder
+import app.aaps.ui.compose.overview.chips.dialogs.IsfDetailsUiState
+import app.aaps.ui.compose.overview.chips.dialogs.TargetDetailsBuilder
+import app.aaps.ui.compose.overview.chips.dialogs.TargetDetailsUiState
+import app.aaps.ui.compose.overview.chips.dialogs.TbrDetailsBuilder
+import app.aaps.ui.compose.overview.chips.dialogs.TbrDetailsUiState
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.shareIn
@@ -40,8 +52,15 @@ class ChipsViewModel(
     private val sensitivityOverview: SensitivityOverview,
     private val rh: TextResolver,
     private val decimalFormatter: DecimalFormatter,
-    private val rxBus: RxBus
+    private val autosensDetailsBuilder: AutosensDetailsBuilder,
+    private val isfDetailsBuilder: IsfDetailsBuilder,
+    private val targetDetailsBuilder: TargetDetailsBuilder,
+    private val iobDetailsBuilder: IobDetailsBuilder,
+    private val tbrDetailsBuilder: TbrDetailsBuilder,
+    private val cobDetailsBuilder: CobDetailsBuilder
 ) : ViewModel() {
+
+    private val cache = cache
 
     @AssistedFactory
     interface Factory {
@@ -117,31 +136,40 @@ class ChipsViewModel(
             isfTo = data.isfTo,
             wizardIsf = data.wizardIsf,
             isfStep = data.isfStep,
-            dialogText = data.lines.joinToString("\n"),
             ratio = data.ratio,
             isEnabled = data.isEnabled,
             hasData = data.hasData
         )
     }
 
-    fun showIobInfo() {
-        viewModelScope.launch {
-            val bolusIob = iobCobCalculator.calculateIobFromBolus().round()
-            val basalIob = iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended().round()
-            val total = bolusIob.iob + basalIob.basaliob
-            val message = listOf(
-                CoreUiStrings.bolus_iob_label to bolusIob.iob,
-                CoreUiStrings.treatments_wizard_basaliob_label to basalIob.basaliob,
-                CoreUiStrings.iob to total
-            ).joinToString("\n") { (label, insulin) ->
-                rh.gs(InterfacesStrings.confirmation_line, rh.gs(label), rh.gs(InterfacesStrings.format_insulin_units, insulin))
-            }
-            rxBus.send(
-                EventShowDialog.Ok(
-                    title = rh.gs(CoreUiStrings.iob),
-                    message = message
-                )
-            )
-        }
+    private val _details = MutableStateFlow<ChipDetails?>(null)
+
+    /** The open chip detail dialog, null when none is open. */
+    val details: StateFlow<ChipDetails?> = _details.asStateFlow()
+
+    private fun showDetails(build: suspend () -> ChipDetails) {
+        viewModelScope.launch { _details.value = build() }
     }
+
+    fun showAutosensDetails() = showDetails { ChipDetails.Autosens(autosensDetailsBuilder.build()) }
+    fun showIsfDetails() = showDetails { ChipDetails.Isf(isfDetailsBuilder.build()) }
+    fun showTargetDetails() = showDetails { ChipDetails.Target(targetDetailsBuilder.build()) }
+    fun showIobDetails() = showDetails { ChipDetails.Iob(iobDetailsBuilder.build()) }
+    fun showTbrDetails() = showDetails { ChipDetails.Tbr(tbrDetailsBuilder.build(cache.basalGraphFlow.value)) }
+    fun showCobDetails() = showDetails { ChipDetails.Cob(cobDetailsBuilder.build()) }
+
+    fun dismissDetails() {
+        _details.value = null
+    }
+}
+
+/** Which chip detail dialog is open, with its content. */
+sealed interface ChipDetails {
+
+    data class Autosens(val state: AutosensDetailsUiState) : ChipDetails
+    data class Isf(val state: IsfDetailsUiState) : ChipDetails
+    data class Target(val state: TargetDetailsUiState) : ChipDetails
+    data class Iob(val state: IobDetailsUiState) : ChipDetails
+    data class Tbr(val state: TbrDetailsUiState) : ChipDetails
+    data class Cob(val state: CobDetailsUiState) : ChipDetails
 }

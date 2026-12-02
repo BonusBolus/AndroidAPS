@@ -1,0 +1,333 @@
+package app.aaps.ui.compose.overview.chips.dialogs
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import app.aaps.core.interfaces.InterfacesStrings
+import app.aaps.core.ui.CoreUiStrings
+import app.aaps.core.ui.compose.AapsSpacing
+import app.aaps.core.ui.compose.AapsTheme
+import app.aaps.core.ui.compose.stringResource
+import app.aaps.ui.UiStrings
+
+/** Alpha of the shade for the 7-day average bars and the autosens line of the 24 h chart. */
+private const val SHADE_ALPHA = 0.6f
+
+/** Alpha of the autosens min..max band in the 24 h chart. */
+private const val BAND_ALPHA = 0.12f
+
+/** Alpha of the deviation dots. */
+private const val DOT_ALPHA = 0.55f
+
+/** What the autosens dialog shows. All values are display-ready. */
+@Immutable
+data class AutosensDetailsUiState(
+    /** The top lines, e.g. "Autosens Value: 100%" and (bold) "Autosens in algorithm: 115%". */
+    val lines: List<DialogLine>,
+    /** How the autosens value is made (oref1 only). Null when it is not known: then that part is hidden. */
+    val calc: AutosensCalc? = null,
+    /**
+     * How dynamic ISF makes the algorithm ratio from the TDD and carbs. Only with dynamic ISF and "adjust
+     * sensitivity" on, and only when that is the ratio the algorithm used. Null otherwise.
+     */
+    val tdd: AutosensTdd? = null,
+    /** Autosens and algorithm ratio of the last 24 h. Null when there is no history. */
+    val history: RatioHistory? = null
+)
+
+/** oref1 autosens: the deviations, both periods and `min(8 h, 24 h) → limits = autosens`. */
+@Immutable
+data class AutosensCalc(
+    /** The autosens value, with "%", e.g. "100%". */
+    val autosensValue: String,
+    /** The BG unit of the deviations, "mmol/L" or "mg/dL". */
+    val bgUnit: String,
+    /** The deviations of the last 8 h and 24 h. */
+    val deviations: DeviationStrips,
+    /** How the 8 h ratio is made. */
+    val period8h: AutosensPeriod,
+    /** How the 24 h ratio is made. */
+    val period24h: AutosensPeriod,
+    /** The autosens ratio after min(8 h, 24 h) and the limits, plain number, e.g. "1.00". */
+    val autosensRatio: String,
+    /** Autosens min, plain number, e.g. "0.70". */
+    val minLabel: String,
+    /** Autosens max, plain number, e.g. "1.20". */
+    val maxLabel: String,
+    /**
+     * True when the shown numbers do not give the result exactly: rounding, or less than 24 h of data
+     * (then only a part of the ratio is used). The sum then shows "≈".
+     */
+    val approx: Boolean = false
+)
+
+/** The dynamic ISF ratio: `insulin ratio ÷ carbs factor = algorithm ratio`. */
+@Immutable
+data class AutosensTdd(
+    /** Insulin last 24 h ÷ 7-day average, plain number, e.g. "1.49". */
+    val insulinRatio: String,
+    /** Insulin of the last 24 h in U, e.g. "38.2 U"; bar fraction relative to the larger of the two. */
+    val insulinLast24h: BarValue,
+    /** Average insulin per day of the last 7 days in U. */
+    val insulin7dAvg: BarValue,
+    /** Carbs last 24 h ÷ 7-day average, plain number, e.g. "1.49". Empty when the carbs are not used. */
+    val carbsRatio: String,
+    /** Carbs of the last 24 h in g, e.g. "268 g". */
+    val carbsLast24h: BarValue,
+    /** Average carbs per day of the last 7 days in g. */
+    val carbs7dAvg: BarValue,
+    /** Carbs factor of the sum: (carbs ratio − 1) × 0.6 + 1, plain number, e.g. "1.29". */
+    val carbsFactor: String,
+    /** The ratio the algorithm uses, plain number, e.g. "1.15". */
+    val algorithmRatio: String,
+    /** The scale under the sum: 1.00 and the result. */
+    val scale: RatioScale,
+    /** True when the shown numbers do not give the result exactly because of rounding: "≈". */
+    val approx: Boolean = false
+)
+
+/** Deviation dots of the last 8 h and 24 h. All positions are fractions 0..1 of the width. */
+@Immutable
+data class DeviationStrips(
+    val dots8h: List<Float>,
+    val median8h: Float,
+    val dots24h: List<Float>,
+    val median24h: Float,
+    /** Where deviation 0 is. */
+    val zero: Float,
+    /** Deviation labels, e.g. "−0.4", "0", "+0.4". */
+    val ticks: List<ScaleTick>
+)
+
+/** One period of autosens: `1 + median × 12 ÷ ISF ÷ max basal = ratio`. Plain numbers. */
+@Immutable
+data class AutosensPeriod(
+    /** Median deviation per 5 min, in the BG unit, e.g. "0.02". */
+    val median: String,
+    /** The ISF used, in the BG unit, e.g. "5.6". */
+    val isf: String,
+    /** Max basal in U/h, e.g. "0.80". */
+    val maxBasal: String,
+    /** The ratio of this period, e.g. "1.05". */
+    val ratio: String,
+    /** True when rounding makes the shown numbers not give [ratio] exactly: "≈". */
+    val approx: Boolean = false
+)
+
+/** A ratio scale. Positions are fractions 0..1 of the scale width. */
+@Immutable
+data class RatioScale(
+    /** Start of the allowed band (autosens min). Null when no limit applies: no band is drawn. */
+    val bandStart: Float?,
+    /** End of the allowed band (autosens max). */
+    val bandEnd: Float?,
+    /** Where ratio 1.00 is. */
+    val one: Float,
+    /** Where the ratio of the algorithm is. */
+    val result: Float,
+    /** Label at [minPosition], plain number, e.g. "0.70". */
+    val minLabel: String,
+    /** Label at [maxPosition], plain number, e.g. "1.20". */
+    val maxLabel: String,
+    /** Ratio 1, formatted like the others, e.g. "1.00". */
+    val oneLabel: String,
+    /** Where [minLabel] and [maxLabel] sit, 0..1. */
+    val minPosition: Float = 0f,
+    val maxPosition: Float = 1f
+)
+
+/** Ratios of the last 24 h, oldest first. Fractions of the plot. */
+@Immutable
+data class RatioHistory(
+    val autosens: List<ChartPoint>,
+    val algorithm: List<ChartPoint>,
+    /** Height of autosens min, 0..1. */
+    val bandLow: Float,
+    /** Height of autosens max, 0..1. */
+    val bandHigh: Float,
+    /** Time labels, e.g. "−24h", "−12h", "now". */
+    val xTicks: List<ScaleTick>,
+    /** Ratio labels, e.g. "0.7", "1.0", "1.6". */
+    val yTicks: List<ScaleTick>,
+    /** Autosens min and max as labels of the band, e.g. "0.70", "1.20". */
+    val bandLowLabel: String,
+    val bandHighLabel: String,
+    /** The newest autosens and algorithm ratio, for the screen reader, e.g. "1.00". */
+    val autosensNow: String,
+    val algorithmNow: String
+)
+
+/** Autosens dialog: how autosens is made, how the algorithm ratio is made, and both over 24 h. */
+@Composable
+fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) {
+    val insulin = AapsTheme.elementColors.insulin
+    val carbs = AapsTheme.elementColors.carbs
+    val autosens = AapsTheme.elementColors.autosens
+    val last24h = stringResource(UiStrings.chip_details_last_24h)
+    val avg7d = stringResource(UiStrings.chip_details_7d_avg)
+    val calc = state.calc
+    val tdd = state.tdd
+    val history = state.history
+    val hasContent = calc != null || tdd != null || history != null
+    ChipDetailsDialog(
+        title = stringResource(CoreUiStrings.sensitivity),
+        lines = state.lines,
+        onDismiss = onDismiss,
+        content = if (!hasContent) null else ({
+            // 1. The autosens value itself.
+            if (calc != null) {
+                val range = stringResource(UiStrings.chip_details_range, calc.minLabel, calc.maxLabel)
+                SectionHeader(stringResource(UiStrings.chip_details_autosens_value, calc.autosensValue), autosens)
+                DeviationChart(calc)
+                EquationBox {
+                    PeriodRow("1", calc.period8h, stringResource(UiStrings.chip_details_median_8h), stringResource(UiStrings.chip_details_8h))
+                    PeriodRow("2", calc.period24h, stringResource(UiStrings.chip_details_median_24h), stringResource(UiStrings.chip_details_24h))
+                    EquationRow(badge = "3") {
+                        EquationOp(Op.MIN_OPEN)
+                        EquationTerm(calc.period8h.ratio, stringResource(UiStrings.chip_details_8h), autosens)
+                        EquationOp(Op.COMMA)
+                        EquationTerm(calc.period24h.ratio, stringResource(UiStrings.chip_details_24h), autosens)
+                        EquationOp(Op.CLOSE)
+                        EquationOp(Op.ARROW)
+                        EquationTerm(range, stringResource(UiStrings.chip_details_limits))
+                        EquationOp(if (calc.approx) Op.APPROX else Op.EQUALS)
+                        EquationTerm(calc.autosensRatio, stringResource(UiStrings.chip_details_autosens), autosens, result = true)
+                    }
+                }
+            }
+            // 2. What the algorithm makes of it.
+            if (tdd != null) {
+                if (calc != null) HorizontalDivider()
+                SectionHeader(stringResource(UiStrings.chip_details_autosens_in_algorithm, tdd.algorithmRatio), autosens)
+                Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+                    SectionHeader(stringResource(CoreUiStrings.insulin_label), insulin, value = stringResource(UiStrings.chip_details_ratio, tdd.insulinRatio))
+                    BarRow(last24h, tdd.insulinLast24h, insulin)
+                    BarRow(avg7d, tdd.insulin7dAvg, insulin.copy(alpha = SHADE_ALPHA))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+                    SectionHeader(
+                        stringResource(InterfacesStrings.carbs),
+                        carbs,
+                        value = if (tdd.carbsRatio.isEmpty()) "" else stringResource(UiStrings.chip_details_ratio, tdd.carbsRatio)
+                    )
+                    BarRow(last24h, tdd.carbsLast24h, carbs)
+                    BarRow(avg7d, tdd.carbs7dAvg, carbs.copy(alpha = SHADE_ALPHA))
+                }
+                EquationBox {
+                    EquationRow {
+                        EquationTerm(tdd.insulinRatio, stringResource(CoreUiStrings.insulin_label), insulin)
+                        EquationOp(Op.DIVIDE)
+                        EquationTerm(tdd.carbsFactor, stringResource(UiStrings.chip_details_carbs_damped), carbs)
+                        EquationOp(if (tdd.approx) Op.APPROX else Op.EQUALS)
+                        EquationTerm(tdd.algorithmRatio, stringResource(UiStrings.chip_details_algorithm), autosens, result = true)
+                    }
+                    RatioScaleBar(tdd.scale, tdd.algorithmRatio)
+                }
+            }
+            // 3. Both over the last 24 h.
+            if (history != null) {
+                if (calc != null || tdd != null) HorizontalDivider()
+                Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+                    SectionHeader(last24h, autosens, unit = stringResource(UiStrings.chip_details_ratio_unit))
+                    ChartCanvas(
+                        xTicks = history.xTicks,
+                        yTicks = history.yTicks,
+                        description = stringResource(UiStrings.a11y_autosens_history, history.autosensNow, history.algorithmNow)
+                    ) { plot, _ ->
+                        val top = plot.yAt(history.bandHigh)
+                        drawRect(autosens.copy(alpha = BAND_ALPHA), Offset(plot.left, top), Size(plot.width, plot.yAt(history.bandLow) - top))
+                        drawPolyline(plot, history.autosens, autosens.copy(alpha = SHADE_ALPHA))
+                        drawPolyline(plot, history.algorithm, autosens, dashed = true)
+                        history.autosens.lastOrNull()?.let { drawCircle(autosens.copy(alpha = SHADE_ALPHA), CHART_DOT_RADIUS.toPx() * 0.8f, plot.at(it)) }
+                        history.algorithm.lastOrNull()?.let { drawCircle(autosens, CHART_DOT_RADIUS.toPx(), plot.at(it)) }
+                    }
+                    LegendRow {
+                        LegendItem(stringResource(UiStrings.chip_details_autosens), autosens.copy(alpha = SHADE_ALPHA), SwatchStyle.LINE)
+                        LegendItem(stringResource(UiStrings.chip_details_algorithm), autosens, SwatchStyle.DASHED_LINE)
+                        LegendItem(stringResource(UiStrings.chip_details_range, history.bandLowLabel, history.bandHighLabel), autosens.copy(alpha = BAND_ALPHA))
+                    }
+                }
+            }
+        })
+    )
+}
+
+/** One period row: `1 + median × 12 ÷ ISF ÷ max basal = ratio`. */
+@Composable
+private fun PeriodRow(badge: String, period: AutosensPeriod, medianLabel: String, ratioLabel: String) {
+    EquationRow(badge = badge) {
+        EquationOp(Op.ONE_PLUS)
+        EquationTerm(period.median, medianLabel)
+        EquationOp(Op.TIMES_12)
+        EquationOp(Op.DIVIDE)
+        EquationTerm(period.isf, stringResource(CoreUiStrings.isf_short), isfTextColor())
+        EquationOp(Op.DIVIDE)
+        EquationTerm(period.maxBasal, stringResource(UiStrings.chip_details_max_basal), AapsTheme.elementColors.tempBasal)
+        EquationOp(if (period.approx) Op.APPROX else Op.EQUALS)
+        EquationTerm(period.ratio, ratioLabel, AapsTheme.elementColors.autosens, result = true)
+    }
+}
+
+/** Two rows of deviation dots (8 h, 24 h) with their median as a mark. */
+@Composable
+private fun DeviationChart(state: AutosensCalc) {
+    val dots = MaterialTheme.colorScheme.onSurface.copy(alpha = DOT_ALPHA)
+    val median = AapsTheme.elementColors.autosens
+    val axis = MaterialTheme.colorScheme.outlineVariant
+    val strips = state.deviations
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+        SectionHeader(
+            stringResource(UiStrings.chip_details_deviations),
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            unit = stringResource(UiStrings.chip_details_per_5_min, state.bgUnit)
+        )
+        ChartCanvas(
+            xTicks = strips.ticks,
+            yTicks = listOf(ScaleTick(0.75f, stringResource(UiStrings.chip_details_8h)), ScaleTick(0.25f, stringResource(UiStrings.chip_details_24h))),
+            description = stringResource(UiStrings.a11y_deviation_strips, state.period8h.median, state.period24h.median)
+        ) { plot, _ ->
+            val zeroX = plot.xAt(strips.zero)
+            drawLine(axis, Offset(zeroX, plot.top), Offset(zeroX, plot.bottom))
+            listOf(Triple(0.75f, strips.dots8h, strips.median8h), Triple(0.25f, strips.dots24h, strips.median24h)).forEach { (row, xs, med) ->
+                val y = plot.yAt(row)
+                xs.forEach { drawCircle(dots, CHART_DOT_RADIUS.toPx() / 2, Offset(plot.xAt(it), y)) }
+                val medX = plot.xAt(med)
+                val half = plot.height / 8
+                drawLine(median, Offset(medX, y - half), Offset(medX, y + half), CHART_STROKE.toPx())
+            }
+        }
+        LegendRow { LegendItem(stringResource(UiStrings.agp_median), median, SwatchStyle.LINE) }
+    }
+}
+
+@Composable
+private fun RatioScaleBar(scale: RatioScale, result: String) {
+    val track = MaterialTheme.colorScheme.outlineVariant
+    val band = AapsTheme.generalColors.graphBgInRange
+    val tick = MaterialTheme.colorScheme.onSurfaceVariant
+    val marker = AapsTheme.elementColors.autosens
+    ScaleCanvas(
+        ticks = listOf(
+            ScaleTick(scale.minPosition, scale.minLabel),
+            ScaleTick(scale.one, scale.oneLabel),
+            ScaleTick(scale.maxPosition, scale.maxLabel)
+        ),
+        description = stringResource(UiStrings.a11y_autosens_scale, scale.minLabel, scale.maxLabel, result)
+    ) { rect, _ ->
+        drawRoundRect(track, topLeft = rect.topLeft, size = rect.size, cornerRadius = CornerRadius(rect.height / 2))
+        val bandStart = scale.bandStart
+        val bandEnd = scale.bandEnd
+        if (bandStart != null && bandEnd != null)
+            drawRect(band, topLeft = Offset(rect.xAt(bandStart), rect.top), size = Size(rect.xAt(bandEnd) - rect.xAt(bandStart), rect.height))
+        val oneX = rect.xAt(scale.one)
+        drawLine(tick, Offset(oneX, rect.top - rect.height / 2), Offset(oneX, rect.bottom + rect.height / 2), CHART_STROKE.toPx())
+        val resultX = rect.xAt(scale.result)
+        drawLine(marker, Offset(resultX, rect.top - rect.height), Offset(resultX, rect.bottom + rect.height), CHART_STROKE.toPx() * 2)
+    }
+}

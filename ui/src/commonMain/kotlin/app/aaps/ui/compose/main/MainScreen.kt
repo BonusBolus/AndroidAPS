@@ -1,5 +1,12 @@
 package app.aaps.ui.compose.main
 
+import app.aaps.ui.compose.overview.chips.ChipDetails
+import app.aaps.ui.compose.overview.chips.dialogs.AutosensDetailsDialog
+import app.aaps.ui.compose.overview.chips.dialogs.CobDetailsDialog
+import app.aaps.ui.compose.overview.chips.dialogs.IobDetailsDialog
+import app.aaps.ui.compose.overview.chips.dialogs.IsfDetailsDialog
+import app.aaps.ui.compose.overview.chips.dialogs.TargetDetailsDialog
+import app.aaps.ui.compose.overview.chips.dialogs.TbrDetailsDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -325,9 +332,13 @@ fun MainScreen(
                         statusViewModel = statusViewModel,
                         statusLightsDef = statusLightsDef,
                         onNavigate = onNavigate,
-                        onTbrChipClick = mainViewModel::showTbrInfo,
+                        onTbrChipClick = chipsViewModel::showTbrDetails,
                         onSmbChipClick = mainViewModel::showSmbInfo,
-                        onIobChipClick = chipsViewModel::showIobInfo,
+                        onIobChipClick = chipsViewModel::showIobDetails,
+                        onCobChipClick = chipsViewModel::showCobDetails,
+                        onAutosensChipClick = chipsViewModel::showAutosensDetails,
+                        onIsfChipClick = chipsViewModel::showIsfDetails,
+                        onTargetChipLongClick = chipsViewModel::showTargetDetails,
                         notifications = notifications,
                         onDismissNotification = onDismissNotification,
                         onNotificationActionClick = onNotificationActionClick,
@@ -653,6 +664,17 @@ fun MainScreen(
             onUseSmbChange = mainViewModel::setUseSmb,
             onDismiss = mainViewModel::dismissSmbInfo
         )
+    }
+
+    val chipDetails by chipsViewModel.details.collectAsStateWithLifecycle()
+    when (val details = chipDetails) {
+        is ChipDetails.Autosens -> AutosensDetailsDialog(details.state, onDismiss = chipsViewModel::dismissDetails)
+        is ChipDetails.Isf      -> IsfDetailsDialog(details.state, onDismiss = chipsViewModel::dismissDetails)
+        is ChipDetails.Target   -> TargetDetailsDialog(details.state, onDismiss = chipsViewModel::dismissDetails)
+        is ChipDetails.Iob      -> IobDetailsDialog(details.state, onDismiss = chipsViewModel::dismissDetails)
+        is ChipDetails.Tbr      -> TbrDetailsDialog(details.state, onDismiss = chipsViewModel::dismissDetails)
+        is ChipDetails.Cob      -> CobDetailsDialog(details.state, onDismiss = chipsViewModel::dismissDetails)
+        null                    -> Unit
     }
 
     // About dialog

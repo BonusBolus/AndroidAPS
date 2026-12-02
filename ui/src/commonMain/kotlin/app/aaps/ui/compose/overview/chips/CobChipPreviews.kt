@@ -8,7 +8,7 @@ import androidx.compose.ui.tooling.preview.Preview
 @Composable
 internal fun CobChipPreview() {
     MaterialTheme {
-        CobChip(state = CobUiState(text = "24g", cobValue = 24.0))
+        CobChip(state = CobUiState(text = "24g", cobValue = 24.0), onClick = {})
     }
 }
 
@@ -16,7 +16,7 @@ internal fun CobChipPreview() {
 @Composable
 internal fun CobChipZeroPreview() {
     MaterialTheme {
-        CobChip(state = CobUiState(text = "0g", cobValue = 0.0))
+        CobChip(state = CobUiState(text = "0g", cobValue = 0.0), onClick = {})
     }
 }
 
@@ -24,6 +24,6 @@ internal fun CobChipZeroPreview() {
 @Composable
 internal fun CobChipBlinkingPreview() {
     MaterialTheme {
-        CobChip(state = CobUiState(text = "12g 45req", carbsReq = 45, cobValue = 12.0))
+        CobChip(state = CobUiState(text = "12g 45req", carbsReq = 45, cobValue = 12.0), onClick = {})
     }
 }

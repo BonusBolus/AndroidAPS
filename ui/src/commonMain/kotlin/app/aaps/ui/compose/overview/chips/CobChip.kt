@@ -13,16 +13,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.aaps.core.interfaces.navigation.ElementType
 import app.aaps.core.ui.CoreUiStrings
@@ -39,6 +44,7 @@ import app.aaps.core.ui.compose.stringResource
 @Composable
 internal fun CobChip(
     state: CobUiState,
+    onClick: () -> Unit,
     showIcon: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -73,38 +79,42 @@ internal fun CobChip(
     // beside the children rather than replacing them, so repeating the value says it twice.
     // See ChipAnnouncementTest.
     val chipDescription = stringResource(CoreUiStrings.cob)
-    Surface(
-        shape = RoundedCornerShape(AapsSpacing.chipCornerRadius),
-        color = if (hasValue) ElementType.COB.color().copy(alpha = 0.2f) else Color.Transparent,
-        modifier = modifier
-            .heightIn(min = AapsSpacing.chipHeight)
-            // This chip has no onClick, so unlike its siblings it does not merge on its own.
-            .semantics(mergeDescendants = true) { contentDescription = chipDescription }
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = AapsSpacing.medium, vertical = AapsSpacing.small)
+    val haptic = LocalHapticFeedback.current
+    // Same as IobChip: no 48dp minimum size, so the chip keeps its compact height next to IOB.
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+            onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onClick() },
+            shape = RoundedCornerShape(AapsSpacing.chipCornerRadius),
+            color = if (hasValue) ElementType.COB.color().copy(alpha = 0.2f) else Color.Transparent,
+            modifier = modifier
+                .heightIn(min = AapsSpacing.chipHeight)
+                .semantics { contentDescription = chipDescription }
         ) {
-            if (showIcon) {
-                Icon(
-                    imageVector = ElementType.COB.icon(),
-                    // Decorative: the Surface above names the chip and carries the value.
-                    contentDescription = null,
-                    tint = ElementType.COB.color(),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = AapsSpacing.medium, vertical = AapsSpacing.small)
+            ) {
+                if (showIcon) {
+                    Icon(
+                        imageVector = ElementType.COB.icon(),
+                        // Decorative: the Surface above names the chip and carries the value.
+                        contentDescription = null,
+                        tint = ElementType.COB.color(),
+                        modifier = Modifier
+                            .size(AapsSpacing.chipIconSize)
+                            .then(iconAlphaModifier)
+                    )
+                }
+                Text(
+                    text = state.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                     modifier = Modifier
-                        .size(AapsSpacing.chipIconSize)
-                        .then(iconAlphaModifier)
+                        .padding(start = if (showIcon) AapsSpacing.medium else 0.dp)
+                        .basicMarquee(iterations = marqueeIterations)
                 )
             }
-            Text(
-                text = state.text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier
-                    .padding(start = if (showIcon) AapsSpacing.medium else 0.dp)
-                    .basicMarquee(iterations = marqueeIterations)
-            )
         }
     }
 }

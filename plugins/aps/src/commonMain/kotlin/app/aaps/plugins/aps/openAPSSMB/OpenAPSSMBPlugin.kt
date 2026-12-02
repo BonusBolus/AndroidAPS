@@ -14,6 +14,8 @@ import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.CurrentTemp
 import app.aaps.core.interfaces.aps.GlucoseStatus
 import app.aaps.core.interfaces.aps.OapsProfile
+import app.aaps.core.interfaces.aps.RtDetails
+import app.aaps.core.interfaces.aps.finiteOrNull
 import app.aaps.core.interfaces.bgQualityCheck.BgQualityCheck
 import app.aaps.core.interfaces.concurrent.AapsLock
 import app.aaps.core.interfaces.concurrent.withLock
@@ -205,6 +207,29 @@ open class OpenAPSSMBPlugin(
         var tdd7DDataCarbs = 0.0
         var tdd7DAllDaysHaveCarbs = false
 
+        // Display only, for the ISF detail dialog: the other inputs of the ISF formula
+        var bg: Double? = null
+        var adjustmentFactor: Int? = null
+        var multiplier: Double? = null
+
+        /** Copies the inputs into [RtDetails] for the detail dialogs. Nothing is computed. */
+        fun copyTo(details: RtDetails, adjustSensitivity: Boolean) {
+            details.tdd1D = tdd1D?.finiteOrNull()
+            details.tdd7D = tdd7D?.finiteOrNull()
+            details.tddLast24H = tddLast24H?.finiteOrNull()
+            details.tddLast4H = tddLast4H?.finiteOrNull()
+            details.tddLast8to4H = tddLast8to4H?.finiteOrNull()
+            details.tddWeighted = tdd?.finiteOrNull()
+            details.adjustmentFactor = adjustmentFactor
+            details.profileMultiplier = multiplier?.finiteOrNull()
+            details.insulinDivisor = insulinDivisor
+            details.dynIsfBg = bg?.finiteOrNull()
+            details.carbsLast24H = tddLast24HCarbs.finiteOrNull()
+            details.carbs7D = tdd7DDataCarbs.finiteOrNull()
+            details.carbs7DAllDaysHaveCarbs = tdd7DAllDaysHaveCarbs
+            details.adjustSensitivity = adjustSensitivity
+        }
+
         fun tddPartsCalculated() = tdd1D != null && tdd7D != null && tddLast24H != null && tddLast4H != null && tddLast8to4H != null
 
         /**
@@ -272,6 +297,9 @@ open class OpenAPSSMBPlugin(
         if (dynIsfResult.tddPartsCalculated() && glucoseStatus != null) {
             val tddStatus = TddStatus(dynIsfResult.tdd1D!!, dynIsfResult.tdd7D!!, dynIsfResult.tddLast24H!!, dynIsfResult.tddLast4H!!, dynIsfResult.tddLast8to4H!!)
             val tddWeightedFromLast8H = ((1.4 * tddStatus.tddLast4H) + (0.6 * tddStatus.tddLast8to4H)) * 3
+            dynIsfResult.bg = glucoseStatus.glucose
+            dynIsfResult.multiplier = multiplier
+            dynIsfResult.adjustmentFactor = preferences.get(IntKey.ApsDynIsfAdjustmentFactor) // display only
             dynIsfResult.tdd = ((tddWeightedFromLast8H * 0.33) + (tddStatus.tdd7D * 0.34) + (tddStatus.tdd1D * 0.33)) * preferences.get(IntKey.ApsDynIsfAdjustmentFactor) / 100.0 * multiplier
             dynIsfResult.variableSensitivity = Round.roundTo(1800 / (dynIsfResult.tdd!! * (ln((glucoseStatus.glucose / dynIsfResult.insulinDivisor) + 1))), 0.1)
             aapsLogger.debug(LTag.APS, "multiplier=$multiplier dynIsfResult=${dynIsfResult.log()} glucoseStatus=${glucoseStatus.glucose} insulinDivisor=${dynIsfResult.insulinDivisor}")
@@ -481,6 +509,8 @@ open class OpenAPSSMBPlugin(
             flatBGsDetected = flatBGsDetected,
             dynIsfMode = effectiveDynIsfMode
         ).also {
+            // Display only: the dynamic ISF inputs this run used, for the detail dialogs
+            if (effectiveDynIsfMode) dynIsfResult.copyTo(it.details ?: RtDetails().also { d -> it.details = d }, preferences.get(BooleanKey.ApsDynIsfAdjustSensitivity))
             val determineBasalResult = apsResultProvider().with(it)
             // Preserve input data
             determineBasalResult.inputConstraints = inputConstraints

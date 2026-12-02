@@ -1251,3 +1251,6 @@ fun activityOverlayScale(
     // only side that has data) — a zero scale makes the caller skip the series.
     return ActivityOverlayScale(zeroLevel, if (scale == Double.MAX_VALUE) 0.0 else maxOf(scale, 0.0))
 }
+
+/** Alpha of the area under the delivered basal on the BG graph (and in the temp basal details). */
+internal const val BASAL_AREA_ALPHA = 0.15f

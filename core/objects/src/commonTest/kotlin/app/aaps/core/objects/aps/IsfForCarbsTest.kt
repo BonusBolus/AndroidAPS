@@ -31,6 +31,19 @@ class IsfForCarbsTest {
         assertEquals(61.0, averageAt(9.0, result(0.5, 60.0), result(5.5, 62.0), result(10.5, 99.0)))
     }
 
+    /** The detail dialog shows these values as `sum ÷ count`: they must give exactly the average. */
+    @Test
+    fun valuesShownGiveTheAverage() {
+        val results = listOf(result(0.5, 60.0), result(1.0, 61.0), result(5.5, null), result(6.0, 62.0), result(10.5, 70.0))
+        val isf = IsfForCarbs(results)
+        val at = START + (10.5 * 60_000).toLong()
+        val values = isf.valuesMgdl(at)!!
+        // One per 5 min slot, the last one in it, without the result that has no value
+        assertEquals(listOf(61.0, 62.0, 70.0), values.map { it.second })
+        assertEquals(isf.averageMgdl(at), values.sumOf { it.second } / values.size)
+        assertNull(IsfForCarbs(listOf(result(0.5, 60.0), result(5.5, null))).valuesMgdl(START + (5.5 * 60_000).toLong()))
+    }
+
     @Test
     fun theWindowIsExactly24HoursAndOpenAtItsStart() {
         val dayMinutes = 24 * 60.0

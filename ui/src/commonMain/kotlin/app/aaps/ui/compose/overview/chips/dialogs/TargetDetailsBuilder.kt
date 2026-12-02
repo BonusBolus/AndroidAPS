@@ -1,0 +1,116 @@
+package app.aaps.ui.compose.overview.chips.dialogs
+
+import app.aaps.core.data.time.T
+import app.aaps.core.interfaces.InterfacesStrings
+import app.aaps.core.interfaces.aps.APSResult
+import app.aaps.core.interfaces.aps.RT
+import app.aaps.core.interfaces.db.PersistenceLayer
+import app.aaps.core.interfaces.profile.ProfileFunction
+import app.aaps.core.interfaces.utils.DateUtil
+import app.aaps.core.objects.extensions.target
+import app.aaps.core.ui.CoreUiStrings
+import app.aaps.ui.UiStrings
+import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.fraction
+import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.niceRange
+import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.round
+import dev.zacsweers.metro.Inject
+
+/**
+ * Builds the target dialog. The sum is shown only when the algorithm says it changed the target
+ * (`sensitivity_raises_target` / `resistance_lowers_target`, no temp target), with the numbers it used.
+ */
+@Inject
+class TargetDetailsBuilder(
+    private val persistenceLayer: PersistenceLayer,
+    private val profileFunction: ProfileFunction,
+    private val dateUtil: DateUtil,
+    private val source: ChipDetailsSource
+) {
+
+    suspend fun build(): TargetDetailsUiState {
+        val rh = source.rh
+        val pu = source.profileUtil
+        val now = dateUtil.now()
+        val rt = source.lastRt()
+        val details = rt?.details
+        val tempTarget = persistenceLayer.getTemporaryTargetActiveAt(now)
+        val profileTarget = details?.profileTargetBG ?: profileFunction.getProfile()?.getTargetMgdl()
+        val lines = buildList {
+            if (tempTarget != null)
+                add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.temp_target_management), pu.fromMgdlToStringWithUnits(tempTarget.target()))))
+            else if (profileTarget != null)
+                add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_profile_target), pu.fromMgdlToStringWithUnits(profileTarget))))
+            rt?.targetBG?.let { add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_algorithm_target), pu.fromMgdlToStringWithUnits(it)), LineEmphasis.VALUE)) }
+        }
+        // The ratio of the target sum is autosens_data.ratio. A client has only the result: there it is the
+        // sensitivity ratio, the same number when no temp target is set (and then only the sum can apply).
+        val ratio = (source.lastRequest()?.autosensResult?.ratio ?: rt?.sensitivityRatio)
+        val from = details?.profileTargetBG
+        val to = details?.adjustedTargetBG
+        val adjustment =
+            if (details?.targetAdjusted == true && from != null && to != null && ratio != null && ratio > 0.0)
+                adjustment(from, to, ratio, history(now))
+            else null
+        return TargetDetailsUiState(lines = lines, adjustment = adjustment)
+    }
+
+    internal fun adjustment(fromMgdl: Double, toMgdl: Double, ratio: Double, history: TargetHistory?): TargetAdjustment {
+        val df = source.decimalFormatter
+        val low = minOf(FLOOR_MGDL, fromMgdl, toMgdl) - MARGIN_MGDL
+        val high = maxOf(FLOOR_MGDL, fromMgdl, toMgdl) + MARGIN_MGDL
+        val (range, ticks) = niceRange(source.bgValue(low), source.bgValue(high), 4)
+        val lo = range.start
+        val hi = range.endInclusive
+        val ratioText = df.to2Decimal(ratio)
+        // The sum with the numbers as they are shown. "≈" when rounding or the lowest target (80) makes it differ.
+        val fixed = source.bgRounded(FIXED_MGDL)
+        val shown = (source.bgRounded(fromMgdl) - fixed) / round(ratio, 2) + fixed
+        val algorithmTarget = source.bg(toMgdl)
+        val shownText = if (source.isMmol) df.to1Decimal(shown) else df.to0Decimal(shown)
+        return TargetAdjustment(
+            bgUnit = source.bgUnit,
+            profilePosition = fraction(source.bgValue(fromMgdl), lo, hi),
+            algorithmPosition = fraction(source.bgValue(toMgdl), lo, hi),
+            floorPosition = fraction(source.bgValue(FLOOR_MGDL), lo, hi),
+            ticks = source.valueTicks(ticks, lo, hi) { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) },
+            profileTarget = source.bg(fromMgdl),
+            algorithmTarget = algorithmTarget,
+            floorTarget = source.bg(FLOOR_MGDL),
+            fixed = source.bg(FIXED_MGDL),
+            ratio = ratioText,
+            history = history,
+            approx = shownText != algorithmTarget
+        )
+    }
+
+    /** Profile target and target in the algorithm of the stored loop results of the last 24 h. */
+    private suspend fun history(now: Long): TargetHistory? = history(persistenceLayer.getApsResults(now - T.hours(24).msecs(), now), now)
+
+    internal fun history(results: List<APSResult>, now: Long): TargetHistory? {
+        val start = now - T.hours(24).msecs()
+        val algorithm = results.filter { it.targetBG > 0.0 }.map { it.date to it.targetBG }
+        if (algorithm.size < 2) return null
+        val profile = results.mapNotNull { r -> (r.rawData() as? RT)?.details?.profileTargetBG?.let { r.date to it } }
+        val values = algorithm.map { it.second } + profile.map { it.second } + FLOOR_MGDL
+        val (range, ticks) = niceRange(source.bgValue(values.min()), source.bgValue(values.max()), 3)
+        val lo = range.start
+        val hi = range.endInclusive
+        val df = source.decimalFormatter
+        fun points(list: List<Pair<Long, Double>>) = list.map { (t, v) -> ChartPoint(fraction(t.toDouble(), start.toDouble(), now.toDouble()), fraction(source.bgValue(v), lo, hi)) }
+        return TargetHistory(
+            profile = points(profile),
+            algorithm = points(algorithm),
+            floorY = fraction(source.bgValue(FLOOR_MGDL), lo, hi),
+            xTicks = source.timeTicks(start, now, now, 12),
+            yTicks = source.valueTicks(ticks, lo, hi) { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }
+        )
+    }
+
+    companion object {
+
+        /** determine_basal: `( target − 60 ) ÷ ratio + 60`, not below 80 mg/dL. */
+        const val FIXED_MGDL = 60.0
+        const val FLOOR_MGDL = 80.0
+        private const val MARGIN_MGDL = 10.0
+    }
+}

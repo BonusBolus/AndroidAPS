@@ -860,10 +860,10 @@ fun rememberCobFailoverDotsLine(): LineCartesianLayer.Line {
 }
 
 /** The size of a COB failover dot on the COB graph. */
-private val COB_FAILOVER_DOT_SIZE = 5.dp
+internal val COB_FAILOVER_DOT_SIZE = 5.dp
 
 /** The strength of a COB failover dot on the COB graph. */
-private const val COB_FAILOVER_DOT_ALPHA = 0.8f
+internal const val COB_FAILOVER_DOT_ALPHA = 0.8f
 
 // =========================================================================
 // Label formatters (shared by the IOB and BG graphs)

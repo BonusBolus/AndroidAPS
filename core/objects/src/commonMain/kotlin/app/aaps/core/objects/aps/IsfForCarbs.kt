@@ -62,6 +62,28 @@ class IsfForCarbs(rows: List<PersistenceLayer.LoopSensitivity>) {
     }
 
     /**
+     * The values [averageMgdl] adds up at [timestamp] (time and mg/dL), oldest first, or null when the
+     * profile ISF applies. Only for display: the same rules, so the dialog shows the numbers of the average.
+     */
+    fun valuesMgdl(timestamp: Long): List<Pair<Long, Double>>? {
+        val newest = lastIndexAtOrBefore(timestamp)
+        val windowStart = timestamp - WINDOW_MS
+        if (newest < 0 || times[newest] <= windowStart || values[newest].isNaN()) return null
+        val used = ArrayList<Pair<Long, Double>>()
+        var newerSlot = Long.MIN_VALUE
+        var i = newest
+        while (i >= 0 && times[i] > windowStart) {
+            val slot = times[i].floorDiv(SLOT_MS)
+            if (slot != newerSlot) {
+                if (!values[i].isNaN()) used.add(times[i] to values[i])
+                newerSlot = slot
+            }
+            i--
+        }
+        return used.asReversed()
+    }
+
+    /**
      * The ISF for carbs at [timestamp] in mg/dL: [averageMgdl], else the profile ISF at that time.
      *
      * @param resultsUntil the newest time a loop result may have to count. The COB calculation gives the

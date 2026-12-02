@@ -152,6 +152,13 @@ fun OverviewChipsColumn(
     onNavigate: (NavigationRequest) -> Unit,
     onTbrChipClick: () -> Unit,
     onIobChipClick: () -> Unit,
+    onCobChipClick: () -> Unit,
+    /** Opens the autosens details. */
+    onAutosensChipClick: () -> Unit,
+    /** Opens the variable ISF details. */
+    onIsfChipClick: () -> Unit,
+    /** Long press on the target chip: opens the target details. Null: no long press. */
+    onTargetChipLongClick: (() -> Unit)?,
     // The temp target chip opens a mutating screen - its click is disabled on an unpaired client, while the
     // chip stays visible as status.
     commandsAllowed: Boolean = true,
@@ -193,13 +200,17 @@ fun OverviewChipsColumn(
                     modifier = modifier,
                     onClick = { onNavigate(NavigationRequest.Element(ElementType.TEMP_TARGET_MANAGEMENT)) },
                     sceneManaged = tempTargetSceneManaged,
+                    onLongClick = onTargetChipLongClick,
                     enabled = commandsAllowed && LocalClientRole.current.allows(ElementType.TEMP_TARGET_MANAGEMENT.role)
                 )
             }),
             iobUiState = iobUiState,
             cobUiState = cobUiState,
             sensitivityUiState = sensitivityUiState,
-            onIobChipClick = onIobChipClick
+            onIobChipClick = onIobChipClick,
+            onCobChipClick = onCobChipClick,
+            onAutosensChipClick = onAutosensChipClick,
+            onIsfChipClick = onIsfChipClick
         )
     }
 }
@@ -217,7 +228,10 @@ private fun AlignedChipRows(
     iobUiState: IobUiState,
     cobUiState: CobUiState,
     sensitivityUiState: SensitivityUiState,
-    onIobChipClick: () -> Unit
+    onIobChipClick: () -> Unit,
+    onCobChipClick: () -> Unit,
+    onAutosensChipClick: () -> Unit,
+    onIsfChipClick: () -> Unit
 ) {
     SubcomposeLayout(modifier = Modifier.fillMaxWidth()) { constraints ->
         // Only measured, never placed: the width each of the three chips needs on one line.
@@ -241,10 +255,13 @@ private fun AlignedChipRows(
                     iobUiState = iobUiState,
                     cobUiState = cobUiState,
                     onIobChipClick = onIobChipClick,
+                    onCobChipClick = onCobChipClick,
                     iobMinWidth = leftWidth
                 )
                 SensitivityChipBlock(
                     state = sensitivityUiState,
+                    onAutosensChipClick = onAutosensChipClick,
+                    onIsfChipClick = onIsfChipClick,
                     autosensMinWidth = leftWidth,
                     modifier = Modifier.fillMaxWidth()
                 )

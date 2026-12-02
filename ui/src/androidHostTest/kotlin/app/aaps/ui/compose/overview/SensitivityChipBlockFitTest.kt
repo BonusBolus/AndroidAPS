@@ -104,7 +104,7 @@ class SensitivityChipBlockFitTest {
                                 }
                                 widthsDp.forEach { width ->
                                     Box(Modifier.width(width.dp).testTag("fit-$c-$scale-$width")) {
-                                        SensitivityChipBlock(state = case.state, modifier = Modifier.fillMaxWidth())
+                                        SensitivityChipBlock(state = case.state, onAutosensChipClick = {}, onIsfChipClick = {}, modifier = Modifier.fillMaxWidth())
                                     }
                                 }
                             }

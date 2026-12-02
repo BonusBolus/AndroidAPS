@@ -11,7 +11,10 @@ import app.aaps.core.interfaces.aps.MealData
 import app.aaps.core.interfaces.aps.OapsProfile
 import app.aaps.core.interfaces.aps.Predictions
 import app.aaps.core.interfaces.aps.RT
+import app.aaps.core.interfaces.aps.RtDetails
 import app.aaps.core.interfaces.aps.SmbIntervalGate
+import app.aaps.core.interfaces.aps.TempBasalPath
+import app.aaps.core.interfaces.aps.finiteOrNull
 import app.aaps.core.interfaces.profile.ProfileUtil
 import app.aaps.core.interfaces.utils.fabric.FabricPrivacy
 import dev.zacsweers.metro.AppScope
@@ -284,6 +287,12 @@ class DetermineBasalSMB(
         var target_bg = (profile.min_bg + profile.max_bg) / 2
         var min_bg = profile.min_bg
         var max_bg = profile.max_bg
+        // Display only: copies of values computed below, for the overview detail dialogs. Never read back here.
+        val details = RtDetails(
+            profileTargetBG = target_bg.finiteOrNull(),
+            targetAdjusted = false,
+            maxSafeBasal = getMaxSafeBasal(profile).finiteOrNull()
+        )
 
         var sensitivityRatio: Double
         val high_temptarget_raises_sensitivity = profile.exercise_mode || profile.high_temptarget_raises_sensitivity
@@ -315,6 +324,7 @@ class DetermineBasalSMB(
         }
         basal = profile.current_basal * sensitivityRatio
         basal = round_basal(basal)
+        details.algorithmBasal = basal.finiteOrNull()
         if (basal != profile_current_basal)
             consoleLog.add("Adjusting basal from $profile_current_basal to $basal; ")
         else
@@ -337,6 +347,8 @@ class DetermineBasalSMB(
                     consoleLog.add("target_bg from $target_bg to $new_target_bg; ")
 
                 target_bg = new_target_bg
+                details.targetAdjusted = true
+                details.adjustedTargetBG = target_bg.finiteOrNull()
             }
         }
 
@@ -368,6 +380,7 @@ class DetermineBasalSMB(
                 //console.log(" (autosens ratio "+sensitivityRatio+")");
             }
         consoleError.add("CR:${profile.carb_ratio}")
+        details.sens = sens.finiteOrNull()
 
         //calculate BG impact: the amount BG "should" be rising or falling based on insulin activity alone
         val bgi = round((-iob_data.activity * sens * 5), 2)
@@ -453,8 +466,11 @@ class DetermineBasalSMB(
             consoleError = consoleError,
             // Null, not 0.0, when this run used no variable sensitivity, so the stored result says that
             // plainly. The ISF for carbs falls back to the profile ISF on it (IsfForCarbs).
-            variable_sens = if (dynIsfMode) profile.variable_sens else null
+            variable_sens = if (dynIsfMode) profile.variable_sens else null,
+            details = details
         )
+        details.naiveEventualBG = naive_eventualBG.finiteOrNull()
+        details.threshold = threshold.finiteOrNull()
 
         // generate predicted future BGs based on IOB, COB, and current absorption rate
 
@@ -895,6 +911,9 @@ class DetermineBasalSMB(
         if (maxCOBPredBG > bg) {
             minPredBG = min(minPredBG, maxCOBPredBG)
         }
+        details.minPredBG = minPredBG.finiteOrNull()
+        details.minGuardBG = minGuardBG.finiteOrNull()
+        details.minIOBPredBG = minIOBPredBG.finiteOrNull()
 
         rT.COB = meal_data.mealCOB
         rT.IOB = iob_data.iob
@@ -1143,15 +1162,20 @@ class DetermineBasalSMB(
             var insulinReq =
                 if (dynIsfMode) round((min(minPredBG, eventualBG) - target_bg) / future_sens, 2)
                 else round((min(minPredBG, eventualBG) - target_bg) / sens, 2)
+            details.insulinReqSens = (if (dynIsfMode) future_sens else sens).finiteOrNull()
+            details.insulinReqUncapped = insulinReq.finiteOrNull()
+            details.maxIobLimited = false
             // if that would put us over max_iob, then reduce accordingly
             if (insulinReq > max_iob - iob_data.iob) {
                 rT.reason.append("max_iob $max_iob, ")
                 insulinReq = max_iob - iob_data.iob
+                details.maxIobLimited = true
             }
 
             // rate required to deliver insulinReq more insulin over 30m:
             var rate = basal + (2 * insulinReq)
             rate = round_basal(rate)
+            details.requestedRate = rate.finiteOrNull()
             insulinReq = round(insulinReq, 3)
             rT.insulinReq = insulinReq
             //console.error(iob_data.lastBolusTime);
@@ -1239,12 +1263,14 @@ class DetermineBasalSMB(
                 if (durationReq > 0) {
                     rT.rate = smbLowTempReq
                     rT.duration = durationReq
+                    details.tempBasalPath = TempBasalPath.SMB_LOW_TEMP
                     return rT
                 }
 
             }
 
             val maxSafeBasal = getMaxSafeBasal(profile)
+            details.tempBasalPath = TempBasalPath.HIGH_TEMP
 
             if (rate > maxSafeBasal) {
                 rT.reason.append("adj. req. rate: ${round(rate, 2)} to maxSafeBasal: ${maxSafeBasal.withoutZeros()}, ")
