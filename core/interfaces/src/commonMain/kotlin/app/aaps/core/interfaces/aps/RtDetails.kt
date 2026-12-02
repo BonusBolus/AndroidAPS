@@ -49,6 +49,8 @@ data class RtDetails(
     var minGuardBG: Double? = null,
     var minIOBPredBG: Double? = null,
     var naiveEventualBG: Double? = null,
+    /** The ISF the naive eventual BG was computed with: [sens], or min(sens, profile sens) without dynamic ISF and IOB ≤ 0. */
+    var naiveSens: Double? = null,
     /** The ISF of this run: the variable ISF, or the profile ISF ÷ the sensitivity ratio. */
     var sens: Double? = null,
     /** The low BG threshold the guard is compared with. */
@@ -62,7 +64,30 @@ data class RtDetails(
     var maxSafeBasal: Double? = null,
     /** basal + 2 × insulinReq after round_basal, before the max basal limit. */
     var requestedRate: Double? = null,
-    var tempBasalPath: TempBasalPath? = null
+    var tempBasalPath: TempBasalPath? = null,
+
+    // SMB (DetermineBasalSMB)
+    /** max_iob of this run in U. */
+    var maxIob: Double? = null,
+    /** The result of enable_smb: SMB allowed by the settings and conditions, before the guards below. */
+    var smbEnabled: Boolean? = null,
+    /** True when minGuardBG < threshold switched SMB off. */
+    var smbBlockedByGuard: Boolean? = null,
+    /** True when maxDelta > 20 % of BG switched SMB off. */
+    var smbBlockedByMaxDelta: Boolean? = null,
+    /** The SMB limit in U: round(current basal × minutes ÷ 60, 1). Null when the SMB part did not run. */
+    var maxBolus: Double? = null,
+    /** The minutes of basal of that limit, and whether the UAM minutes were used (IOB > COB ÷ IC). */
+    var smbMinutes: Int? = null,
+    var smbUamMinutes: Boolean? = null,
+    /** min(insulinReq ÷ 2, maxBolus), before rounding down to the pump step. */
+    var microBolusUnrounded: Double? = null,
+    var bolusIncrement: Double? = null,
+    /** The micro bolus after rounding down to the pump step (asked for when the interval has passed). */
+    var microBolus: Double? = null,
+    /** The SMB interval in minutes, and whether the last bolus was too recent. */
+    var smbIntervalMinutes: Int? = null,
+    var smbTooSoon: Boolean? = null
 )
 
 /** Which part of determine_basal set the temp basal. Null in [RtDetails] for every other part. */

@@ -99,7 +99,9 @@ data class IsfAverage(
     /** The average ISF, in the BG unit, e.g. "5.1". */
     val averageIsf: String,
     /** The newest variable ISF, in the BG unit, e.g. "5.6". */
-    val nowIsf: String
+    val nowIsf: String,
+    /** True when the shown sum ÷ count does not give [averageIsf] exactly (rounding): "≈". */
+    val approx: Boolean = false
 )
 
 /**
@@ -152,7 +154,7 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
                         EquationTerm(average.sum, stringResource(UiStrings.chip_details_sum_24h))
                         EquationOp(Op.DIVIDE)
                         EquationTerm(average.count, stringResource(UiStrings.chip_details_values))
-                        EquationOp(Op.APPROX)
+                        EquationOp(if (average.approx) Op.APPROX else Op.EQUALS)
                         EquationTerm(average.averageIsf, stringResource(UiStrings.chip_details_average_isf), isfText, result = true, labelBold = true)
                     }
                     EquationNote(stringResource(UiStrings.chip_details_isf_average_note))

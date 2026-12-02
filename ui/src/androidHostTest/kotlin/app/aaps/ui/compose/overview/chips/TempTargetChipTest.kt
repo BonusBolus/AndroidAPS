@@ -3,6 +3,7 @@ package app.aaps.ui.compose.overview.chips
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -205,5 +206,26 @@ class TempTargetChipTest {
 
         assertThat(longClicks).isEqualTo(1)
         assertThat(clicks).isEqualTo(0)
+    }
+
+    @Test
+    fun disabledChip_offersOnlyTheLongPressToTheScreenReader() {
+        compose.setContent {
+            MaterialTheme {
+                TempTargetChip(
+                    targetText = "5.0 - 7.0",
+                    state = TempTargetChipState.None,
+                    progress = 0f,
+                    reason = null,
+                    onClick = {},
+                    onLongClick = {},
+                    enabled = false,
+                    modifier = Modifier.testTag("ttChip")
+                )
+            }
+        }
+
+        compose.onNodeWithTag("ttChip").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+        compose.onNodeWithTag("ttChip").assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
     }
 }

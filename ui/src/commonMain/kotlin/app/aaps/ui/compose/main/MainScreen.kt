@@ -658,11 +658,17 @@ fun MainScreen(
     )
 
     val smbInfo by mainViewModel.smbInfo.collectAsStateWithLifecycle()
+    val smbDetails by chipsViewModel.smbDetails.collectAsStateWithLifecycle()
+    val smbDialogOpen = smbInfo != null
+    LaunchedEffect(smbDialogOpen) {
+        if (smbDialogOpen) chipsViewModel.loadSmbDetails() else chipsViewModel.clearSmbDetails()
+    }
     smbInfo?.let { info ->
         SmbInfoDialog(
             info = info,
             onUseSmbChange = mainViewModel::setUseSmb,
-            onDismiss = mainViewModel::dismissSmbInfo
+            onDismiss = mainViewModel::dismissSmbInfo,
+            details = smbDetails
         )
     }
 

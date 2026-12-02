@@ -3,7 +3,9 @@ package app.aaps.ui.compose.overview.chips.dialogs
 import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.aps.AutosensData
 import app.aaps.core.interfaces.concurrent.withLock
+import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.IobCobCalculator
+import app.aaps.core.objects.aps.IsfForCarbs
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.extensions.displayText
@@ -23,6 +25,7 @@ import kotlin.math.roundToInt
 class CobDetailsBuilder(
     private val iobCobCalculator: IobCobCalculator,
     private val profileFunction: ProfileFunction,
+    private val persistenceLayer: PersistenceLayer,
     private val source: ChipDetailsSource
 ) {
 
@@ -35,21 +38,29 @@ class CobDetailsBuilder(
         val cobText = iobCobCalculator.getCobInfo("CobDetails").displayText(source.rh, source.decimalFormatter)
             ?: source.rh.gs(CoreUiStrings.value_unavailable_short)
         val ic = table.lastOrNull()?.let { profileFunction.getProfile()?.getIc(it.time) }
-        return build(table, cobText, ic)
+        val now = source.dateUtil.now()
+        // The ISF of the COB calculation is the average ISF, or the profile ISF when there is none
+        val isfIsAverage = IsfForCarbs.load(persistenceLayer, now, now).averageMgdl(now) != null
+        return build(table, cobText, ic, now, isfIsAverage)
     }
 
     /** @param table the autosens data, oldest first; @param ic the IC at the newest data in g/U */
-    internal fun build(table: List<AutosensData>, cobText: String, ic: Double?): CobDetailsUiState {
+    internal fun build(table: List<AutosensData>, cobText: String, ic: Double?, now: Long, isfIsAverage: Boolean = true): CobDetailsUiState {
         val rh = source.rh
         val df = source.decimalFormatter
         val last = table.lastOrNull()
         val meals = last?.activeCarbsList.orEmpty().sortedBy { it.time }
         val rateNow = (last?.this5MinAbsorption ?: 0.0) * 12
-        val lines = listOf(
-            DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(InterfacesStrings.carbs), rh.gs(InterfacesStrings.format_carbs, meals.sumOf { it.carbs }.roundToInt()))),
-            DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.cob), cobText), LineEmphasis.VALUE),
-            DialogLine(rh.gs(UiStrings.chip_details_absorption_now, df.to0Decimal(rateNow)))
-        )
+        // Old data: say when it is from instead of "now"
+        val stale = last != null && now - last.time > STALE_MS
+        val lines = buildList {
+            add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(InterfacesStrings.carbs), rh.gs(InterfacesStrings.format_carbs, meals.sumOf { it.carbs }.roundToInt()))))
+            add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.cob), cobText), LineEmphasis.VALUE))
+            if (last == null) add(source.noDataLine())
+            else if (stale) add(DialogLine(rh.gs(UiStrings.chip_details_absorption_at, source.dateUtil.timeString(last.time), df.to0Decimal(rateNow))))
+            else add(DialogLine(rh.gs(UiStrings.chip_details_absorption_now, df.to0Decimal(rateNow))))
+            if (source.isClient) add(DialogLine(rh.gs(UiStrings.chip_details_client_cob)))
+        }
         if (last == null || meals.isEmpty() || ic == null) return empty(lines, cobText)
 
         val first = meals.first().time
@@ -58,8 +69,9 @@ class CobDetailsBuilder(
         val start = points.first().time.toDouble()
         val end = points.last().time.toDouble()
         val minImpact = last.usedMinCarbsImpact
-        fun used(d: AutosensData) = if (d.this5MinAbsorption > 0.0) max(d.deviation, d.usedMinCarbsImpact) else d.deviation
-        val devValues = points.map { source.bgValue(it.deviation) } + source.bgValue(minImpact) + 0.0
+        // ci = max(deviation, min impact) for every 5 min of a meal; with a min impact of 0 that is max(deviation, 0)
+        fun used(d: AutosensData) = max(d.deviation, d.usedMinCarbsImpact)
+        val devValues = points.map { source.bgValue(it.deviation) } + points.map { source.bgValue(it.usedMinCarbsImpact) } + 0.0
         val (devRange, devTicks) = niceRange(devValues.min(), devValues.max(), 2)
         val rates = points.map { it.this5MinAbsorption * 12 }
         val (rateRange, rateTicks) = niceRange(rates.min(), rates.max(), 2)
@@ -73,13 +85,14 @@ class CobDetailsBuilder(
                     deviationY = devY(it.deviation),
                     minUsed = it.failOverToMinAbsorptionRate,
                     usedDeviationY = devY(used(it)),
-                    rateY = fraction(it.this5MinAbsorption * 12, rateRange.start, rateRange.endInclusive)
+                    rateY = fraction(it.this5MinAbsorption * 12, rateRange.start, rateRange.endInclusive),
+                    minImpactY = devY(it.usedMinCarbsImpact)
                 )
             },
             zeroY = devY(0.0),
             minImpactY = devY(minImpact),
             mealX = meals.map { fraction(it.time.toDouble(), start, end) },
-            xTicks = source.timeTicks(points.first().time, points.last().time, points.last().time, 1),
+            xTicks = source.timeTicks(points.first().time, points.last().time, if (stale) now else points.last().time, 1),
             deviationTicks = source.valueTicks(devTicks, devRange.start, devRange.endInclusive, format),
             rateTicks = source.valueTicks(rateTicks, rateRange.start, rateRange.endInclusive) { df.to0Decimal(it) }
         )
@@ -104,8 +117,18 @@ class CobDetailsBuilder(
             isf = source.bg(last.sens),
             per5min = per5min,
             rate = rate,
-            approx = df.to1Decimal(shownPer5) != per5min || df.to0Decimal(round(last.this5MinAbsorption, 1) * 12) != rate
+            approx = df.to1Decimal(shownPer5) != per5min || df.to0Decimal(round(last.this5MinAbsorption, 1) * 12) != rate,
+            isfIsAverage = isfIsAverage,
+            // Carbs just entered: the newest 5 min absorbed nothing, the sum would show what was not absorbed
+            notYet = last.this5MinAbsorption <= 0.0,
+            minVaries = points.map { it.usedMinCarbsImpact }.distinct().size > 1
         )
+    }
+
+    companion object {
+
+        /** Autosens data older than this is shown with its time, not as "now". */
+        private const val STALE_MS = 10 * 60_000L
     }
 
     /** No active meal: only the lines. */

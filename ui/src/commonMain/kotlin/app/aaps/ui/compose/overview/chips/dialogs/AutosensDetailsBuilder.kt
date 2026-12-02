@@ -11,7 +11,10 @@ import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.utils.DateUtil
+import app.aaps.core.keys.BooleanNonKey
 import app.aaps.core.keys.DoubleKey
+import app.aaps.core.objects.aps.IsfForCarbs
+import app.aaps.ui.UiStrings
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.fraction
@@ -43,10 +46,20 @@ class AutosensDetailsBuilder(
         val last = ads.getLastAutosensData("AutosensDetails", aapsLogger, dateUtil)
         val rt = source.lastRt()
         val algorithmRatio = rt?.sensitivityRatio?.takeIf { it > 0.0 }
+        val request = source.lastRequest()
+        // Whether the algorithm read autosens at all: the plugins write this text when autosens is off
+        val autosensUsed =
+            if (source.isClient) preferences.get(BooleanNonKey.AutosensUsedOnMainPhone)
+            else request?.autosensResult?.let { it.sensResult != AUTOSENS_DISABLED }
+        val ratioSource = rt?.let { ratioSource(it, autosensUsed, request?.autosensResult?.ratio) }
         val lines = buildList {
             last?.let { add(DialogLine(source.rh.gs(CoreUiStrings.autosens_long, it.autosensResult.ratio * 100))) }
             algorithmRatio?.let { add(DialogLine(source.rh.gs(CoreUiStrings.algorithm_long, it * 100), LineEmphasis.VALUE)) }
+            sourceNote(ratioSource)?.let { add(DialogLine(it)) }
+            if (source.isClient) add(DialogLine(source.rh.gs(UiStrings.chip_details_client_autosens)))
+            if (isEmpty()) add(source.noDataLine())
         }
+        val isfIsAverage = IsfForCarbs.load(persistenceLayer, now, now).averageMgdl(now) != null
         val autosensHistory = ads.dataLock.withLock {
             val table = ads.autosensDataTable
             (0 until table.size()).map { table.valueAt(it) }.filter { it.time > now - T.hours(24).msecs() }.map { it.time to it.autosensResult.ratio }
@@ -55,17 +68,48 @@ class AutosensDetailsBuilder(
             .mapNotNull { r -> (r.rawData() as? RT)?.sensitivityRatio?.takeIf { it > 0.0 }?.let { r.date to it } }
         return AutosensDetailsUiState(
             lines = lines,
-            calc = last?.let { calc(it) },
+            // A client gets no 8 h / 24 h values from the main phone: that part is not shown there
+            calc = if (source.isClient) null else last?.let { calc(it, isfIsAverage) },
             tdd = if (rt?.runningDynamicIsf == true && algorithmRatio != null) rt.details?.let { tdd(it, algorithmRatio) } else null,
-            history = history(autosensHistory, results, now)
+            history = history(autosensHistory, results, now, showBand = ratioSource == RatioSource.AUTOSENS)
         )
+    }
+
+    /** Where the algorithm ratio comes from. */
+    internal enum class RatioSource { AUTOSENS, TDD, DYN_NO_ADJUST, AUTOSENS_OFF, TEMP_TARGET, UNKNOWN }
+
+    /**
+     * @param autosensUsed whether the algorithm read autosens, null when not known
+     * @param autosensRatio the autosens ratio the algorithm got (master only), to see whether a temp target replaced it
+     */
+    internal fun ratioSource(rt: RT, autosensUsed: Boolean?, autosensRatio: Double?): RatioSource {
+        val df = source.decimalFormatter
+        return when {
+            rt.runningDynamicIsf -> when (rt.details?.adjustSensitivity) {
+                true  -> RatioSource.TDD
+                false -> RatioSource.DYN_NO_ADJUST
+                null  -> RatioSource.UNKNOWN
+            }
+            autosensUsed == false -> RatioSource.AUTOSENS_OFF
+            autosensUsed == null  -> RatioSource.UNKNOWN
+            autosensRatio != null && rt.sensitivityRatio != null && df.to2Decimal(autosensRatio) != df.to2Decimal(rt.sensitivityRatio ?: 1.0) -> RatioSource.TEMP_TARGET
+            else                  -> RatioSource.AUTOSENS
+        }
+    }
+
+    private fun sourceNote(ratioSource: RatioSource?): String? = when (ratioSource) {
+        RatioSource.TDD           -> source.rh.gs(UiStrings.chip_details_source_tdd)
+        RatioSource.DYN_NO_ADJUST -> source.rh.gs(UiStrings.chip_details_source_dyn_no_adjust)
+        RatioSource.AUTOSENS_OFF  -> source.rh.gs(UiStrings.chip_details_source_autosens_off)
+        RatioSource.TEMP_TARGET   -> source.rh.gs(UiStrings.chip_details_source_temp_target)
+        else                      -> null
     }
 
     private val autosensMin get() = preferences.get(DoubleKey.AutosensMin)
     private val autosensMax get() = preferences.get(DoubleKey.AutosensMax)
 
     /** The oref1 sums. Null when the result is not from oref1 (no medians stored). */
-    internal fun calc(data: AutosensData): AutosensCalc? {
+    internal fun calc(data: AutosensData, isfIsAverage: Boolean = true): AutosensCalc? {
         val result = data.autosensResult
         val median8h = result.median8h ?: return null
         val median24h = result.median24h ?: return null
@@ -97,7 +141,9 @@ class AutosensDetailsBuilder(
             minLabel = df.to2Decimal(autosensMin),
             maxLabel = df.to2Decimal(autosensMax),
             // Less than 24 h of data uses only a part of the ratio (fillResult)
-            approx = df.to2Decimal(limited) != ratioText || (result.dataFactor ?: 1.0) != 1.0
+            approx = df.to2Decimal(limited) != ratioText || (result.dataFactor ?: 1.0) != 1.0,
+            isfIsAverage = isfIsAverage,
+            dataNote = result.dataFactor?.takeIf { it < 1.0 }?.let { source.rh.gs(UiStrings.chip_details_too_little_data, (it * 100).roundToInt()) }.orEmpty()
         )
     }
 
@@ -170,7 +216,7 @@ class AutosensDetailsBuilder(
     }
 
     /** Autosens (from the autosens data) and the algorithm ratio (from the stored loop results) of the last 24 h. */
-    internal fun history(autosens: List<Pair<Long, Double>>, algorithm: List<Pair<Long, Double>>, now: Long): RatioHistory? {
+    internal fun history(autosens: List<Pair<Long, Double>>, algorithm: List<Pair<Long, Double>>, now: Long, showBand: Boolean = true): RatioHistory? {
         if (autosens.size < 2 && algorithm.size < 2) return null
         val start = now - T.hours(24).msecs()
         val values = autosens.map { it.second } + algorithm.map { it.second } + autosensMin + autosensMax
@@ -188,6 +234,7 @@ class AutosensDetailsBuilder(
             yTicks = source.valueTicks(ticks, lo, hi) { df.to1Decimal(it) },
             bandLowLabel = df.to2Decimal(autosensMin),
             bandHighLabel = df.to2Decimal(autosensMax),
+            showBand = showBand,
             autosensNow = autosens.lastOrNull()?.let { df.to2Decimal(it.second) }.orEmpty(),
             algorithmNow = algorithm.lastOrNull()?.let { df.to2Decimal(it.second) }.orEmpty()
         )
@@ -196,5 +243,8 @@ class AutosensDetailsBuilder(
     companion object {
 
         private const val SCALE_MARGIN = 0.1
+
+        /** The sensResult the APS plugins write when autosens is off. */
+        private const val AUTOSENS_DISABLED = "autosens disabled"
     }
 }

@@ -1,0 +1,179 @@
+package app.aaps.ui.compose.overview.chips.dialogs
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import app.aaps.core.ui.CoreUiStrings
+import app.aaps.core.ui.compose.AapsSpacing
+import app.aaps.core.ui.compose.AapsTheme
+import app.aaps.core.ui.compose.stringResource
+import app.aaps.ui.UiStrings
+
+/** Basal IOB part of the room bar is drawn as a lighter shade, as in the IOB dialog. */
+private const val SMB_ALPHA = 0.5f
+
+/** What the SMB part of the SMB dialog shows. All values are display-ready. */
+@Immutable
+data class SmbDetailsUiState(
+    /** Loop run time, "SMB given: 0.30 U" or why none was given. */
+    val lines: List<DialogLine>,
+    /** The predictions of this run, the same chart as in the temp basal dialog. */
+    val prediction: PredictionChart? = null,
+    /** The low BG guard: allowed or blocked. Null when it was not checked (SMB off before it). */
+    val guard: SmbGuard? = null,
+    /** Notes why SMB was off or held back in this run (settings, max delta, SMB interval). */
+    val notes: List<String> = emptyList(),
+    /** Step 1, as in the temp basal dialog. */
+    val needed: TbrNeeded? = null,
+    /** From the insulin needed to the SMB. Null when the SMB part of the algorithm did not run. */
+    val chain: SmbChain? = null,
+    /** IOB, the SMB and max IOB. Null when not known. */
+    val iobRoom: SmbIobRoom? = null,
+    /** The SMBs of the last hour. Null when there were none. */
+    val timeline: SmbTimeline? = null,
+    /** "With this SMB: temp basal 0.00 U/h · 30 min". Empty when no SMB was given or no temp set. */
+    val tempLine: String = "",
+    /** The reason the algorithm gave, when no sum explains the result. */
+    val reason: String = ""
+)
+
+/** minGuardBG against the low threshold. Plain numbers in the BG unit. */
+@Immutable
+data class SmbGuard(val guardBg: String, val low: String, val allowed: Boolean)
+
+/** `needed ÷ 2 = half`, `min( half , max SMB )`, then down to the pump step. Plain numbers in U. */
+@Immutable
+data class SmbChain(
+    val needed: String,
+    val half: String,
+    val maxSmb: String,
+    /** min(half, max SMB), before rounding to the pump step. */
+    val limited: String,
+    /** True when max SMB cut the half. */
+    val cut: Boolean,
+    val steps: String,
+    val step: String,
+    /** The micro bolus the algorithm asked for. */
+    val smb: String,
+    /** How max SMB is made, e.g. "Max SMB 0.30 = 30 min × 0.60 U/h ÷ 60". */
+    val maxSmbSource: String,
+    /** True when rounding makes the shown numbers not give the next value exactly: "≈". */
+    val approx: Boolean = false
+)
+
+/** IOB now plus the SMB against max IOB. Fractions 0..1 of the bar. */
+@Immutable
+data class SmbIobRoom(
+    val iobEnd: Float,
+    val smbEnd: Float,
+    val maxIob: Float,
+    /** "room 2.08 U". */
+    val room: String,
+    /** Screen reader text. */
+    val description: String
+)
+
+/** SMBs of the last hour: x and height 0..1, and the time labels. */
+@Immutable
+data class SmbTimeline(val points: List<ChartPoint>, val xTicks: List<ScaleTick>, val yTicks: List<ScaleTick>, val description: String)
+
+/** The SMB details under the status text and the switch of the SMB dialog. */
+@Composable
+fun SmbDetailsSection(state: SmbDetailsUiState) {
+    val insulin = AapsTheme.elementColors.insulin
+    val limit = MaterialTheme.colorScheme.error
+    var info by remember { mutableStateOf<PredictionInfo?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraLarge)) {
+        HorizontalDivider()
+        Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+            state.lines.forEach { line ->
+                Text(
+                    text = line.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (line.emphasis == LineEmphasis.NONE) null else FontWeight.Medium
+                )
+            }
+        }
+        state.prediction?.let { PredictionSection(it, onInfo = { kind -> info = kind }) }
+        val guard = state.guard
+        if (guard != null || state.notes.isNotEmpty()) {
+            EquationBox {
+                guard?.let {
+                    EquationNote(
+                        stringResource(if (it.allowed) UiStrings.chip_details_smb_guard_allowed else UiStrings.chip_details_smb_guard_blocked, it.guardBg, it.low),
+                        color = if (it.allowed) null else limit
+                    )
+                }
+                state.notes.forEach { EquationNote(it) }
+            }
+        }
+        state.needed?.let { needed -> EquationBox { NeededRow(needed) } }
+        state.chain?.let { chain ->
+            EquationBox {
+                EquationRow {
+                    EquationTerm(chain.needed, stringResource(UiStrings.chip_details_needed), insulin)
+                    EquationOp(Op.DIVIDE)
+                    EquationOp("2")
+                    EquationOp(Op.EQUALS)
+                    EquationTerm(chain.half, stringResource(UiStrings.chip_details_half), insulin)
+                }
+                EquationRow {
+                    EquationOp(Op.MIN_OPEN)
+                    EquationTerm(chain.half, stringResource(UiStrings.chip_details_half), insulin)
+                    EquationOp(Op.COMMA)
+                    EquationTerm(chain.maxSmb, stringResource(UiStrings.chip_details_max_smb), limit = chain.cut)
+                    EquationOp(Op.CLOSE)
+                    EquationOp(Op.EQUALS)
+                    EquationTerm(chain.limited, stringResource(UiStrings.chip_details_limited))
+                }
+                EquationRow {
+                    EquationTerm(chain.limited, stringResource(UiStrings.chip_details_limited))
+                    EquationOp(Op.ARROW)
+                    EquationTerm(chain.steps, stringResource(UiStrings.chip_details_steps_of, chain.step))
+                    EquationOp(if (chain.approx) Op.APPROX else Op.EQUALS)
+                    EquationTerm(chain.smb, stringResource(CoreUiStrings.smb_shortname), insulin, result = true)
+                }
+                if (chain.maxSmbSource.isNotEmpty()) EquationNote(chain.maxSmbSource)
+                EquationNote(stringResource(UiStrings.chip_details_smb_not_max_basal))
+            }
+        }
+        state.iobRoom?.let { room ->
+            Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+                SectionHeader(stringResource(UiStrings.chip_details_max_iob), insulin, value = room.room)
+                BarTrack(
+                    segments = listOf(TrackSegment(0f, room.iobEnd, insulin.copy(alpha = SMB_ALPHA)), TrackSegment(room.iobEnd, room.smbEnd, insulin)),
+                    markerFraction = room.maxIob,
+                    markerColor = limit,
+                    modifier = Modifier.semantics { contentDescription = room.description }
+                )
+            }
+        }
+        state.timeline?.let { timeline ->
+            Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+                SectionHeader(stringResource(UiStrings.chip_details_last_smbs), insulin, unit = stringResource(CoreUiStrings.insulin_unit_shortname))
+                ChartCanvas(xTicks = timeline.xTicks, yTicks = timeline.yTicks, description = timeline.description) { plot, _ ->
+                    timeline.points.forEach { p ->
+                        val x = plot.xAt(p.x)
+                        drawLine(insulin, Offset(x, plot.bottom), Offset(x, plot.yAt(p.y)), CHART_STROKE.toPx() * 2)
+                    }
+                }
+            }
+        }
+        if (state.tempLine.isNotEmpty()) EquationNote(state.tempLine)
+        if (state.reason.isNotEmpty()) EquationBox { EquationNote(state.reason) }
+    }
+    info?.let { PredictionInfoDialog(it, state.prediction?.naive, onDismiss = { info = null }) }
+}

@@ -291,7 +291,8 @@ class DetermineBasalSMB(
         val details = RtDetails(
             profileTargetBG = target_bg.finiteOrNull(),
             targetAdjusted = false,
-            maxSafeBasal = getMaxSafeBasal(profile).finiteOrNull()
+            maxSafeBasal = getMaxSafeBasal(profile).finiteOrNull(),
+            maxIob = profile.max_iob.finiteOrNull()
         )
 
         var sensitivityRatio: Double
@@ -404,6 +405,8 @@ class DetermineBasalSMB(
                 else  // if IOB is negative, be more conservative and use the lower of sens, profile.sens
                     round(bg - (iob_data.iob * min(sens, profile.sens)), 0)
             }
+        // Display only: the ISF the naive line above used (the same branches)
+        details.naiveSens = (if (dynIsfMode || iob_data.iob > 0) sens else min(sens, profile.sens)).finiteOrNull()
         // and adjust it for the deviation above
         var eventualBG = naive_eventualBG + deviation
 
@@ -486,6 +489,7 @@ class DetermineBasalSMB(
         UAMpredBGs.add(bg)
 
         var enableSMB = enable_smb(profile, microBolusAllowed, meal_data, target_bg)
+        details.smbEnabled = enableSMB
 
         // enable UAM (if enabled in preferences)
         val enableUAM = profile.enableUAM
@@ -975,11 +979,13 @@ class DetermineBasalSMB(
             consoleError.add("minGuardBG ${convert_bg(minGuardBG)} projected below ${convert_bg(threshold)} - disabling SMB")
             //rT.reason += "minGuardBG "+minGuardBG+"<"+threshold+": SMB disabled; ";
             enableSMB = false
+            details.smbBlockedByGuard = true
         }
         if (maxDelta > 0.20 * bg) {
             consoleError.add("maxDelta ${convert_bg(maxDelta)} > 20% of BG ${convert_bg(bg)} - disabling SMB")
             rT.reason.append("maxDelta " + convert_bg(maxDelta) + " > 20% of BG " + convert_bg(bg) + ": SMB disabled; ")
             enableSMB = false
+            details.smbBlockedByMaxDelta = true
         }
 
         consoleError.add("BG projected to remain above ${convert_bg(min_bg)} for $minutesAboveMinBG minutes")
@@ -1189,13 +1195,22 @@ class DetermineBasalSMB(
                     consoleError.add("IOB ${iob_data.iob} > COB ${meal_data.mealCOB}; mealInsulinReq = $mealInsulinReq")
                     consoleError.add("profile.maxUAMSMBBasalMinutes: ${profile.maxUAMSMBBasalMinutes} profile.current_basal: ${profile.current_basal}")
                     maxBolus = round(profile.current_basal * profile.maxUAMSMBBasalMinutes / 60, 1)
+                    details.smbUamMinutes = true
+                    details.smbMinutes = profile.maxUAMSMBBasalMinutes
                 } else {
                     consoleError.add("profile.maxSMBBasalMinutes: ${profile.maxSMBBasalMinutes} profile.current_basal: ${profile.current_basal}")
                     maxBolus = round(profile.current_basal * profile.maxSMBBasalMinutes / 60, 1)
+                    details.smbUamMinutes = false
+                    details.smbMinutes = profile.maxSMBBasalMinutes
                 }
+                details.maxBolus = maxBolus.finiteOrNull()
                 // bolus 1/2 the insulinReq, up to maxBolus, rounding down to nearest bolus increment
                 val roundSMBTo = 1 / profile.bolus_increment
                 val microBolus = floor(min(insulinReq / 2, maxBolus) * roundSMBTo) / roundSMBTo
+                // Display only: the steps of the line above
+                details.microBolusUnrounded = min(insulinReq / 2, maxBolus).finiteOrNull()
+                details.bolusIncrement = profile.bolus_increment.finiteOrNull()
+                details.microBolus = microBolus.finiteOrNull()
                 // calculate a long enough zero temp to eventually correct back up to target
                 val smbTarget = target_bg
                 val worstCaseInsulinReq = (smbTarget - (naive_eventualBG + minIOBPredBG) / 2.0) / sens
@@ -1245,6 +1260,8 @@ class DetermineBasalSMB(
                 val SMBInterval = smbIntervalMinutes * 60.0   // in seconds
                 //console.error(naive_eventualBG, insulinReq, worstCaseInsulinReq, durationReq);
                 consoleError.add("naive_eventualBG $naive_eventualBG,${durationReq}m ${smbLowTempReq}U/h temp needed; last bolus ${round(lastBolusAge / 60.0, 1)}m ago; maxBolus: $maxBolus")
+                details.smbIntervalMinutes = smbIntervalMinutes
+                details.smbTooSoon = SmbIntervalGate.tooSoon(iob_data.lastBolusTime, smbIntervalMinutes, systemTime)
                 if (!SmbIntervalGate.tooSoon(iob_data.lastBolusTime, smbIntervalMinutes, systemTime)) {
                     if (microBolus > 0) {
                         rT.units = microBolus

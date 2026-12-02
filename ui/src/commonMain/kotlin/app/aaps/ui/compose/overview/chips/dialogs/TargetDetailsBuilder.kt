@@ -41,6 +41,9 @@ class TargetDetailsBuilder(
             else if (profileTarget != null)
                 add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_profile_target), pu.fromMgdlToStringWithUnits(profileTarget))))
             rt?.targetBG?.let { add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_algorithm_target), pu.fromMgdlToStringWithUnits(it)), LineEmphasis.VALUE)) }
+            // The run time: a temp target set or ended after the run is not in "Target in algorithm" yet
+            source.loopRun()?.let { add(source.runLine(it.time)) }
+            if (isEmpty()) add(source.noDataLine())
         }
         // The ratio of the target sum is autosens_data.ratio. A client has only the result: there it is the
         // sensitivity ratio, the same number when no temp target is set (and then only the sum can apply).

@@ -152,7 +152,7 @@ private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
                 }
             }
             LegendRow {
-                LegendItem(stringResource(UiStrings.chip_details_profile_target), target.copy(alpha = PROFILE_ALPHA), SwatchStyle.DASHED_LINE)
+                LegendItem(stringResource(UiStrings.chip_details_target_before), target.copy(alpha = PROFILE_ALPHA), SwatchStyle.DASHED_LINE)
                 LegendItem(stringResource(UiStrings.chip_details_algorithm_target), target, SwatchStyle.LINE)
             }
         }

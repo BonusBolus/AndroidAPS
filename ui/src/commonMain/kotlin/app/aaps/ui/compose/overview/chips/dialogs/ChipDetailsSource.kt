@@ -1,14 +1,18 @@
 package app.aaps.ui.compose.overview.chips.dialogs
 
+import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.Loop
+import app.aaps.core.interfaces.aps.OapsProfile
 import app.aaps.core.interfaces.aps.RT
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.nsclient.ProcessedDeviceStatusData
 import app.aaps.core.interfaces.profile.ProfileUtil
 import app.aaps.core.interfaces.resources.TextResolver
+import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.DecimalFormatter
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.ui.UiStrings
@@ -32,8 +36,64 @@ class ChipDetailsSource(
     private val processedDeviceStatusData: ProcessedDeviceStatusData,
     val profileUtil: ProfileUtil,
     val decimalFormatter: DecimalFormatter,
-    val rh: TextResolver
+    val rh: TextResolver,
+    val dateUtil: DateUtil
 ) {
+
+    /** Whether this phone is a client: its values come from the master's device status. */
+    val isClient: Boolean get() = config.AAPSCLIENT
+
+    /**
+     * The newest loop run: what the algorithm suggested ([LoopRunInfo.rt]) and what was really set.
+     * The master reads its own last run; a client the master's suggested and enacted result.
+     */
+    fun loopRun(): LoopRunInfo? {
+        val now = dateUtil.now()
+        if (config.APS) {
+            val lastRun = loop.lastRun ?: return null
+            val rt = lastRun.request?.rawData() as? RT ?: return null
+            val time = lastRun.lastAPSRun
+            val fresh = now - time <= T.mins(Constants.OLD_BG_MINUTES).msecs()
+            // After the constraints, as the loop sent it (applyBasalConstraints, applyBolusConstraints)
+            val temp = lastRun.constraintsProcessed?.takeIf { it.isTempBasalRequested }
+            val tbr = lastRun.tbrSetByPump?.takeIf { !it.queued && (it.success || it.enacted) }
+            val smb = lastRun.smbSetByPump?.takeIf { !it.queued && (it.success || it.enacted) }?.bolusDelivered?.takeIf { it > 0.0 }
+            return LoopRunInfo(
+                rt = rt,
+                time = time,
+                tempRate = temp?.rate,
+                tempDuration = temp?.duration,
+                tempSet = fresh && temp != null && tbr != null,
+                smbGiven = smb,
+                oapsProfile = lastRun.request?.oapsProfile
+            )
+        }
+        if (config.AAPSCLIENT) {
+            val data = processedDeviceStatusData.openAPSData
+            val rt = data.suggested ?: return null
+            val time = rt.timestamp ?: data.clockSuggested
+            val fresh = now - time <= T.mins(Constants.OLD_BG_MINUTES).msecs()
+            // The master's enacted result of the same run (it is written a few seconds later)
+            val enacted = data.enacted?.takeIf { data.clockEnacted >= time - SAME_RUN_MS }
+            val enactedTemp = enacted?.takeIf { it.rate != null && it.duration != null }
+            return LoopRunInfo(
+                rt = rt,
+                time = time,
+                tempRate = enactedTemp?.rate ?: rt.rate,
+                tempDuration = enactedTemp?.duration ?: rt.duration,
+                tempSet = fresh && enactedTemp != null,
+                smbGiven = enacted?.units?.takeIf { it > 0.0 },
+                oapsProfile = null
+            )
+        }
+        return null
+    }
+
+    /** "Loop run 14:05 · 3 min ago". */
+    fun runLine(time: Long): DialogLine = DialogLine(rh.gs(UiStrings.chip_details_loop_run, dateUtil.timeString(time), dateUtil.minAgo(rh, time)))
+
+    /** The line of a dialog that has nothing to show yet. */
+    fun noDataLine(): DialogLine = DialogLine(rh.gs(UiStrings.chip_details_no_data))
 
     /** The newest loop result as the algorithm returned it, or null when there is none. */
     fun lastRt(): RT? =
@@ -89,6 +149,9 @@ class ChipDetailsSource(
 
     companion object {
 
+        /** The enacted result of a client belongs to the suggested one when it is at most this much older. */
+        private const val SAME_RUN_MS = 60_000L
+
         /** Where [value] is on [min]..[max], 0..1. */
         fun fraction(value: Double, min: Double, max: Double): Float =
             if (max <= min) 0.5f else ((value - min) / (max - min)).coerceIn(0.0, 1.0).toFloat()
@@ -122,4 +185,28 @@ class ChipDetailsSource(
             return (start..(if (end > start) end else start + step)) to ticks
         }
     }
+}
+
+/**
+ * One loop run.
+ *
+ * @param rt what the algorithm suggested
+ * @param time when the loop ran
+ * @param tempRate the temp basal after the constraints (master) or as enacted, else suggested (client), U/h
+ * @param tempDuration its duration in minutes; rate 0 and duration 0 is a cancel
+ * @param tempSet true only when that temp was really set on the pump in this run and the run is not old
+ * @param smbGiven the SMB really given in this run in U, null when none
+ * @param oapsProfile the algorithm's inputs (master only)
+ */
+data class LoopRunInfo(
+    val rt: RT,
+    val time: Long,
+    val tempRate: Double?,
+    val tempDuration: Int?,
+    val tempSet: Boolean,
+    val smbGiven: Double?,
+    val oapsProfile: OapsProfile?
+) {
+
+    val cancel: Boolean get() = tempRate == 0.0 && tempDuration == 0
 }

@@ -39,54 +39,49 @@ class TbrDetailsBuilder(
         val now = dateUtil.now()
         val profile = profileFunction.getProfile()
         val runningText = persistenceLayer.getTemporaryBasalActiveAt(now)?.let { tb -> profile?.let { tb.toStringFull(it, dateUtil, source.rh) } }
-        return build(
-            rt = source.lastRt(),
-            oapsProfile = source.lastRequest()?.oapsProfile,
-            profileBasal = profile?.getBasal(),
-            runningTempText = runningText,
-            basalGraph = basalGraph,
-            now = now
-        )
+        return build(source.loopRun(), profile?.getBasal(), runningText, basalGraph)
     }
 
-    internal fun build(rt: RT?, oapsProfile: OapsProfile?, profileBasal: Double?, runningTempText: String?, basalGraph: BasalGraphData?, now: Long): TbrDetailsUiState {
+    /**
+     * @param run the newest loop run, null when there is none
+     * @param profileBasal the current profile basal in U/h, null without a profile
+     * @param runningTempText the temp basal running now, as the old text dialog showed it
+     */
+    internal fun build(run: LoopRunInfo?, profileBasal: Double?, runningTempText: String?, basalGraph: BasalGraphData?): TbrDetailsUiState {
         val rh = source.rh
         val df = source.decimalFormatter
+        val rt = run?.rt
         val d = rt?.details
         // The basal the algorithm used: on the master its input, on a client the current profile basal
-        val basal = oapsProfile?.current_basal ?: profileBasal ?: 0.0
+        val basal = run?.oapsProfile?.current_basal ?: profileBasal
         val maxSafe = d?.maxSafeBasal
         val requested = d?.requestedRate
         val path = d?.tempBasalPath
-        val rate = rt?.rate
-        val duration = rt?.duration
+        val cancelled = run?.cancel == true
+        // The temp after the constraints, as the loop sent it (or would have sent it). A cancel has no bar.
+        val rate = run?.tempRate?.takeIf { !cancelled }
+        val duration = run?.tempDuration
+        val tempSet = run?.tempSet == true
+        val smbGiven = run?.smbGiven
+        val runTime = run?.time
         val lines = buildList {
-            add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.base_basal_rate_label), source.rateUnits(basal))))
+            runTime?.let { add(source.runLine(it)) }
+            basal?.let { add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.base_basal_rate_label), source.rateUnits(it)))) }
             d?.algorithmBasal?.let { add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_basal_in_algorithm), source.rateUnits(it)))) }
             runningTempText?.let { add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.temp_basal), it), LineEmphasis.VALUE)) }
+            if (isEmpty()) add(source.noDataLine())
         }
-        val top = listOfNotNull(basal, d?.algorithmBasal, rate, requested, maxSafe).max().coerceAtLeast(0.1) * BAR_HEADROOM
+        val top = listOfNotNull(basal, d?.algorithmBasal, rate, requested, maxSafe).maxOrNull()?.coerceAtLeast(0.1)?.times(BAR_HEADROOM) ?: 1.0
         fun bar(r: Double) = BarValue(df.to2Decimal(r), fraction(r, 0.0, top))
         val smbPath = path == TempBasalPath.SMB_LOW_TEMP
+        // SMB_LOW_TEMP is also the path when no SMB went out (interval not passed, micro bolus 0)
+        val lowTempWithoutSmb = smbPath && smbGiven == null
         val capped = path != null && requested != null && maxSafe != null && requested > maxSafe
-        val lowest = d?.minPredBG?.let { mp -> rt?.eventualBG?.let { min(mp, it) } }
         val target = rt?.targetBG
-        val isf = d?.insulinReqSens
         val insulinReq = d?.insulinReqUncapped
-        // The max IOB limit is a step the sums do not show: then only the reason
-        val needed =
-            if (path != null && d?.maxIobLimited == false && lowest != null && target != null && isf != null && isf > 0.0 && insulinReq != null) {
-                val shown = (source.bgRounded(lowest) - source.bgRounded(target)) / source.bgRounded(isf)
-                TbrNeeded(
-                    lowest = source.bg(lowest),
-                    target = source.bg(target),
-                    isf = source.bg(isf),
-                    insulinReq = df.to2Decimal(insulinReq),
-                    insulinReqText = source.insulinUnits(insulinReq),
-                    approx = df.to2Decimal(shown) != df.to2Decimal(insulinReq)
-                )
-            } else null
+        val needed = rt?.let { needed(it) }
         val algorithmBasal = d?.algorithmBasal
+        // On the SMB path this is the rate without the SMB: the dialog labels it "No SMB"
         val rateSum = if (needed != null && algorithmBasal != null && requested != null && insulinReq != null)
             TbrRate(
                 basal = df.to2Decimal(algorithmBasal),
@@ -95,38 +90,69 @@ class TbrDetailsBuilder(
                 cappedAt = if (capped) df.to2Decimal(maxSafe) else null,
                 approx = df.to2Decimal(round(algorithmBasal, 2) + 2 * round(insulinReq, 2)) != df.to2Decimal(requested)
             ) else null
-        val smbLowTemp = if (needed != null && smbPath && rate != null && duration != null) {
-            val naive = d?.naiveEventualBG
-            val minIob = d?.minIOBPredBG
+        val algorithmRate = rt?.rate
+        val algorithmDuration = rt?.duration
+        val smbLowTemp = if (needed != null && smbPath && algorithmRate != null && algorithmDuration != null) {
+            val naive = d.naiveEventualBG
+            val minIob = d.minIOBPredBG
             if (naive != null && minIob != null && target != null)
-                TbrSmbLowTemp(source.bg(naive), source.bg(minIob), source.bg(target), df.to2Decimal(rate), rh.gs(CoreUiStrings.format_mins, duration))
+                TbrSmbLowTemp(source.bg(naive), source.bg(minIob), source.bg(target), df.to2Decimal(algorithmRate), rh.gs(CoreUiStrings.format_mins, algorithmDuration))
             else null
         } else null
-        val guard = d?.minGuardBG?.let { g -> d?.threshold?.let { th -> if (needed != null && g >= th) TbrGuard(source.bg(g), source.bg(th)) else null } }
-        val notGiven = if (capped) TbrNotGiven(fraction(requested, 0.0, top), source.insulinUnits((requested - maxSafe) * 0.5)) else null
-        val units = rt?.units
+        val guard = d?.minGuardBG?.let { g -> d.threshold?.let { th -> if (needed != null && g >= th) TbrGuard(source.bg(g), source.bg(th)) else null } }
+        // "Not given" only when no SMB went out in this run: an SMB gives that insulin anyway
+        val notGiven = if (capped && smbGiven == null) TbrNotGiven(fraction(requested, 0.0, top), source.insulinUnits((requested - maxSafe) * 0.5)) else null
+        // The reason explains every result no sum explains: other paths, no temp sent, low temp without an SMB
+        val showReason = needed == null || lowTempWithoutSmb || algorithmRate == null || cancelled
         return TbrDetailsUiState(
             lines = lines,
-            profileBasal = bar(basal),
+            profileBasal = basal?.let { bar(it) },
             algorithmBasal = algorithmBasal?.let { bar(it) },
             tempBasal = if (rate != null && duration != null) bar(rate) else null,
+            tempSet = tempSet,
+            cancelled = cancelled,
+            lowTempWithoutSmb = lowTempWithoutSmb,
             noSmbRate = if (smbPath && requested != null) bar(if (maxSafe != null) min(requested, maxSafe) else requested) else null,
             maxBasalFraction = maxSafe?.let { fraction(it, 0.0, top) },
             maxBasal = maxSafe?.let { source.rateUnits(it) }.orEmpty(),
-            prediction = rt?.let { prediction(it) },
+            prediction = rt?.let { prediction(it, runTime ?: 0L) },
             needed = needed,
             rate = rateSum,
             smbLowTemp = smbLowTemp,
             guard = guard,
-            basal = basalChart(basalGraph, basal, rate, duration, if (smbPath && requested != null) min(requested, maxSafe ?: requested) else null, now),
-            reason = if (needed == null) rt?.reason?.toString().orEmpty() else "",
+            basal = if (runTime == null || basal == null) null
+            else basalChart(basalGraph, basal, if (tempSet) rate else null, duration, if (smbPath && requested != null) min(requested, maxSafe ?: requested) else null, runTime),
+            reason = if (showReason) rt?.reason?.toString().orEmpty() else "",
             notGiven = notGiven,
-            smbGiven = if (smbPath && units != null && units > 0.0) source.insulinUnits(units) else "",
-            maxBasalSource = oapsProfile?.let { maxBasalSource(it, maxSafe) }.orEmpty()
+            smbGiven = smbGiven?.let { source.insulinUnits(it) }.orEmpty(),
+            maxBasalSource = run?.oapsProfile?.let { maxBasalSource(it, maxSafe) }.orEmpty()
         )
     }
 
-    /** `min(max basal setting, 3 × max daily basal, 4 × current basal)`, as `DetermineBasalSMB.getMaxSafeBasal`. */
+    /**
+     * Step 1 of the high temp and the SMB: `( min(minPredBG, eventualBG) − target ) ÷ ISF = insulinReq`.
+     * Null for every other path, and when max IOB cut insulinReq (a step the sum does not show).
+     */
+    internal fun needed(rt: RT): TbrNeeded? {
+        val d = rt.details ?: return null
+        if (d.tempBasalPath == null || d.maxIobLimited != false) return null
+        val lowest = d.minPredBG?.let { mp -> rt.eventualBG?.let { min(mp, it) } } ?: return null
+        val target = rt.targetBG ?: return null
+        val isf = d.insulinReqSens?.takeIf { it > 0.0 } ?: return null
+        val insulinReq = d.insulinReqUncapped ?: return null
+        val df = source.decimalFormatter
+        val shown = (source.bgRounded(lowest) - source.bgRounded(target)) / source.bgRounded(isf)
+        return TbrNeeded(
+            lowest = source.bg(lowest),
+            target = source.bg(target),
+            isf = source.bg(isf),
+            insulinReq = df.to2Decimal(insulinReq),
+            insulinReqText = source.insulinUnits(insulinReq),
+            approx = df.to2Decimal(shown) != df.to2Decimal(insulinReq)
+        )
+    }
+
+    /** `min(max basal allowed, 3 × max daily basal, 4 × current basal)`, as `DetermineBasalSMB.getMaxSafeBasal`. max_basal is `getMaxBasalAllowed`. */
     private fun maxBasalSource(p: OapsProfile, maxSafe: Double?): String? {
         maxSafe ?: return null
         val df = source.decimalFormatter
@@ -138,7 +164,8 @@ class TbrDetailsBuilder(
         )
     }
 
-    private fun prediction(rt: RT): PredictionChart? {
+    /** The predictions of [rt], starting at the time of the loop run. */
+    internal fun prediction(rt: RT, runTime: Long): PredictionChart? {
         val pred = rt.predBGs ?: return null
         val curves = mapOf(
             PredictionCurve.IOB to pred.IOB.orEmpty(),
@@ -168,10 +195,10 @@ class TbrDetailsBuilder(
         val naive = d?.naiveEventualBG?.let { value ->
             val bg = rt.bg
             val iob = rt.IOB
-            val sens = d.sens
+            val sens = d.naiveSens // the ISF the naive line really used
             if (bg != null && iob != null && sens != null) NaiveEventual(ChartPoint(1f, y(value)), source.bg(bg), df.to2Decimal(iob), source.bg(sens), source.bg(value)) else null
         }
-        val now = rt.timestamp ?: 0L
+        val now = rt.timestamp ?: runTime
         return PredictionChart(
             iob = curves.getValue(PredictionCurve.IOB).mapIndexed { i, v -> ChartPoint(x(i), y(v.toDouble())) },
             zt = curves.getValue(PredictionCurve.ZT).mapIndexed { i, v -> ChartPoint(x(i), y(v.toDouble())) },
@@ -190,11 +217,12 @@ class TbrDetailsBuilder(
         )
     }
 
-    /** The basal of the overview graph, the last 3 h, and the new temp. Null without a new temp or without history. */
+    /** The basal of the overview graph, the last 3 h up to the loop run [now], and the new temp when one was set. */
     private fun basalChart(graph: BasalGraphData?, profileRate: Double, rate: Double?, duration: Int?, noSmb: Double?, now: Long): BasalChart? {
-        if (graph == null || rate == null || duration == null || duration <= 0) return null
+        if (graph == null) return null
+        val newTemp = rate?.takeIf { duration != null && duration > 0 }
         val start = now - T.hours(3).msecs()
-        val end = now + T.mins(duration.toLong()).msecs()
+        val end = now + T.mins((if (newTemp != null) duration else null)?.toLong() ?: 30L).msecs()
         fun window(points: List<GraphDataPoint>, until: Long): List<GraphDataPoint> {
             // The step before the window holds its value into the window
             val before = points.lastOrNull { it.timestamp <= start }?.let { GraphDataPoint(start, it.value) }
@@ -203,7 +231,7 @@ class TbrDetailsBuilder(
         val profile = window(graph.profileBasal, end)
         val delivered = window(graph.actualBasal, now)
         if (delivered.isEmpty()) return null
-        val top = (listOf(rate, profileRate, noSmb ?: 0.0) + profile.map { it.value } + delivered.map { it.value }).max().coerceAtLeast(0.1)
+        val top = (listOf(newTemp ?: 0.0, profileRate, noSmb ?: 0.0) + profile.map { it.value } + delivered.map { it.value }).max().coerceAtLeast(0.1)
         val (range, ticks) = niceRange(0.0, top, 2)
         val df = source.decimalFormatter
         fun points(list: List<GraphDataPoint>) = list.map { ChartPoint(fraction(it.timestamp.toDouble(), start.toDouble(), end.toDouble()), fraction(it.value, 0.0, range.endInclusive)) }
@@ -212,9 +240,9 @@ class TbrDetailsBuilder(
             delivered = points(delivered),
             nowX = fraction(now.toDouble(), start.toDouble(), end.toDouble()),
             newTempEndX = 1f,
-            newTempY = fraction(rate, 0.0, range.endInclusive),
-            newTempRate = source.rateUnits(rate),
-            newTempDuration = source.rh.gs(CoreUiStrings.format_mins, duration),
+            newTempY = newTemp?.let { fraction(it, 0.0, range.endInclusive) },
+            newTempRate = newTemp?.let { source.rateUnits(it) }.orEmpty(),
+            newTempDuration = if (newTemp != null && duration != null) source.rh.gs(CoreUiStrings.format_mins, duration) else "",
             noSmbY = noSmb?.let { fraction(it, 0.0, range.endInclusive) },
             noSmbRate = noSmb?.let { df.to2Decimal(it) }.orEmpty(),
             profileRate = df.to2Decimal(profileRate),

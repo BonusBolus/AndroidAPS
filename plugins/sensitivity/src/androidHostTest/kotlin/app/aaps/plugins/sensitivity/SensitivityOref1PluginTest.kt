@@ -138,4 +138,28 @@ class SensitivityOref1PluginTest : SensitivityTestBase() {
         sut.isUAMEnabled(constraint)
         assertThat(constraint.value()).isFalse()
     }
+
+    // Display only values ------------------------------------------------------------------------
+
+    @Test
+    fun detect_storesTheValuesItUsed_forTheDetailDialog() {
+        val result = detect(autosensDataStore(constantSeries(288, 0.5)))
+        assertThat(result.median24h).isWithin(0.001).of(0.5)
+        assertThat(result.ratio24h).isWithin(0.001).of(1.12)
+        assertThat(result.hoursUsed).isEqualTo(24)
+        assertThat(result.dataFactor).isWithin(0.001).of(1.0)
+        assertThat(result.deviations24h).isNotNull()
+    }
+
+    @Test
+    fun detect_keepsTheDeviationArraysOnlyOnTheNewestResult() {
+        val ads = autosensDataStore(constantSeries(288, 0.5))
+        val older = detect(ads)
+        val newer = detect(ads)
+        assertThat(older.deviations8h).isNull()
+        assertThat(older.deviations24h).isNull()
+        assertThat(newer.deviations24h).isNotNull()
+        // The ratio is the same: the arrays are display only
+        assertThat(older.ratio).isEqualTo(newer.ratio)
+    }
 }

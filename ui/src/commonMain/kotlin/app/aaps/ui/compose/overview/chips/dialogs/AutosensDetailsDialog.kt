@@ -64,7 +64,11 @@ data class AutosensCalc(
      * True when the shown numbers do not give the result exactly: rounding, or less than 24 h of data
      * (then only a part of the ratio is used). The sum then shows "≈".
      */
-    val approx: Boolean = false
+    val approx: Boolean = false,
+    /** The ISF of the sums is the ISF for carbs: the average ISF, or the profile ISF when there is no average. */
+    val isfIsAverage: Boolean = true,
+    /** "Too little data: 60% of the ratio used", or empty. */
+    val dataNote: String = ""
 )
 
 /** The dynamic ISF ratio: `insulin ratio ÷ carbs factor = algorithm ratio`. */
@@ -158,6 +162,11 @@ data class RatioHistory(
     /** Autosens min and max as labels of the band, e.g. "0.70", "1.20". */
     val bandLowLabel: String,
     val bandHighLabel: String,
+    /**
+     * Whether the autosens min..max band is drawn. Only when the algorithm ratio is the autosens ratio: the
+     * dynamic ISF TDD ratio and a temp target ratio are not held to these limits.
+     */
+    val showBand: Boolean = true,
     /** The newest autosens and algorithm ratio, for the screen reader, e.g. "1.00". */
     val autosensNow: String,
     val algorithmNow: String
@@ -186,8 +195,9 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                 SectionHeader(stringResource(UiStrings.chip_details_autosens_value, calc.autosensValue), autosens)
                 DeviationChart(calc)
                 EquationBox {
-                    PeriodRow("1", calc.period8h, stringResource(UiStrings.chip_details_median_8h), stringResource(UiStrings.chip_details_8h))
-                    PeriodRow("2", calc.period24h, stringResource(UiStrings.chip_details_median_24h), stringResource(UiStrings.chip_details_24h))
+                    val isfLabel = stringResource(if (calc.isfIsAverage) UiStrings.chip_details_avg_isf else UiStrings.chip_details_profile_isf_short)
+                    PeriodRow("1", calc.period8h, stringResource(UiStrings.chip_details_median_8h), stringResource(UiStrings.chip_details_8h), isfLabel)
+                    PeriodRow("2", calc.period24h, stringResource(UiStrings.chip_details_median_24h), stringResource(UiStrings.chip_details_24h), isfLabel)
                     EquationRow(badge = "3") {
                         EquationOp(Op.MIN_OPEN)
                         EquationTerm(calc.period8h.ratio, stringResource(UiStrings.chip_details_8h), autosens)
@@ -199,6 +209,7 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                         EquationOp(if (calc.approx) Op.APPROX else Op.EQUALS)
                         EquationTerm(calc.autosensRatio, stringResource(UiStrings.chip_details_autosens), autosens, result = true)
                     }
+                    if (calc.dataNote.isNotEmpty()) EquationNote(calc.dataNote)
                 }
             }
             // 2. What the algorithm makes of it.
@@ -241,7 +252,7 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                         description = stringResource(UiStrings.a11y_autosens_history, history.autosensNow, history.algorithmNow)
                     ) { plot, _ ->
                         val top = plot.yAt(history.bandHigh)
-                        drawRect(autosens.copy(alpha = BAND_ALPHA), Offset(plot.left, top), Size(plot.width, plot.yAt(history.bandLow) - top))
+                        if (history.showBand) drawRect(autosens.copy(alpha = BAND_ALPHA), Offset(plot.left, top), Size(plot.width, plot.yAt(history.bandLow) - top))
                         drawPolyline(plot, history.autosens, autosens.copy(alpha = SHADE_ALPHA))
                         drawPolyline(plot, history.algorithm, autosens, dashed = true)
                         history.autosens.lastOrNull()?.let { drawCircle(autosens.copy(alpha = SHADE_ALPHA), CHART_DOT_RADIUS.toPx() * 0.8f, plot.at(it)) }
@@ -250,7 +261,7 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                     LegendRow {
                         LegendItem(stringResource(UiStrings.chip_details_autosens), autosens.copy(alpha = SHADE_ALPHA), SwatchStyle.LINE)
                         LegendItem(stringResource(UiStrings.chip_details_algorithm), autosens, SwatchStyle.DASHED_LINE)
-                        LegendItem(stringResource(UiStrings.chip_details_range, history.bandLowLabel, history.bandHighLabel), autosens.copy(alpha = BAND_ALPHA))
+                        if (history.showBand) LegendItem(stringResource(UiStrings.chip_details_autosens_limits, history.bandLowLabel, history.bandHighLabel), autosens.copy(alpha = BAND_ALPHA))
                     }
                 }
             }
@@ -260,13 +271,13 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
 
 /** One period row: `1 + median × 12 ÷ ISF ÷ max basal = ratio`. */
 @Composable
-private fun PeriodRow(badge: String, period: AutosensPeriod, medianLabel: String, ratioLabel: String) {
+private fun PeriodRow(badge: String, period: AutosensPeriod, medianLabel: String, ratioLabel: String, isfLabel: String) {
     EquationRow(badge = badge) {
         EquationOp(Op.ONE_PLUS)
         EquationTerm(period.median, medianLabel)
         EquationOp(Op.TIMES_12)
         EquationOp(Op.DIVIDE)
-        EquationTerm(period.isf, stringResource(CoreUiStrings.isf_short), isfTextColor())
+        EquationTerm(period.isf, isfLabel, isfTextColor())
         EquationOp(Op.DIVIDE)
         EquationTerm(period.maxBasal, stringResource(UiStrings.chip_details_max_basal), AapsTheme.elementColors.tempBasal)
         EquationOp(if (period.approx) Op.APPROX else Op.EQUALS)

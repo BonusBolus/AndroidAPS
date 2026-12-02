@@ -35,6 +35,7 @@ class IsfDetailsBuilder(
             profile?.let { add(DialogLine(source.rh.gs(CoreUiStrings.isf_profile, source.bgValue(it.getProfileIsfMgdl())))) }
             variableSens?.let { add(DialogLine(source.rh.gs(CoreUiStrings.isf_variable, source.bgValue(it)), LineEmphasis.VARIABLE)) }
             profile?.let { add(DialogLine(source.rh.gs(CoreUiStrings.isf_for_carbs, source.bgValue(isfForCarbs.isfMgdl(it, now))), LineEmphasis.AVERAGE)) }
+            if (isEmpty()) add(source.noDataLine())
         }
         val details = rt?.details
         return IsfDetailsUiState(
@@ -128,7 +129,9 @@ class IsfDetailsBuilder(
             sum = df.to0Decimal(sum),
             count = inUnits.size.toString(),
             averageIsf = format(average),
-            nowIsf = format(inUnits.last().second)
+            nowIsf = format(inUnits.last().second),
+            // The sum is shown without decimals: check that it still gives the shown average
+            approx = format(round(sum, 0) / inUnits.size) != format(average)
         )
     }
 

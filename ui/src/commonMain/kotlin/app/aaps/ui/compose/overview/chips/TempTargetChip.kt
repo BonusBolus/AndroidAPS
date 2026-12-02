@@ -1,6 +1,7 @@
 package app.aaps.ui.compose.overview.chips
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +23,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +97,7 @@ fun TempTargetChip(
     }
     val shape = RoundedCornerShape(AapsSpacing.chipCornerRadius)
     val longClickLabel = stringResource(UiStrings.chip_details_target_long_click)
+    val longPress: () -> Unit = { onLongClick?.invoke() }
     Surface(
         shape = shape,
         color = containerColor,
@@ -102,11 +106,17 @@ fun TempTargetChip(
             .height(AapsSpacing.chipHeight * LocalAapsScale.current)
             .clip(shape)
             // The long press only shows details, so it stays on when the short press (a command) is disabled.
-            .combinedClickable(
-                enabled = enabled || onLongClick != null,
-                onClick = { if (enabled) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onClick() } },
-                onLongClickLabel = if (onLongClick != null) longClickLabel else null,
-                onLongClick = onLongClick?.let { { haptic.performHapticFeedback(HapticFeedbackType.LongPress); it() } }
+            // Then only the long press is offered, also to the screen reader: a double tap would do nothing.
+            .then(
+                if (enabled) Modifier.combinedClickable(
+                    onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onClick() },
+                    onLongClickLabel = if (onLongClick != null) longClickLabel else null,
+                    onLongClick = onLongClick?.let { { haptic.performHapticFeedback(HapticFeedbackType.LongPress); it() } }
+                )
+                else if (onLongClick != null) Modifier
+                    .pointerInput(onLongClick) { detectTapGestures(onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); longPress() }) }
+                    .semantics { onLongClick(label = longClickLabel) { longPress(); true } }
+                else Modifier
             )
             .then(
                 if (reasonState != null) Modifier.semantics { stateDescription = reasonState }

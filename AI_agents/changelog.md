@@ -6,6 +6,8 @@
   graphs (24 h ISF, ratio and target, IOB split, predictions with popups, basal, COB deviations and absorption).
 - Algorithm: determine_basal, dynamic ISF and oref1 autosens store the values they already compute for these
   dialogs (RtDetails, AutosensResult). Display only: no calculation changed.
+- SMB chip dialog: under the status text and the Enable SMB switch, the SMB details: predictions, guard,
+  insulin needed, half, max SMB, pump step, max IOB room and the SMBs of the last hour.
 ## UI
 
 - Overview: show the profile glucose target and the current sensitivity-adjusted target, with the active target highlighted. Use a direction arrow for the adjusted target.

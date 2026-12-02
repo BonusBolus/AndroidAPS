@@ -328,6 +328,26 @@ class DetermineBasalSMBTest : TestBaseWithProfile() {
         )
     }
 
+    /** The display copies (RtDetails) are the values of the run itself; they change nothing. */
+    @Test
+    fun `display details copy the values of the run`() {
+        val rt = runWithSmb()
+        val d = rt.details!!
+        val profile = profile()
+        assertThat(d.smbEnabled).isTrue()
+        assertThat(d.maxIob).isEqualTo(profile.max_iob)
+        assertThat(d.minPredBG).isNotNull()
+        assertThat(d.tempBasalPath).isNotNull()
+        // IOB 1.3 > COB 0 ÷ IC: the UAM minutes apply
+        assertThat(d.smbUamMinutes).isTrue()
+        assertThat(d.smbMinutes).isEqualTo(profile.maxUAMSMBBasalMinutes)
+        assertThat(d.maxBolus).isEqualTo(sut.round(profile.current_basal * profile.maxUAMSMBBasalMinutes / 60, 1))
+        rt.units?.let { assertThat(d.microBolus).isEqualTo(it) }
+        // Same input, same result: storing the copies does not change the run
+        assertThat(runWithSmb().rate).isEqualTo(rt.rate)
+        assertThat(runWithSmb().units).isEqualTo(rt.units)
+    }
+
     // --- enable_smb and the temp target thresholds ---------------------------------------------
 
     private fun noMeal() = MealData(

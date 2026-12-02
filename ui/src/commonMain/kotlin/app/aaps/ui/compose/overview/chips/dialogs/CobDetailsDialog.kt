@@ -58,7 +58,13 @@ data class CobDetailsUiState(
     /** The absorption now in g/h, plain number, e.g. "13". */
     val rate: String,
     /** True when rounding makes the shown numbers not give [per5min] exactly: "≈". */
-    val approx: Boolean = false
+    val approx: Boolean = false,
+    /** The ISF is the average ISF; false: there is no average (dynamic ISF off), it is the profile ISF. */
+    val isfIsAverage: Boolean = true,
+    /** The newest 5 min absorbed nothing yet (carbs just entered): no sum, only a note. */
+    val notYet: Boolean = false,
+    /** The min carb impact changes over time (AAPS, weighted average): the label says it is the newest value. */
+    val minVaries: Boolean = false
 )
 
 /** One meal bar: absorbed from 0 to [absorbed], remaining COB from [absorbed] to [absorbed] + [remaining]. */
@@ -109,7 +115,9 @@ data class CobPoint(
     /** Height of the deviation used for absorption, max(deviation, min impact), in the deviation chart, 0..1. */
     val usedDeviationY: Float,
     /** Height of the absorption rate (g/h) in the zoomed rate chart (see [CobChart.rateTicks]), 0..1. */
-    val rateY: Float
+    val rateY: Float,
+    /** Height of the min carb impact of this point in the deviation chart, 0..1. */
+    val minImpactY: Float = 0f
 )
 
 /** COB dialog: the active meals, the deviations and absorption since the first one, and how the rate is made. */
@@ -124,7 +132,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
     val badgeStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
     val measurer = rememberTextMeasurer()
     val chart = state.chart
-    val minLabel = stringResource(UiStrings.chip_details_min, state.minDeviation)
+    val minLabel = if (state.minVaries) stringResource(UiStrings.chip_details_min_latest, state.minDeviation) else stringResource(UiStrings.chip_details_min, state.minDeviation)
     val usedColor = AapsTheme.elementColors.cob
     // Off by default: the line of the deviation that was really used, drawn over the bars.
     var showUsedLine by rememberSaveable { mutableStateOf(false) }
@@ -180,10 +188,10 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                     val x = plot.xAt(point.x)
                     drawLine(deviationColor, Offset(x, zeroY), Offset(x, plot.yAt(point.deviationY)), barWidth)
                 }
-                val minY = plot.yAt(chart.minImpactY)
-                drawLine(cob, Offset(plot.left, minY), Offset(plot.right, minY), CHART_STROKE.toPx() / 2, pathEffect = dashEffect())
-                text.draw(this, minLabel, Offset(plot.right - plot.width / 10, minY), color = cob)
-                chart.points.filter { it.minUsed }.forEach { drawCircle(failover, COB_FAILOVER_DOT_SIZE.toPx() / 2, Offset(plot.xAt(it.x), minY)) }
+                // The min carb impact of each point: it can change over time (AAPS, weighted average)
+                drawPolyline(plot, chart.points.map { ChartPoint(it.x, it.minImpactY) }, cob, dashed = true)
+                text.draw(this, minLabel, Offset(plot.right - plot.width / 10, plot.yAt(chart.minImpactY)), color = cob)
+                chart.points.filter { it.minUsed }.forEach { drawCircle(failover, COB_FAILOVER_DOT_SIZE.toPx() / 2, Offset(plot.xAt(it.x), plot.yAt(it.minImpactY))) }
                 if (showUsedLine) drawPolyline(plot, chart.points.map { ChartPoint(it.x, it.usedDeviationY) }, usedColor)
             }
             FilterChip(
@@ -211,7 +219,8 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 if (showUsedLine) LegendItem(stringResource(UiStrings.chip_details_dev_line_legend), usedColor, SwatchStyle.LINE)
             }
         }
-        EquationBox {
+        if (state.notYet) EquationBox { EquationNote(stringResource(UiStrings.chip_details_not_absorbing_yet)) }
+        else EquationBox {
             EquationRow {
                 EquationOp(Op.MAX_OPEN)
                 EquationTerm(state.deviation, stringResource(UiStrings.chip_details_deviation))
@@ -221,7 +230,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 EquationOp(Op.TIMES)
                 EquationTerm(state.ic, stringResource(CoreUiStrings.ic_short), AapsTheme.elementColors.carbs)
                 EquationOp(Op.DIVIDE)
-                EquationTerm(state.isf, stringResource(UiStrings.chip_details_avg_isf), isfTextColor())
+                EquationTerm(state.isf, stringResource(if (state.isfIsAverage) UiStrings.chip_details_avg_isf else UiStrings.chip_details_profile_isf_short), isfTextColor())
                 EquationOp(if (state.approx) Op.APPROX else Op.EQUALS)
                 EquationTerm(state.per5min, stringResource(UiStrings.chip_details_grams_per_5_min), cob, result = true)
             }

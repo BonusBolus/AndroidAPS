@@ -497,11 +497,50 @@
     <string name="chip_details_not_given" comment="The insulin the temp basal could not give because of max basal. %1$s=insulin with unit. Example: not given: 0.31 U">not given: %1$s</string>
     <string name="chip_details_no_smb_line">No SMB: the temp stops at max basal. The rest is not given.</string>
     <string name="chip_details_with_smb_line" comment="%1$s=SMB with unit. Example: With SMB: SMB 0.30 U is given anyway. Max basal does not limit it.">With SMB: SMB %1$s is given anyway. Max basal does not limit it.</string>
-    <string name="chip_details_max_basal_source" comment="Where max basal comes from: the smallest of three values. %1$s=max basal, %2$s=max basal setting, %3$s and %6$s=multipliers, %4$s=max daily basal, %5$s=%3$s × %4$s, %7$s=current basal, %8$s=%6$s × %7$s, all in U/h. Example: Max basal 2.00 = smallest of: setting 2.00, 3 × 0.80 = 2.40, 4 × 0.60 = 2.40">Max basal %1$s = smallest of: setting %2$s, %3$s × %4$s = %5$s, %6$s × %7$s = %8$s</string>
+    <string name="chip_details_max_basal_source" comment="Where max basal comes from: the smallest of three values. %1$s=max basal, %2$s=max basal allowed (setting after the limits), %3$s and %6$s=multipliers, %4$s=max daily basal, %5$s=%3$s × %4$s, %7$s=current basal, %8$s=%6$s × %7$s, all in U/h. Example: Max basal 2.00 = smallest of: max basal allowed 2.00, 3 × 0.80 = 2.40, 4 × 0.60 = 2.40">Max basal %1$s = smallest of: max basal allowed %2$s, %3$s × %4$s = %5$s, %6$s × %7$s = %8$s</string>
     <string name="chip_details_now_tick" comment="Time label on a chart axis: this moment">now</string>
     <string name="chip_details_hours_ago" comment="Time label on a chart axis. %1$d=hours before now. Example: −3h">−%1$dh</string>
     <string name="chip_details_hours_ahead" comment="Time label on a chart axis. %1$d=hours after now. Example: +2h">+%1$dh</string>
     <string name="chip_details_absorption_now" comment="%1$s=carb absorption now in grams per hour. Example: Absorption now: 12 g/h">Absorption now: %1$s g/h</string>
     <string name="chip_details_meal_cob" comment="One meal bar. %1$d=carbs left (COB), %2$d=carbs of the meal, in grams. Example: 6 / 40 g">%1$d / %2$d g</string>
     <string name="chip_details_basal_in_algorithm">Basal in algorithm</string>
+    <string name="chip_details_suggested" comment="Bar label: a temp basal the loop suggested but did not set (open loop, loop paused, old result)">Suggested</string>
+    <string name="chip_details_low_temp_after_smb" comment="Bar label: the low temp the loop sets on the SMB path, here without an SMB in this run">Low temp after SMB</string>
+    <string name="chip_details_temp_cancelled">Temp cancelled → profile basal</string>
+    <string name="chip_details_loop_run" comment="When the loop ran. %1$s=time, %2$s=how long ago. Example: Loop run 14:05 · 3 min ago">Loop run %1$s · %2$s</string>
+    <string name="chip_details_no_data">No data yet</string>
+    <string name="chip_details_smb_given" comment="%1$s=SMB with unit. Example: SMB given: 0.30 U">SMB given: %1$s</string>
+    <string name="chip_details_smb_asked_not_given" comment="The algorithm asked for an SMB, but none was given in this run. %1$s=SMB with unit. Example: SMB asked for: 0.30 U, not given">SMB asked for: %1$s, not given</string>
+    <string name="chip_details_smb_none">No SMB in this run</string>
+    <string name="chip_details_smb_off">SMB is off for this run (settings or conditions).</string>
+    <string name="chip_details_smb_max_delta">BG rises fast (max delta above 20% of BG): SMB blocked.</string>
+    <string name="chip_details_smb_too_soon" comment="%1$d=SMB interval in minutes. Example: Too soon after the last bolus (SMB interval 3 min).">Too soon after the last bolus (SMB interval %1$d min).</string>
+    <string name="chip_details_smb_guard_allowed" comment="%1$s=lowest BG of the guard, %2$s=low limit. Example: Guard 6.4 ≥ low 3.5 → SMB allowed">Guard %1$s ≥ low %2$s → SMB allowed</string>
+    <string name="chip_details_smb_guard_blocked" comment="%1$s=lowest BG of the guard, %2$s=low limit. Example: Guard 3.2 &lt; low 3.5 → SMB blocked">Guard %1$s &lt; low %2$s → SMB blocked</string>
+    <string name="chip_details_half" comment="Label under half of the insulin needed in a sum">Half</string>
+    <string name="chip_details_max_smb" comment="Label under the largest SMB allowed in a sum">Max SMB</string>
+    <string name="chip_details_limited" comment="Label under the smaller of half and max SMB, before rounding">Limited</string>
+    <string name="chip_details_steps_of" comment="Label under the number of pump steps. %1$s=size of one step in U. Example: steps of 0.05">steps of %1$s</string>
+    <string name="chip_details_max_smb_source" comment="%1$s=max SMB in U, %2$d=minutes of basal, %3$s=current basal with unit. Example: Max SMB 0.30 = 30 min × 0.60 U/h ÷ 60">Max SMB %1$s = %2$d min × %3$s ÷ 60</string>
+    <string name="chip_details_max_smb_source_uam" comment="As chip_details_max_smb_source, with the UAM minutes because IOB is more than COB ÷ IC">Max SMB %1$s = %2$d min (UAM: IOB &gt; COB ÷ IC) × %3$s ÷ 60</string>
+    <string name="chip_details_smb_not_max_basal">Max basal does not limit the SMB.</string>
+    <string name="chip_details_max_iob">Max IOB</string>
+    <string name="chip_details_room" comment="Insulin that still fits under max IOB. %1$s=insulin with unit. Example: room 2.08 U">room %1$s</string>
+    <string name="chip_details_last_smbs">SMBs of the last hour</string>
+    <string name="chip_details_smb_temp_line" comment="%1$s=rate with unit, %2$s=duration. Example: With this SMB: temp basal 0.00 U/h · 30 min">With this SMB: temp basal %1$s · %2$s</string>
+    <string name="a11y_smb_iob_room" comment="Screen-reader text of the max IOB bar. %1$s=IOB, %2$s=SMB, %3$s=max IOB, all with unit. Example: IOB 0.92 U plus SMB 0.30 U, of max IOB 3.00 U">IOB %1$s plus SMB %2$s, of max IOB %3$s</string>
+    <string name="a11y_smb_timeline" comment="Screen-reader text of the SMB chart. %1$d=number of SMBs. Example: SMBs of the last hour: 4">SMBs of the last hour: %1$d</string>
+    <string name="chip_details_source_tdd">The algorithm uses the TDD ratio of dynamic ISF. Autosens is not used.</string>
+    <string name="chip_details_source_dyn_no_adjust">Dynamic ISF without \"Adjust sensitivity\": the algorithm uses 1.00.</string>
+    <string name="chip_details_source_autosens_off">Autosens is off: the algorithm uses 1.00.</string>
+    <string name="chip_details_source_temp_target">The algorithm ratio comes from the temp target, not from autosens.</string>
+    <string name="chip_details_too_little_data" comment="%1$d=percent of the autosens ratio that is used. Example: Too little data: 60% of the ratio used">Too little data: %1$d%% of the ratio used</string>
+    <string name="chip_details_autosens_limits" comment="Legend of the band in the autosens chart. %1$s=low, %2$s=high. Example: Autosens limits 0.70–1.20">Autosens limits %1$s–%2$s</string>
+    <string name="chip_details_client_autosens">The 8 h and 24 h parts are not sent to a client. Autosens here is calculated on this phone; the algorithm ratio comes from the main phone.</string>
+    <string name="chip_details_client_cob">COB here is calculated on this phone.</string>
+    <string name="chip_details_target_before" comment="Legend: the target before autosens changed it (profile or temp target)">Target before adjustment</string>
+    <string name="chip_details_profile_isf_short" comment="Short for profile ISF, label under a value in a sum">Profile ISF</string>
+    <string name="chip_details_not_absorbing_yet">Not absorbing yet in the newest 5 min.</string>
+    <string name="chip_details_absorption_at" comment="Absorption of the newest data, which is old. %1$s=time, %2$s=grams per hour. Example: Absorption at 13:50: 12 g/h">Absorption at %1$s: %2$s g/h</string>
+    <string name="chip_details_min_latest" comment="Label of the min carb impact line when it changes over time: the newest value. %1$s=value. Example: min 0.44 (newest)">min %1$s (newest)</string>
 </resources>

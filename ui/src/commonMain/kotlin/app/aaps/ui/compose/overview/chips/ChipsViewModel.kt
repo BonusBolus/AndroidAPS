@@ -27,6 +27,8 @@ import app.aaps.ui.compose.overview.chips.dialogs.IobDetailsBuilder
 import app.aaps.ui.compose.overview.chips.dialogs.IobDetailsUiState
 import app.aaps.ui.compose.overview.chips.dialogs.IsfDetailsBuilder
 import app.aaps.ui.compose.overview.chips.dialogs.IsfDetailsUiState
+import app.aaps.ui.compose.overview.chips.dialogs.SmbDetailsBuilder
+import app.aaps.ui.compose.overview.chips.dialogs.SmbDetailsUiState
 import app.aaps.ui.compose.overview.chips.dialogs.TargetDetailsBuilder
 import app.aaps.ui.compose.overview.chips.dialogs.TargetDetailsUiState
 import app.aaps.ui.compose.overview.chips.dialogs.TbrDetailsBuilder
@@ -57,7 +59,8 @@ class ChipsViewModel(
     private val targetDetailsBuilder: TargetDetailsBuilder,
     private val iobDetailsBuilder: IobDetailsBuilder,
     private val tbrDetailsBuilder: TbrDetailsBuilder,
-    private val cobDetailsBuilder: CobDetailsBuilder
+    private val cobDetailsBuilder: CobDetailsBuilder,
+    private val smbDetailsBuilder: SmbDetailsBuilder
 ) : ViewModel() {
 
     private val cache = cache
@@ -160,6 +163,19 @@ class ChipsViewModel(
 
     fun dismissDetails() {
         _details.value = null
+    }
+
+    private val _smbDetails = MutableStateFlow<SmbDetailsUiState?>(null)
+
+    /** The SMB details shown in the SMB dialog, under its status text. */
+    val smbDetails: StateFlow<SmbDetailsUiState?> = _smbDetails.asStateFlow()
+
+    fun loadSmbDetails() {
+        viewModelScope.launch { _smbDetails.value = smbDetailsBuilder.build() }
+    }
+
+    fun clearSmbDetails() {
+        _smbDetails.value = null
     }
 }
 
