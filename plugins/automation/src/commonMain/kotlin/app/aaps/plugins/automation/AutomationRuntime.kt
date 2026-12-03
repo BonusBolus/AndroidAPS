@@ -636,6 +636,7 @@ class AutomationRuntime(
             val actions = event.actions
             for (action in actions) {
                 action.title = event.title
+                action.ruleId = event.id
                 val result = action.doAction()
                 val entry = rh.styledString(
                     AutomationStrings.automation_log_entry,

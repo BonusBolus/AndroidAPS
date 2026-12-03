@@ -1,5 +1,6 @@
 package app.aaps.ui.compose.scenes
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.aaps.core.interfaces.scenes.SceneIconResolver
 import app.aaps.core.interfaces.scenes.SceneStore
@@ -21,4 +22,8 @@ class SceneIconResolverImpl(
 
     override fun iconForScene(sceneId: String): ImageVector? =
         sceneStore.getScene(sceneId)?.let { SceneIcons.fromKey(it.icon).icon }
+
+    @Composable
+    override fun LookIconPicker(selectedKey: String?, typeIcon: ImageVector, onIconSelected: (String?) -> Unit) =
+        SceneIconPicker(selectedKey = selectedKey.orEmpty(), onIconSelected = { onIconSelected(it.ifEmpty { null }) }, typeIcon = typeIcon)
 }

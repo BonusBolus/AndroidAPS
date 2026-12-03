@@ -7,13 +7,12 @@ import app.aaps.core.data.ue.ValueWithUnit
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.GlucoseStatusProvider
 import app.aaps.core.interfaces.logging.AAPSLogger
-import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.navigation.ElementType
-import app.aaps.core.interfaces.overview.TherapyEventLook
 import app.aaps.core.interfaces.overview.TherapyEventLooks
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.resources.TextResolver
+import app.aaps.core.interfaces.scenes.SceneIconResolver
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.ui.CoreUiStrings
@@ -22,14 +21,12 @@ import app.aaps.core.ui.compose.icons.IcAnnouncement
 import app.aaps.core.ui.compose.icons.IcCannulaChange
 import app.aaps.core.ui.compose.icons.IcNote
 import app.aaps.core.ui.compose.icons.IcQuestion
-import app.aaps.core.utils.lenientBoolean
 import app.aaps.core.utils.lenientInt
 import app.aaps.core.utils.lenientString
 import app.aaps.core.utils.lenientStringOrNull
 import app.aaps.plugins.automation.elements.InputCarePortalMenu
 import app.aaps.plugins.automation.elements.InputDuration
 import app.aaps.plugins.automation.elements.InputString
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -41,7 +38,9 @@ class ActionCarePortalEvent(
     private val profileFunction: ProfileFunction,
     private val dateUtil: DateUtil,
     private val glucoseStatusProvider: GlucoseStatusProvider,
-    private val therapyEventLooks: TherapyEventLooks
+    private val therapyEventLooks: TherapyEventLooks,
+    /** For the icon choice in the editor. */
+    val sceneIconResolver: SceneIconResolver
 ) : Action(aapsLogger, rh, pumpEnactResultProvider) {
 
 
@@ -49,8 +48,7 @@ class ActionCarePortalEvent(
     var duration = InputDuration(0, InputDuration.TimeUnit.MINUTES)
     var cpEvent = InputCarePortalMenu()
 
-    /** False: the event is not drawn on the treatment belt. It is still stored and still goes to Nightscout. */
-    var showOnBelt = true
+    val look = BeltLook()
     private var valuesWithUnit = mutableListOf<ValueWithUnit>()
 
     override fun friendlyName(): TextRef = CoreUiStrings.careportal
@@ -97,16 +95,8 @@ class ActionCarePortalEvent(
         }
         therapyEvent.note = note.value
         valuesWithUnit.addAll(listOfNotNull(ValueWithUnit.SimpleString(note.value).takeIf { note.value.isNotBlank() }))
-        // Before the event is written, so the belt never draws it. If this fails the event is still written, only shown
-        if (!showOnBelt) {
-            try {
-                therapyEventLooks.put(eventTime, TherapyEventLook(hidden = true))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                aapsLogger.error(LTag.AUTOMATION, "Could not hide the careportal event from the treatment belt", e)
-            }
-        }
+        // A cannula change keeps its own look: the editor offers no look for it
+        look.store(therapyEventLooks, eventTime, ruleId, title, visual = cpEvent.value != InputCarePortalMenu.EventType.CANNULA_CHANGE, aapsLogger)
         persistenceLayer.insertPumpTherapyEventIfNewByTimestamp(
             therapyEvent = therapyEvent,
             action = app.aaps.core.data.ue.Action.CAREPORTAL,
@@ -125,7 +115,7 @@ class ActionCarePortalEvent(
                     put("cpEvent", cpEvent.value.toString())
                     put("note", note.value)
                     put("durationInMinutes", duration.value)
-                    put("showOnBelt", showOnBelt)
+                    look.putInto(this)
                 }
             )
         }.toString()
@@ -135,8 +125,7 @@ class ActionCarePortalEvent(
         cpEvent.value = InputCarePortalMenu.EventType.valueOf(o.lenientStringOrNull("cpEvent")!!)
         note.value = o.lenientString("note", "")
         duration.value = o.lenientInt("durationInMinutes")
-        // Missing in rules saved before this option: those were shown
-        showOnBelt = o.lenientBoolean("showOnBelt", true)
+        look.readFrom(o)
         return this
     }
 

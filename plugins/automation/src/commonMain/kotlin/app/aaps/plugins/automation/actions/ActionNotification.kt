@@ -9,10 +9,12 @@ import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.navigation.ElementType
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationManager
+import app.aaps.core.interfaces.overview.TherapyEventLooks
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventRefreshOverview
+import app.aaps.core.interfaces.scenes.SceneIconResolver
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.objects.extensions.asAnnouncement
@@ -30,11 +32,15 @@ class ActionNotification(
     private val rxBus: RxBus,
     private val notificationManager: NotificationManager,
     private val persistenceLayer: PersistenceLayer,
-    private val dateUtil: DateUtil
+    private val dateUtil: DateUtil,
+    private val therapyEventLooks: TherapyEventLooks,
+    /** For the icon choice in the editor. */
+    val sceneIconResolver: SceneIconResolver
 ) : Action(aapsLogger, rh, pumpEnactResultProvider) {
 
 
     var text = InputString()
+    val look = BeltLook()
 
     override fun friendlyName(): TextRef = CoreUiStrings.notification
     override fun shortDescription(): String = rh.gs(AutomationStrings.notification_message, text.value)
@@ -43,9 +49,12 @@ class ActionNotification(
 
     override suspend fun doAction(): PumpEnactResult {
         notificationManager.post(NotificationId.AUTOMATION_MESSAGE, text.value)
+        val eventTime = dateUtil.now()
+        look.store(therapyEventLooks, eventTime, ruleId, title, visual = true, aapsLogger)
         persistenceLayer.insertPumpTherapyEventIfNewByTimestamp(
-            therapyEvent = TE.asAnnouncement(text.value),
-            timestamp = dateUtil.now(),
+            // The look is found by the event time, so the event must carry exactly that time
+            therapyEvent = TE.asAnnouncement(text.value).apply { timestamp = eventTime },
+            timestamp = eventTime,
             action = app.aaps.core.data.ue.Action.TREATMENT,
             source = Sources.Automation,
             note = text.value,
@@ -58,12 +67,18 @@ class ActionNotification(
     override fun toJSON(): String =
         buildJsonObject {
             put("type", this@ActionNotification::class.simpleName)
-            put("data", buildJsonObject { put("text", text.value) })
+            put(
+                "data", buildJsonObject {
+                    put("text", text.value)
+                    look.putInto(this)
+                }
+            )
         }.toString()
 
     override fun fromJSON(data: String): Action {
         val o = jsonOf(data)
         text.value = o.lenientString("text", "")
+        look.readFrom(o)
         return this
     }
 
