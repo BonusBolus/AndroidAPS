@@ -240,3 +240,11 @@ PR #5553 (Der-Schubi).
 ## UI
 
 - Scenes: reorder scenes with a drag handle, like the automation list. The order is saved when the drag ends and is used everywhere scenes are listed.
+- Custom look on the treatment belt. A scene (last editor step) and the automation actions "Careportal
+  event" and "Notification" (new "Look" section) choose a colour ("Automatic" = the type colour, a swatch,
+  or a custom colour), an opacity for the bar, and, for automation, an icon (scenes use their own icon).
+  The event the scene or rule writes is drawn in that look. "Notification" also gets the "Show in
+  treatment bar" switch. The look is kept in `therapy_event_looks`, not in the database.
+- Nightscout: an event with a look is uploaded with an extra `aapsLook` object (colour, opacity, icon,
+  scene or rule id and name), for an own analysis app. Nightscout keeps it and does not show it; events
+  without a look are sent as before.
