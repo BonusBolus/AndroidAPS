@@ -416,10 +416,11 @@ private fun createModeSegmentLine(color: Color): LineCartesianLayer.Line =
 
 /**
  * Whether the belt draws this event. One with a glucose value (a meter value, a BG check) is drawn
- * in the BG graph at that value instead.
+ * in the BG graph at that value instead. One a scene or rule hid is not drawn; it is still stored and
+ * still in Nightscout, and only the belt leaves it out, so it never hides anything else.
  */
 internal fun TherapyEventGraphPoint.isOnBelt(): Boolean =
-    eventType != TherapyEventType.MBG && eventType != TherapyEventType.FINGER_STICK
+    eventType != TherapyEventType.MBG && eventType != TherapyEventType.FINGER_STICK && look?.hidden != true
 
 /**
  * Whether the belt draws this event as a bar from its start to its end: an exercise or a general event

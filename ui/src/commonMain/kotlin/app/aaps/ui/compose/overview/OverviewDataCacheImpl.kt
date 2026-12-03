@@ -961,10 +961,10 @@ class OverviewDataCacheImpl(
                 }
         } else emptyList()
 
-        // Therapy events, each with its look. Without the ones a rule asked to keep off the belt (they still go to Nightscout)
+        // Therapy events, each with its look. A hidden one stays in the data: only the belt leaves it out, see isOnBelt
         val looks = therapyEventLooks.all()
         val therapyEventPoints = persistenceLayer.getTherapyEventDataFromToTime(fromTime - T.hours(6).msecs(), toTime)
-            .filter { te -> endOf(te.timestamp, te.duration) >= fromTime && te.timestamp <= toTime && looks[te.timestamp]?.hidden != true }
+            .filter { te -> endOf(te.timestamp, te.duration) >= fromTime && te.timestamp <= toTime }
             .map { te ->
                 val teType = when {
                     te.type == TE.Type.NS_MBG                -> TherapyEventType.MBG

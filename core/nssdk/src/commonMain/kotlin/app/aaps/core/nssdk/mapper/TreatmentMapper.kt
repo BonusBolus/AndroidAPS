@@ -14,8 +14,8 @@ import app.aaps.core.nssdk.localmodel.treatment.NSTemporaryTarget
 import app.aaps.core.nssdk.localmodel.treatment.NSTherapyEvent
 import app.aaps.core.nssdk.localmodel.treatment.NSTreatment
 import app.aaps.core.nssdk.nsSdkJson
-import app.aaps.core.nssdk.remotemodel.RemoteLook
 import app.aaps.core.nssdk.remotemodel.RemoteTreatment
+import app.aaps.core.nssdk.remotemodel.aapsLookOf
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
@@ -588,7 +588,7 @@ internal fun NSTreatment.toRemoteTreatment(): RemoteTreatment? =
             glucose = glucose,
             enteredBy = enteredBy,
             glucoseType = glucoseType?.text,
-            aapsLook = aapsLook?.let { RemoteLook(it.color, it.opacity, it.icon, it.source, it.id, it.name) }
+            aapsLook = aapsLook?.let { aapsLookOf(it) }
         )
 
         is NSOfflineEvent           -> RemoteTreatment(

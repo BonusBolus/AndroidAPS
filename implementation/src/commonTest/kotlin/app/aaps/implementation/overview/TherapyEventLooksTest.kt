@@ -31,8 +31,8 @@ class TherapyEventLooksTest {
     }
 
     @Test
-    fun looksOlderThan90DaysAreRemovedOnTheNextWrite() {
-        val json = withLook(withLook("{}", now - 91 * day, hidden, now - 91 * day), now, hidden, now)
+    fun looksOlderThan30DaysAreRemovedOnTheNextWrite() {
+        val json = withLook(withLook("{}", now - 31 * day, hidden, now - 31 * day), now, hidden, now)
         assertEquals(setOf(now), looksIn(json).keys)
     }
 
@@ -52,6 +52,14 @@ class TherapyEventLooksTest {
         assertEquals(null, look.color)
         assertEquals(100, look.opacity)
         assertFalse(look.isVisual)
+    }
+
+    /** Hidden alone never goes to Nightscout, so who gave it is not kept: a frequent rule stays small. */
+    @Test
+    fun aHiddenOnlyLookKeepsJustHidden() {
+        val json = withLook("{}", now, TherapyEventLook(hidden = true, source = TherapyEventLook.SOURCE_AUTOMATION, id = "rule-1", name = "Rule"), now)
+        assertEquals(mapOf(now to hidden), looksIn(json))
+        assertEquals("{\"$now\":{\"hidden\":true}}", json)
     }
 
     @Test
