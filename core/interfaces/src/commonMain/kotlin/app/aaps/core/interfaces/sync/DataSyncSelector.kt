@@ -1,5 +1,6 @@
 package app.aaps.core.interfaces.sync
 
+import app.aaps.core.interfaces.overview.TherapyEventLook
 import app.aaps.core.data.model.BCR
 import app.aaps.core.data.model.BS
 import app.aaps.core.data.model.CA
@@ -28,7 +29,8 @@ interface DataSyncSelector {
     data class PairTemporaryTarget(override val value: TT, override val id: Long, override var confirmed: Boolean = false) : DataPair
     data class PairGlucoseValue(override val value: GV, override val id: Long, override var confirmed: Boolean = false) : DataPair
     data class PairCalibrationEntry(override val value: CAL, override val id: Long, override var confirmed: Boolean = false) : DataPair
-    data class PairTherapyEvent(override val value: TE, override val id: Long, override var confirmed: Boolean = false) : DataPair
+    /** [look]: how the treatment belt draws the event, sent along as `aapsLook` when it changes the drawing. */
+    data class PairTherapyEvent(override val value: TE, override val id: Long, override var confirmed: Boolean = false, val look: TherapyEventLook? = null) : DataPair
     data class PairFood(override val value: FD, override val id: Long, override var confirmed: Boolean = false) : DataPair
     data class PairBolus(override val value: BS, override val id: Long, override var confirmed: Boolean = false) : DataPair
     data class PairCarbs(override val value: CA, override val id: Long, override var confirmed: Boolean = false) : DataPair

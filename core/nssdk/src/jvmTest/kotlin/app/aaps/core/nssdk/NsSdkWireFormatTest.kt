@@ -2,6 +2,7 @@ package app.aaps.core.nssdk
 
 import app.aaps.core.nssdk.localmodel.treatment.EventType
 import app.aaps.core.nssdk.remotemodel.LastModified
+import app.aaps.core.nssdk.remotemodel.RemoteLook
 import app.aaps.core.nssdk.remotemodel.RemoteTreatment
 import com.google.common.truth.Truth.assertThat
 import kotlinx.serialization.json.Json
@@ -26,6 +27,20 @@ class NsSdkWireFormatTest {
 
     private fun encoded(treatment: RemoteTreatment) =
         Json.parseToJsonElement(nsSdkJson.encodeToString(RemoteTreatment.serializer(), treatment)).jsonObject
+
+    // ---------------------------------------------------------------- aapsLook
+
+    /** An own object of AAPS. Only there when AAPS has a look, and then with only the fields that are set. */
+    @Test
+    fun `aapsLook is one object with only its set fields, and absent without a look`() {
+        val withLook = encoded(RemoteTreatment(eventType = EventType.NOTE, date = 1, aapsLook = RemoteLook(color = "#2E7D32", opacity = 45, icon = "bike", source = "scene")))
+        val look = withLook.getValue("aapsLook").jsonObject
+        assertThat(look.keys).containsExactly("color", "opacity", "icon", "source")
+        assertThat(look.getValue("color").jsonPrimitive.content).isEqualTo("#2E7D32")
+        assertThat(look.getValue("opacity").jsonPrimitive.content).isEqualTo("45")
+
+        assertThat(encoded(RemoteTreatment(eventType = EventType.NOTE, date = 1)).keys).doesNotContain("aapsLook")
+    }
 
     // ---------------------------------------------------------------- field names
 

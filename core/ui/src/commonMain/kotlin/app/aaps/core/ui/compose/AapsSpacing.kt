@@ -56,4 +56,7 @@ object AapsSpacing {
     val chipCornerRadius = 8.dp
     val chipHeight = 35.dp
     val chipIconSize = 24.dp
+
+    // One colour swatch of the look picker (scenes, automation): a round button, large enough to tap
+    val lookSwatchSize = 40.dp
 }

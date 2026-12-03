@@ -9,6 +9,7 @@ import app.aaps.core.interfaces.iob.GlucoseStatusProvider
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.navigation.ElementType
+import app.aaps.core.interfaces.overview.TherapyEventLook
 import app.aaps.core.interfaces.overview.TherapyEventLooks
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.pump.PumpEnactResult
@@ -99,7 +100,7 @@ class ActionCarePortalEvent(
         // Before the event is written, so the belt never draws it. If this fails the event is still written, only shown
         if (!showOnBelt) {
             try {
-                therapyEventLooks.hideFromBelt(eventTime)
+                therapyEventLooks.put(eventTime, TherapyEventLook(hidden = true))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -550,6 +550,14 @@
     <string name="automation_management_desc">Create rules that run actions automatically based on triggers</string>
     <string name="settingsexport">Settings Export</string>
     <string name="custom">Custom</string>
+    <string name="look_colour" comment="Title above the colour choice of a scene or an automation note, as drawn in the treatment bar">Colour</string>
+    <string name="look_automatic" comment="Colour choice: use the usual colour of the event type">Automatic</string>
+    <string name="look_custom_colour" comment="Colour choice: mix an own colour with sliders">Custom colour</string>
+    <string name="look_hue" comment="Slider of the custom colour: which colour (red, green, blue ...)">Hue</string>
+    <string name="look_saturation" comment="Slider of the custom colour: from grey to full colour">Saturation</string>
+    <string name="look_brightness" comment="Slider of the custom colour: from dark to light">Brightness</string>
+    <string name="look_opacity" comment="Slider: how strong the bar is drawn in the treatment bar. %1$d=percent. Example: Opacity 45%">Opacity %1$d%%</string>
+    <string name="look_swatch" comment="Screen reader name of one colour button. %1$d=its number. Example: Colour 3">Colour %1$d</string>
     <string name="preset_settings">Preset Settings</string>
     <string name="activation">Activation</string>
     <string name="temp_target_management">Temp Target</string>

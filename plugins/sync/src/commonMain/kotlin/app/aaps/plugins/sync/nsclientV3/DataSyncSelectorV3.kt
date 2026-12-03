@@ -11,6 +11,7 @@ import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.profile.ProfileRepository
 import app.aaps.core.interfaces.source.NSClientSource
+import app.aaps.core.interfaces.overview.TherapyEventLooks
 import app.aaps.core.interfaces.sync.DataSyncSelector
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.keys.BooleanKey
@@ -36,6 +37,7 @@ class DataSyncSelectorV3(
     private val storeDataForDb: StoreDataForDb,
     private val config: Config,
     private val nsClientRepository: NSClientRepository,
+    private val therapyEventLooks: TherapyEventLooks,
     private val nsClientV3Plugin: () -> NSClientV3Plugin
 ) : DataSyncSelector {
 
@@ -596,12 +598,12 @@ class DataSyncSelectorV3(
                     }
                     // without nsId = create new
                     te.first.ids.nightscoutId == null                                -> {
-                        cont = nsClientV3Plugin().nsAdd("treatments", DataSyncSelector.PairTherapyEvent(te.first, te.second.id), "$startId/$lastDbId") == true
+                        cont = nsClientV3Plugin().nsAdd("treatments", DataSyncSelector.PairTherapyEvent(te.first, te.second.id, look = therapyEventLooks.all()[te.first.timestamp]), "$startId/$lastDbId") == true
                         if (cont) added++
                     }
                     // nsId = update
                     te.first.ids.nightscoutId != null                                -> {
-                        cont = nsClientV3Plugin().nsUpdate("treatments", DataSyncSelector.PairTherapyEvent(te.first, te.second.id), "$startId/$lastDbId") == true
+                        cont = nsClientV3Plugin().nsUpdate("treatments", DataSyncSelector.PairTherapyEvent(te.first, te.second.id, look = therapyEventLooks.all()[te.first.timestamp]), "$startId/$lastDbId") == true
                         if (cont) updated++
                     }
                 }

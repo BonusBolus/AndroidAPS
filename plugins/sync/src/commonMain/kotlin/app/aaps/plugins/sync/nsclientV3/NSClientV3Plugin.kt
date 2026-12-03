@@ -1052,7 +1052,7 @@ class NSClientV3Plugin(
             is DataSyncSelector.PairCarbs                  -> dataPair.value.toNSCarbs()
             is DataSyncSelector.PairBolusCalculatorResult  -> dataPair.value.toNSBolusWizard()
             is DataSyncSelector.PairTemporaryTarget        -> dataPair.value.toNSTemporaryTarget()
-            is DataSyncSelector.PairTherapyEvent           -> dataPair.value.toNSTherapyEvent()
+            is DataSyncSelector.PairTherapyEvent           -> dataPair.value.toNSTherapyEvent(dataPair.look)
 
             is DataSyncSelector.PairTemporaryBasal         -> {
                 profile ?: return true

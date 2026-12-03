@@ -4,6 +4,7 @@ import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.IDs
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.pump.defs.PumpType
+import app.aaps.core.interfaces.overview.TherapyEventLook
 import app.aaps.core.nssdk.localmodel.treatment.NSTherapyEvent
 import app.aaps.core.nssdk.mapper.convertToRemoteAndBack
 import app.aaps.plugins.sync.extensions.contentEqualsTo
@@ -13,6 +14,21 @@ import org.junit.jupiter.api.Test
 
 @Suppress("SpellCheckingInspection")
 internal class TherapyEventExtensionKtTest : TestBaseWithProfile() {
+
+    private val note = TE(timestamp = 10000, type = TE.Type.NOTE, glucoseUnit = GlucoseUnit.MGDL)
+
+    @Test
+    fun aLookThatChangesTheDrawingGoesToNightscout() {
+        val look = TherapyEventLook(color = "#2E7D32", opacity = 45, icon = "bike", source = TherapyEventLook.SOURCE_SCENE, id = "s1", name = "Sport")
+        assertThat(note.toNSTherapyEvent(look).aapsLook).isEqualTo(NSTherapyEvent.Look("#2E7D32", 45, "bike", "scene", "s1", "Sport"))
+    }
+
+    /** Hidden only matters on this phone, so it does not go to Nightscout. Nor does no look at all. */
+    @Test
+    fun noLookOrHiddenOnlyStaysOffNightscout() {
+        assertThat(note.toNSTherapyEvent().aapsLook).isNull()
+        assertThat(note.toNSTherapyEvent(TherapyEventLook(hidden = true)).aapsLook).isNull()
+    }
 
     @Test
     fun toTherapyEvent() {
