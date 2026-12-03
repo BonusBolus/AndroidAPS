@@ -64,4 +64,7 @@ object AapsSpacing {
     // margin inside the 24 dp box and the number would not touch the glyph anyway.
     val chipIconGap = 4.dp
     val chipProgressHeight = 3.dp
+
+    // One colour swatch of the look picker (scenes, automation): a round button, large enough to tap
+    val lookSwatchSize = 40.dp
 }

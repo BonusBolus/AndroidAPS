@@ -31,7 +31,20 @@ data class NSTherapyEvent(
     var enteredBy: String? = null,
     var glucose: Double? = null,
     var glucoseType: MeterType? = null,
+    /** How AAPS drew this event, for an own analysis app. Upload only: Nightscout and other readers ignore it. */
+    val aapsLook: Look? = null,
 ) : NSTreatment {
+
+    /** See `TherapyEventLook` in AAPS. [color] is `#RRGGBB`, [opacity] is in percent. */
+    @Serializable
+    data class Look(
+        val color: String? = null,
+        val opacity: Int = 100,
+        val icon: String? = null,
+        val source: String? = null,
+        val id: String? = null,
+        val name: String? = null
+    )
 
     @Serializable
     enum class MeterType(val text: String) {

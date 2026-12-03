@@ -4,6 +4,7 @@ import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.TE
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.navigation.ElementType
+import app.aaps.core.interfaces.overview.TherapyEventLook
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.plugins.automation.elements.InputCarePortalMenu
 import app.aaps.plugins.automation.elements.InputDuration
@@ -15,6 +16,7 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.anyLong
+import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.never
@@ -117,7 +119,7 @@ class ActionCarePortalEventTest : ActionsTestBase() {
 
         assertThat(sut.doAction().success).isTrue()
 
-        verify(therapyEventLooks).hideFromBelt(1_000L)
+        verify(therapyEventLooks).put(1_000L, TherapyEventLook(hidden = true))
         val stored = argumentCaptor<TE>()
         verify(persistenceLayer).insertPumpTherapyEventIfNewByTimestamp(stored.capture(), anyLong(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
         assertThat(stored.firstValue.timestamp).isEqualTo(1_000L)
@@ -125,6 +127,6 @@ class ActionCarePortalEventTest : ActionsTestBase() {
 
     @Test fun aShownNoteIsNotMarked() = runTest {
         sut.doAction()
-        verify(therapyEventLooks, never()).hideFromBelt(anyLong())
+        verify(therapyEventLooks, never()).put(anyLong(), any())
     }
 }

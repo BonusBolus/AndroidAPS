@@ -104,7 +104,8 @@ internal data class RemoteTreatment(
     @SerialName("extendedEmulated") var extendedEmulated: RemoteTreatment? = null,  // Gson of emulated EB
     @SerialName("timeshift") val timeshift: Long? = null,                   // integer "Profile Switch"
     @SerialName("percentage") val percentage: Int? = null,                 // integer "Profile Switch"
-    @SerialName("isBasalInsulin") val isBasalInsulin: Boolean? = null      // boolean "Bolus"
+    @SerialName("isBasalInsulin") val isBasalInsulin: Boolean? = null,     // boolean "Bolus"
+    @SerialName("aapsLook") val aapsLook: RemoteLook? = null               // object, own field of AAPS: how it drew a therapy event. Not read by Nightscout
 ) {
 
     /**

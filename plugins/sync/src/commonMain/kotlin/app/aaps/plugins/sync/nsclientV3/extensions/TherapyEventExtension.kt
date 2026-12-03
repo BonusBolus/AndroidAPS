@@ -1,5 +1,7 @@
 package app.aaps.plugins.sync.nsclientV3.extensions
 
+
+import app.aaps.core.interfaces.overview.TherapyEventLook
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.IDs
 import app.aaps.core.data.model.TE
@@ -39,7 +41,8 @@ fun NsUnits?.toUnits(): GlucoseUnit =
         null           -> GlucoseUnit.MGDL
     }
 
-fun TE.toNSTherapyEvent(): NSTherapyEvent =
+/** [look] goes along as `aapsLook` only when it changes the drawing; hidden alone is a matter of this phone. */
+fun TE.toNSTherapyEvent(look: TherapyEventLook? = null): NSTherapyEvent =
     NSTherapyEvent(
         isValid = isValid,
         date = timestamp,
@@ -57,7 +60,8 @@ fun TE.toNSTherapyEvent(): NSTherapyEvent =
         pumpId = ids.pumpId,
         pumpType = ids.pumpType?.name,
         pumpSerial = ids.pumpSerial,
-        endId = ids.endId
+        endId = ids.endId,
+        aapsLook = look?.takeIf { it.isVisual }?.let { NSTherapyEvent.Look(it.color, it.opacity, it.icon, it.source, it.id, it.name) }
     )
 
 fun TE.Type.toType(): EventType =
