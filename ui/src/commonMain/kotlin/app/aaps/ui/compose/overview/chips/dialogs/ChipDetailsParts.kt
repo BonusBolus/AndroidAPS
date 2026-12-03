@@ -33,6 +33,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,6 +106,7 @@ internal object Op {
     const val MAX_OPEN = "max("
     const val ONE_PLUS = "1 +"
     const val TIMES_2 = "× 2"
+    const val TIMES_2_OPEN = "2 × ("
     const val TIMES_12 = "×12"
     const val APPROX = "≈"
     const val LN_OPEN = "ln("
@@ -261,7 +265,10 @@ internal fun BarRow(
     share: String = "",
     numbered: Boolean = false,
     markerFraction: Float? = null,
-    markerColor: Color = Color.Unspecified
+    markerColor: Color = Color.Unspecified,
+    valueBold: Boolean = false,
+    onLabelClick: (() -> Unit)? = null,
+    onLabelClickLabel: String? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -270,7 +277,15 @@ internal fun BarRow(
     ) {
         Box(modifier = Modifier.weight(LABEL_WEIGHT)) {
             if (numbered) NumberBadge(label)
-            else Text(text = label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            else Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                // A label with a tap explains the bar: underlined, as the other tappable values
+                textDecoration = if (onLabelClick != null) TextDecoration.Underline else null,
+                modifier = if (onLabelClick != null) Modifier.clickable(role = Role.Button, onClickLabel = onLabelClickLabel, onClick = onLabelClick) else Modifier
+            )
         }
         BarTrack(
             segments = segments,
@@ -282,6 +297,7 @@ internal fun BarRow(
             text = value,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = if (valueBold) FontWeight.Bold else null,
             textAlign = TextAlign.End,
             maxLines = 1,
             modifier = Modifier.weight(VALUE_WEIGHT)
@@ -301,14 +317,24 @@ internal fun BarRow(
 
 /** A bar filled from the start to [BarValue.fraction] in [color]. */
 @Composable
-internal fun BarRow(label: String, bar: BarValue, color: Color, markerFraction: Float? = null, markerColor: Color = Color.Unspecified) =
+internal fun BarRow(
+    label: String,
+    bar: BarValue,
+    color: Color,
+    markerFraction: Float? = null,
+    markerColor: Color = Color.Unspecified,
+    onLabelClick: (() -> Unit)? = null,
+    onLabelClickLabel: String? = null
+) =
     BarRow(
         label = label,
         value = bar.text,
         segments = listOf(TrackSegment(0f, bar.fraction, color)),
         share = bar.share,
         markerFraction = markerFraction,
-        markerColor = markerColor
+        markerColor = markerColor,
+        onLabelClick = onLabelClick,
+        onLabelClickLabel = onLabelClickLabel
     )
 
 /** A line across a bar track at [fraction], dashed (a limit or zero) or solid (a result). */
@@ -357,7 +383,7 @@ internal fun BarTrack(
 }
 
 /** How a legend swatch is drawn. */
-internal enum class SwatchStyle { BOX, DOT, LINE, DASHED_LINE, DOTTED_LINE }
+internal enum class SwatchStyle { BOX, DOT, LINE, DASHED_LINE, DOTTED_LINE, RING, DIAMOND }
 
 /**
  * One legend entry: a small swatch in [color] and [text]. With [onClick] it is a button that explains
@@ -390,6 +416,17 @@ internal fun LegendItem(
                 SwatchStyle.LINE        -> drawLine(color, Offset(0f, center.y), Offset(size.width, center.y), CHART_STROKE.toPx())
                 SwatchStyle.DASHED_LINE -> drawLine(color, Offset(0f, center.y), Offset(size.width, center.y), CHART_STROKE.toPx(), pathEffect = dashEffect())
                 SwatchStyle.DOTTED_LINE -> drawLine(color, Offset(0f, center.y), Offset(size.width, center.y), CHART_STROKE.toPx() / 2, StrokeCap.Round, dotEffect())
+                SwatchStyle.RING        -> drawCircle(color = color, radius = size.width / 2 - 1.dp.toPx(), style = Stroke(1.5.dp.toPx()))
+                SwatchStyle.DIAMOND     -> drawPath(
+                    Path().apply {
+                        moveTo(center.x, 0f)
+                        lineTo(size.width, center.y)
+                        lineTo(center.x, size.height)
+                        lineTo(0f, center.y)
+                        close()
+                    },
+                    color
+                )
             }
         }
         Text(
@@ -438,6 +475,13 @@ internal fun NumberBadge(number: String) {
     }
 }
 
+/** Alpha of [SoftDivider]: a quieter line than the normal divider. */
+private const val SOFT_DIVIDER_ALPHA = 0.4f
+
+/** A quiet divider between parts of one block, less strong than the normal divider. */
+@Composable
+internal fun SoftDivider(modifier: Modifier = Modifier) = HorizontalDivider(modifier = modifier, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = SOFT_DIVIDER_ALPHA))
+
 /** The equation rows: under a thin line, no card. */
 @Composable
 internal fun EquationBox(content: @Composable ColumnScope.() -> Unit) {
@@ -451,17 +495,25 @@ internal fun EquationBox(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
+/** True inside a compact [EquationRow]: smaller numbers, so a long sum fits on one line. */
+private val LocalEquationCompact = compositionLocalOf { false }
+
+/** The text style of an equation value or operator, smaller in a compact row. */
+@Composable
+private fun equationStyle(): TextStyle =
+    if (LocalEquationCompact.current) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall
+
 /**
  * One equation: values and operators. Always left to right, also in RTL languages, because
  * maths reads left to right there too. [badge] puts a step number in front. Each value keeps its
  * full width; a row that is too wide for the dialog goes on in a second line instead of cutting values.
  */
 @Composable
-internal fun EquationRow(badge: String = "", content: @Composable RowScope.() -> Unit) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+internal fun EquationRow(badge: String = "", compact: Boolean = false, content: @Composable RowScope.() -> Unit) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, LocalEquationCompact provides compact) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(AapsSpacing.small, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) AapsSpacing.extraSmall else AapsSpacing.small, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
         ) {
             if (badge.isNotEmpty()) {
@@ -503,7 +555,7 @@ internal fun RowScope.EquationTerm(
     ) {
         Text(
             text = value,
-            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = TABULAR_FIGURES),
+            style = equationStyle().copy(fontFeatureSettings = TABULAR_FIGURES),
             fontWeight = if (result) FontWeight.Bold else FontWeight.Medium,
             fontStyle = if (italic) FontStyle.Italic else null,
             color = foreground,
@@ -543,7 +595,7 @@ internal fun isfTextColor(): Color = lerp(AapsTheme.elementColors.sensitivity, M
 internal fun EquationOp(symbol: String) {
     Text(
         text = symbol,
-        style = MaterialTheme.typography.titleSmall,
+        style = equationStyle(),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = AapsSpacing.small)
     )

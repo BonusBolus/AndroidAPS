@@ -199,7 +199,7 @@ internal object ChipDetailsSamples {
         basal = "0.22",
         total = "0.92",
         totalText = "0.92 U",
-        now = IobNowBar(zero = 0.2f, bolusEnd = 0.686f, basalStart = 0.686f, basalEnd = 0.839f),
+        now = IobNowBar(zero = 0.08f, bolusEnd = 0.68f, basalEnd = 0.92f, total = 0.92f),
         curve = IobCurve(
             points = iobBolus.indices.map { IobCurvePoint(it / 5f, iobBolus[it], iobTotal[it], 0f) },
             zeroY = 0f,
@@ -222,9 +222,11 @@ internal object ChipDetailsSamples {
         rangeLowY = bgY(3.9),
         rangeHighY = bgY(10.0),
         markers = listOf(
-            PredictionMarker(ChartPoint(3f / 7f, bgY(9.6)), "9.6", PredictionMarkerKind.LOWEST, PredictionCurve.COB),
-            PredictionMarker(ChartPoint(1f, bgY(16.0)), "16.0", PredictionMarkerKind.EVENTUAL, PredictionCurve.COB),
-            PredictionMarker(ChartPoint(6f / 7f, bgY(3.2)), "3.2", PredictionMarkerKind.MIN_IOB, PredictionCurve.IOB)
+            PredictionMarker(ChartPoint(0f, bgY(6.2)), "6.2", PredictionMarkerKind.COB_LOWEST, PredictionCurve.COB),
+            PredictionMarker(ChartPoint(1f, bgY(16.0)), "16.0", PredictionMarkerKind.COB_EVENTUAL, PredictionCurve.COB),
+            PredictionMarker(ChartPoint(1f, bgY(3.2)), "3.2", PredictionMarkerKind.IOB_END, PredictionCurve.IOB),
+            PredictionMarker(ChartPoint(1f, bgY(3.0)), "3.0", PredictionMarkerKind.ZT_END, PredictionCurve.ZT),
+            PredictionMarker(ChartPoint(1f, bgY(6.7)), "6.7", PredictionMarkerKind.UAM_END, PredictionCurve.UAM)
         ),
         xTicks = listOf(ScaleTick(0f, "now"), ScaleTick(0.25f, "+1h"), ScaleTick(0.5f, "+2h"), ScaleTick(0.75f, "+3h"), ScaleTick(1f, "+4h")),
         yTicks = listOf(ScaleTick(bgY(4.0), "4"), ScaleTick(bgY(10.0), "10"), ScaleTick(bgY(16.0), "16")),
@@ -252,7 +254,6 @@ internal object ChipDetailsSamples {
         newTempDuration = "30 min",
         noSmbY = noSmb?.let { rateY(it) },
         noSmbRate = noSmb?.toString().orEmpty(),
-        profileRate = "0.60",
         xTicks = listOf(ScaleTick(0f, "−3h"), ScaleTick(1f / 3.5f, "−2h"), ScaleTick(2f / 3.5f, "−1h"), ScaleTick(NOW_X, "now")),
         yTicks = listOf(ScaleTick(0f, "0"), ScaleTick(0.8f, "2"))
     )
@@ -319,7 +320,7 @@ internal object ChipDetailsSamples {
                     x = i / (cobDeviations.size - 1f),
                     deviationY = devY(cobDeviations[i]),
                     minUsed = cobDeviations[i] < 0.44,
-                    usedDeviationY = devY(maxOf(cobDeviations[i], 0.44))
+                    absorptionY = devY(0.0) + (1f - devY(0.0)) * (maxOf(cobDeviations[i], 0.44) / 1.5).toFloat()
                 )
             },
             zeroY = devY(0.0),

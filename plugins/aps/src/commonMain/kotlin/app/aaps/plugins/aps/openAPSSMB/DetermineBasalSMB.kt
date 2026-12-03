@@ -846,6 +846,15 @@ class DetermineBasalSMB(
         } else {
             minGuardBG = minIOBGuardBG
         }
+        // Display only: the parts of minGuardBG, as the branches above use them
+        val carbsGuard = cid > 0.0 || remainingCIpeak > 0
+        details.guardUsesCob = carbsGuard
+        details.guardUsesUam = enableUAM
+        details.guardCarbsFraction = if (carbsGuard && enableUAM) fractionCarbsLeft.finiteOrNull() else null
+        details.minCOBGuardBG = minCOBGuardBG.takeIf { it < 999 }?.finiteOrNull()
+        details.minUAMGuardBG = minUAMGuardBG.takeIf { it < 999 }?.finiteOrNull()
+        details.minIOBGuardBG = minIOBGuardBG.takeIf { it < 999 }?.finiteOrNull()
+        details.minZTGuardBG = minZTGuardBG.takeIf { it < 999 }?.finiteOrNull()
         minGuardBG = round(minGuardBG, 0)
         // A non-finite minGuardBG is far worse than a wrong number. Every guard that reads it is a "<"
         // comparison, and those are false for NaN, so it would silently switch off both the SMB
@@ -1021,6 +1030,10 @@ class DetermineBasalSMB(
             durationReq = round(durationReq / 30.0, "durationReqSteps") * 30
             // always set a 30-120m zero temp (oref0-pump-loop will let any longer SMB zero temp run)
             durationReq = min(120, max(30, durationReq))
+            // Display only
+            details.lowGuardZeroTemp = true
+            details.worstCaseInsulinReq = worstCaseInsulinReq.finiteOrNull()
+            details.zeroTempMinutes = durationReq
             return setTempBasal(0.0, durationReq, profile, rT, currenttemp)
         }
 
@@ -1069,10 +1082,15 @@ class DetermineBasalSMB(
                 val newinsulinReq = round((insulinReq * (minDelta / expectedDelta)), 2)
                 //console.error("Increasing insulinReq from " + insulinReq + " to " + newinsulinReq);
                 insulinReq = newinsulinReq
+                details.lowTempDeltaFactor = (minDelta / expectedDelta).finiteOrNull()
             }
             // rate required to deliver insulinReq less insulin over 30m:
             var rate = basal + (2 * insulinReq)
             rate = round_basal(rate)
+            // Display only: lowTempSet is set where one of these temps is really returned
+            details.lowTempInsulinReq = insulinReq.finiteOrNull()
+            details.lowTempSens = (if (dynIsfMode) future_sens else sens).finiteOrNull()
+            details.requestedRate = rate.finiteOrNull()
 
             // if required temp < existing temp basal
             val insulinScheduled = currenttemp.duration * (currenttemp.rate - basal) / 60
@@ -1081,6 +1099,7 @@ class DetermineBasalSMB(
             val minInsulinReq = min(insulinReq, naiveInsulinReq)
             if (insulinScheduled < minInsulinReq - basal * 0.3) {
                 rT.reason.append(", ${currenttemp.duration}m@${(currenttemp.rate).toFixed2()} is a lot less than needed. ")
+                details.lowTempSet = true
                 return setTempBasal(rate, 30, profile, rT, currenttemp)
             }
             if (currenttemp.duration > 5 && rate >= currenttemp.rate * 0.8) {
@@ -1102,11 +1121,15 @@ class DetermineBasalSMB(
                     //console.error(durationReq);
                     if (durationReq > 0) {
                         rT.reason.append(", setting ${durationReq}m zero temp. ")
+                        details.lowTempSet = true
+                        details.worstCaseInsulinReq = worstCaseInsulinReq.finiteOrNull()
+                        details.zeroTempMinutes = durationReq
                         return setTempBasal(rate, durationReq, profile, rT, currenttemp)
                     }
                 } else {
                     rT.reason.append(", setting ${round(rate, 2)}U/hr. ")
                 }
+                details.lowTempSet = true
                 return setTempBasal(rate, 30, profile, rT, currenttemp)
             }
         }

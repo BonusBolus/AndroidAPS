@@ -146,7 +146,7 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
                     BarRow(stringResource(UiStrings.chip_details_7d_avg), dynamic.tdd7dAvg, insulin.copy(alpha = SHADE_ALPHA))
                 }
                 EquationBox {
-                    EquationRow {
+                    EquationRow(compact = true) {
                         EquationTerm(dynamic.k, stringResource(UiStrings.chip_details_fixed))
                         EquationOp(Op.DIVIDE)
                         EquationOp(Op.OPEN)

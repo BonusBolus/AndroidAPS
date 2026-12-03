@@ -476,19 +476,21 @@ internal class ChipDetailsBuildersTest {
     }
 
     @Test
-    fun `used deviation does not dip below a min impact of 0`() {
+    fun `absorption stands on the same 0 as the deviations`() {
         val s = cob().build(listOf(cobData(0L, -3.0, 0.0, false, minImpact = 0.0), cobData(300_000L, 5.0, 1.0, false, minImpact = 0.0)), "30 g", 10.0, 300_000L)
         val first = s.chart.points.first()
-        assertThat(first.usedDeviationY).isEqualTo(s.chart.zeroY)
+        assertThat(first.absorptionY).isEqualTo(s.chart.zeroY)
         assertThat(first.deviationY).isLessThan(s.chart.zeroY)
+        assertThat(s.chart.points.last().absorptionY).isGreaterThan(s.chart.zeroY)
+        assertThat(s.chart.absorptionTicks.first().label).isEqualTo("0")
     }
 
     @Test
-    fun `failover dots sit on the absorption line at the min impact`() {
+    fun `slow absorption is the share of points where the minimum was used`() {
         val s = cob().build(listOf(cobData(0L, 10.0, 2.0, false, minImpact = 6.0), cobData(300_000L, 5.0, 1.6, true, minImpact = 8.0)), "30 g", 10.0, 300_000L)
-        val last = s.chart.points.last()
-        assertThat(last.minUsed).isTrue()
-        assertThat(last.usedDeviationY).isGreaterThan(last.deviationY)
+        assertThat(s.chart.points.last().minUsed).isTrue()
+        assertThat(s.slowShare!!.text).isEqualTo("50%")
+        assertThat(s.slowShare!!.fraction).isEqualTo(0.5f)
     }
 
     @Test
@@ -590,7 +592,8 @@ internal class ChipDetailsBuildersTest {
     fun `smb without a loop run says so, the timeline comes from the database`() {
         val s = smb().build(null, listOf(-600_000L to 0.2, -60_000L to 0.3), 0L)
         assertThat(s.lines.map { it.text }).containsExactly("No data yet")
-        assertThat(s.timeline!!.points).hasSize(2)
+        // One thin column per SMB
+        assertThat(s.timeline!!.points.count { it.y > 0f }).isEqualTo(2)
     }
 
     // IOB
@@ -608,17 +611,52 @@ internal class ChipDetailsBuildersTest {
     }
 
     @Test
-    fun `iob now bar always has room left of 0`() {
+    fun `iob now bars add up for positive and negative basal`() {
         val b = IobDetailsBuilder(mock(), mock(), source(GlucoseUnit.MGDL))
-        val positive = b.nowBar(0.7, 0.2)
-        assertThat(positive.zero).isGreaterThan(0f)
-        assertThat(positive.basalStart).isEqualTo(positive.bolusEnd)
-        assertThat(positive.total).isNull()
-        val negative = b.nowBar(0.7, -0.3)
-        // Negative basal starts at 0 and goes left; the total is marked between 0 and the bolus end
-        assertThat(negative.basalStart).isEqualTo(negative.zero)
-        assertThat(negative.basalEnd).isLessThan(negative.zero)
-        assertThat(negative.total!!).isGreaterThan(negative.zero)
-        assertThat(negative.total!!).isLessThan(negative.bolusEnd)
+        // (bolus, basal): the five cases of the phone feedback
+        listOf(1.0 to -1.0, 5.0 to -1.0, 3.0 to 3.0, 0.5 to -1.5, 0.0 to -1.0).forEach { (bolus, basal) ->
+            val bar = b.nowBar(bolus, basal)
+            // The basal bar starts where the bolus ends and ends at the total
+            assertThat(bar.basalEnd).isEqualTo(bar.total)
+            assertThat(bar.zero).isIn(com.google.common.collect.Range.closed(0f, 1f))
+            if (basal < 0) assertThat(bar.basalEnd).isLessThan(bar.bolusEnd) else assertThat(bar.basalEnd).isGreaterThan(bar.bolusEnd)
+            if (bolus + basal < 0) assertThat(bar.total).isLessThan(bar.zero)
+            if (bolus + basal == 0.0) assertThat(bar.total).isEqualTo(bar.zero)
+        }
+    }
+
+    @Test
+    fun `guard bar blends COB and UAM and leaves ZT out`() {
+        val d = RtDetails(
+            minGuardBG = 115.0, threshold = 63.0, guardUsesCob = true, guardUsesUam = true, guardCarbsFraction = 0.43,
+            minCOBGuardBG = 120.0, minUAMGuardBG = 110.0, minZTGuardBG = 50.0, minIOBGuardBG = 100.0
+        )
+        val bar = smb().guardBar(d)!!
+        assertThat(bar.points.map { it.curve }).containsExactly(PredictionCurve.ZT, PredictionCurve.UAM, PredictionCurve.COB).inOrder()
+        assertThat(bar.points.first { it.curve == PredictionCurve.ZT }.partOfGuard).isFalse()
+        assertThat(bar.mix).isEqualTo("Guard = 43% COB lowest + 57% UAM lowest (43% of carbs left).")
+        assertThat(bar.allowed).isTrue()
+        assertThat(bar.lowFraction).isLessThan(bar.guardFraction)
+    }
+
+    @Test
+    fun `low glucose suspend shows how long the zero temp lasts`() {
+        val d = RtDetails(algorithmBasal = 1.0, minGuardBG = 60.0, threshold = 70.0, sens = 50.0, lowGuardZeroTemp = true, worstCaseInsulinReq = 0.8, zeroTempMinutes = 60)
+        val s = tbr().build(run(rt(d, rate = 0.0, duration = 60)), 1.0, null, null)
+        val low = s.lowGuard!!
+        assertThat(listOf(low.value, low.low, low.target, low.isf, low.worstCase, low.duration)).containsExactly("60", "70", "100", "50", "0.80", "60 min").inOrder()
+        assertThat(s.reason).isEmpty()
+    }
+
+    @Test
+    fun `low temp below target shows the negative insulin and the zero temp`() {
+        val d = RtDetails(algorithmBasal = 1.0, lowTempSet = true, lowTempInsulinReq = -0.8, lowTempSens = 50.0, requestedRate = -0.6)
+        val s = tbr().build(run(rt(d, rate = 0.0, duration = 60).also { it.eventualBG = 80.0 }), 1.0, null, null)
+        val low = s.lowTemp!!
+        // 2 × ( 80 − 100 ) ÷ 50 = −0.80; 1.00 + (−0.80) × 2 = −0.60 → 0.00 U/h
+        assertThat(listOf(low.eventual, low.target, low.insulinReq, low.rate, low.result)).containsExactly("80", "100", "-0.80", "-0.60", "0.00").inOrder()
+        assertThat(low.approx).isFalse()
+        assertThat(low.zeroTemp).isTrue()
+        assertThat(s.reason).isEmpty()
     }
 }

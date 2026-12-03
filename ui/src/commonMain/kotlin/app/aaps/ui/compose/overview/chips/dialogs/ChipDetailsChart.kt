@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -61,6 +62,9 @@ internal val DETAILS_CHART_HEIGHT: Dp = 140.dp
  */
 private const val SCALE = 1000.0
 
+/** Radius of the number badge of a numbered [ChartVLine]: the size of `NumberBadge`. */
+private val BADGE_RADIUS = 9.dp
+
 /** One series of a dialog chart: its points (fractions of the plot) and an overview line style. */
 @Immutable
 internal data class ChartSeries(val points: List<ChartPoint>, val line: LineCartesianLayer.Line)
@@ -92,6 +96,10 @@ internal data class ChartMark(val point: ChartPoint, val color: Color, val style
  *
  * [zeroY] is where the value 0 is (a fraction): area fills and columns stand on it, as on the overview,
  * also when a series goes below 0 (basal IOB, deviations).
+ *
+ * [endSeries] belong to a second value scale with its labels [endTicks] on the right. Both scales use the
+ * same plot fractions, so the builder puts each value where its own scale says. [startLabelColor] and
+ * [endLabelColor] colour the labels of each side, as the overview colours an axis like its series.
  */
 @Composable
 internal fun DetailsChart(
@@ -105,21 +113,31 @@ internal fun DetailsChart(
     hLines: List<ChartHLine> = emptyList(),
     vLines: List<ChartVLine> = emptyList(),
     marks: List<ChartMark> = emptyList(),
-    height: Dp = DETAILS_CHART_HEIGHT
+    height: Dp = DETAILS_CHART_HEIGHT,
+    endSeries: List<ChartSeries> = emptyList(),
+    endTicks: List<ScaleTick> = emptyList(),
+    startLabelColor: Color = Color.Unspecified,
+    endLabelColor: Color = Color.Unspecified
 ) {
     // Vico needs at least one point per series
     val drawn = series.filter { it.points.isNotEmpty() }
+    val endDrawn = endSeries.filter { it.points.isNotEmpty() }
+    val hasEnd = endDrawn.isNotEmpty()
     val zero = zeroY.toDouble() * SCALE
     fun y(fraction: Float) = fraction * SCALE - zero
     val modelProducer = remember { CartesianChartModelProducer() }
-    LaunchedEffect(drawn, zero) {
+    LaunchedEffect(drawn, endDrawn, zero) {
         if (drawn.isEmpty()) return@LaunchedEffect
         modelProducer.runTransaction {
+            // One model per layer, in the order of the layers below
             lineModel { drawn.forEach { s -> series(x = s.points.map { it.x * SCALE }, y = s.points.map { y(it.y) }) } }
+            if (endDrawn.isNotEmpty()) lineModel { endDrawn.forEach { s -> series(x = s.points.map { it.x * SCALE }, y = s.points.map { y(it.y) }) } }
         }
     }
     val rangeProvider = remember(zero) { CartesianLayerRangeProvider.fixed(minX = 0.0, maxX = SCALE, minY = -zero, maxY = SCALE - zero) }
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val startColor = startLabelColor.takeOrElse { labelColor }
+    val endColor = endLabelColor.takeOrElse { labelColor }
     val valueStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
     val gridColor = AapsTheme.generalColors.graphGrid
     val surface = MaterialTheme.colorScheme.surfaceContainerLow
@@ -130,24 +148,42 @@ internal fun DetailsChart(
     val yValues = remember(yTicks, zero) { yTicks.map { y(it.fraction) } }
     val xValues = remember(xTicks) { xTicks.map { it.fraction * SCALE } }
     val yFormatter = remember(yTicks, yValues) { tickFormatter(yValues, yTicks) }
+    val endValues = remember(endTicks, zero) { endTicks.map { y(it.fraction) } }
+    val endFormatter = remember(endTicks, endValues) { tickFormatter(endValues, endTicks) }
     val xFormatter = remember(xTicks, xValues) { tickFormatter(xValues, xTicks) }
+    val startLayer = rememberLineCartesianLayer(
+        lineProvider = LineCartesianLayer.LineProvider.series(drawn.ifEmpty { endDrawn }.map { it.line }),
+        rangeProvider = rangeProvider,
+        verticalAxisPosition = Axis.Position.Vertical.Start
+    )
+    val endLayer = rememberLineCartesianLayer(
+        lineProvider = LineCartesianLayer.LineProvider.series(endDrawn.ifEmpty { drawn }.map { it.line }),
+        rangeProvider = rangeProvider,
+        verticalAxisPosition = Axis.Position.Vertical.End
+    )
+    val endAxis = VerticalAxis.rememberEnd(
+        itemPlacer = remember(endValues) { FixedVerticalPlacer(endValues) },
+        valueFormatter = endFormatter,
+        label = rememberTextComponent(style = TextStyle(color = endColor)),
+        line = null,
+        tick = null,
+        // The grid is the one of the left scale
+        guideline = null
+    )
     if (drawn.isEmpty()) return
     LeftToRight {
         CartesianChartHost(
             chart = rememberCartesianChart(
-                rememberLineCartesianLayer(
-                    lineProvider = LineCartesianLayer.LineProvider.series(drawn.map { it.line }),
-                    rangeProvider = rangeProvider,
-                    verticalAxisPosition = Axis.Position.Vertical.Start
-                ),
+                *listOfNotNull(startLayer, endLayer.takeIf { hasEnd }).toTypedArray(),
                 startAxis = VerticalAxis.rememberStart(
                     itemPlacer = remember(yValues) { FixedVerticalPlacer(yValues) },
                     valueFormatter = yFormatter,
-                    label = rememberTextComponent(style = TextStyle(color = labelColor)),
+                    label = rememberTextComponent(style = TextStyle(color = startColor)),
                     line = null,
                     tick = null,
                     guideline = rememberGridLine()
                 ),
+                endAxis = endAxis.takeIf { hasEnd && endTicks.isNotEmpty() },
                 bottomAxis = HorizontalAxis.rememberBottom(
                     itemPlacer = remember(xValues) { FixedHorizontalPlacer(xValues) },
                     valueFormatter = xFormatter,
@@ -253,6 +289,8 @@ private data class DetailsDecoration(
                 vLines.forEach { line ->
                     val x = canvasX(line.x)
                     drawLine(line.color, Offset(x, layerBounds.top), Offset(x, layerBounds.bottom), 1.dp.pixels, StrokeCap.Round, dash)
+                    // A numbered line gets a badge at its top, as the numbered rows above the chart
+                    if (line.number.isNotEmpty()) drawCircle(line.color, BADGE_RADIUS.pixels, Offset(x, layerBounds.top + BADGE_RADIUS.pixels))
                 }
                 marks.forEach { mark ->
                     val at = Offset(canvasX(mark.point.x), canvasY(mark.point.y))
@@ -277,7 +315,7 @@ private data class DetailsDecoration(
                 }
             }
             vLines.filter { it.number.isNotEmpty() }.forEach { line ->
-                text.draw(context, line.number, canvasX(line.x), layerBounds.top, verticalPosition = Position.Vertical.Bottom)
+                text.draw(context, line.number, canvasX(line.x), layerBounds.top + BADGE_RADIUS.pixels)
             }
             marks.filter { it.text.isNotEmpty() }.forEach { mark ->
                 val x = canvasX(mark.point.x)

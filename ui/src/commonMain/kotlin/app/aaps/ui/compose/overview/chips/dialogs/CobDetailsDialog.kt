@@ -2,6 +2,13 @@ package app.aaps.ui.compose.overview.chips.dialogs
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import app.aaps.core.interfaces.overview.graph.SeriesType
+import app.aaps.ui.compose.overview.graphs.createSeriesLine
+import app.aaps.ui.compose.overview.graphs.rememberSeriesColors
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,6 +54,8 @@ data class CobDetailsUiState(
     val chart: CobChart,
     /** The absorption per hour, oldest first. Empty when there is none. */
     val hours: List<CobHour> = emptyList(),
+    /** Share of the 5-min points since the first meal where the minimum was used (slow absorption), e.g. "35%". */
+    val slowShare: BarValue? = null,
     /** Deviation of the last 5 min, in the BG unit, e.g. "0.56". */
     val deviation: String,
     /** The lowest deviation that is used (min carb impact), in the BG unit, e.g. "0.44". */
@@ -98,12 +107,14 @@ data class CobChart(
     val points: List<CobPoint>,
     /** Height of deviation 0, 0..1. */
     val zeroY: Float,
-    /** Where each meal starts, 0..1, oldest first. Drawn as numbered lines. */
+    /** Where each meal starts, 0..1, oldest first. Drawn as lines with a number badge at the top. */
     val mealX: List<Float>,
     /** Time labels, e.g. "−2h", "−1h", "now". */
     val xTicks: List<ScaleTick>,
-    /** Deviation labels in the BG unit per 5 min, e.g. "0", "1". */
-    val deviationTicks: List<ScaleTick>
+    /** Deviation labels in the BG unit per 5 min, e.g. "0", "1". On the right. */
+    val deviationTicks: List<ScaleTick>,
+    /** Carb absorption labels in g/h, e.g. "0", "10", "20". On the left. */
+    val absorptionTicks: List<ScaleTick> = emptyList()
 )
 
 /** One 5-min point of the COB chart. */
@@ -117,11 +128,10 @@ data class CobPoint(
     val type: DeviationType = DeviationType.CSF,
     /** True when the deviation was below the min carb impact and the minimum was used. */
     val minUsed: Boolean,
-    /**
-     * Height of the carb absorption as a BG rise: max(deviation, min impact), the rise the absorbed carbs
-     * explain. Where the minimum was used it is the min carb impact. 0..1.
-     */
-    val usedDeviationY: Float
+    /** Height of the carb absorption in g/h on the left scale, 0..1. */
+    val absorptionY: Float,
+    /** Height of the BGI (the BG change the insulin explains) on the deviation scale, 0..1. */
+    val bgiY: Float = 0f
 )
 
 /** COB dialog: the active meals, the deviations and absorption since the first one, and how the rate is made. */
@@ -134,13 +144,15 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
     val gramsPerHour = stringResource(UiStrings.chip_details_grams_per_hour)
     val badgeColor = MaterialTheme.colorScheme.outlineVariant
     val chart = state.chart
-    // Off by default: the carb absorption as a BG rise, drawn over the deviation columns
-    var showUsedLine by rememberSaveable { mutableStateOf(false) }
+    // Off by default: the BGI line, on the deviation scale
+    var showBgi by rememberSaveable { mutableStateOf(false) }
 
     // The overview styles: deviations as columns standing on 0 in their type colour, the failover dots of the COB graph
     val types = remember(chart) { chart.points.map { it.type }.distinct() }
     val failoverDots = rememberCobFailoverDotsLine()
-    val usedLine = remember(cob) { LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(cob))) }
+    val absorptionLine = remember(cob) { LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(cob)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 2.dp)) }
+    val seriesColors = rememberSeriesColors()
+    val bgiLine = remember(seriesColors) { createSeriesLine(SeriesType.BGI, seriesColors) }
 
     // Without an active meal there is nothing to draw: only the lines.
     ChipDetailsDialog(title = stringResource(CoreUiStrings.cob), lines = state.lines, onDismiss = onDismiss, content = if (state.meals.isEmpty()) null else ({
@@ -166,34 +178,45 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
         }
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
             SectionHeader(
-                stringResource(UiStrings.chip_details_deviations),
+                stringResource(UiStrings.chip_details_absorption_and_deviations),
                 MaterialTheme.colorScheme.onSurfaceVariant,
-                unit = stringResource(UiStrings.chip_details_per_5_min, state.bgUnit)
+                unit = stringResource(UiStrings.chip_details_axes_units, gramsPerHour, stringResource(UiStrings.chip_details_per_5_min, state.bgUnit))
             )
             DetailsChart(
-                series = buildList {
+                // Left scale: the carb absorption, with the dots where the minimum was used
+                series = listOf(
+                    ChartSeries(chart.points.map { ChartPoint(it.x, it.absorptionY) }, absorptionLine),
+                    ChartSeries(chart.points.filter { it.minUsed }.map { ChartPoint(it.x, it.absorptionY) }, failoverDots)
+                ),
+                // Right scale: the deviations, and the BGI when switched on
+                endSeries = buildList {
                     types.forEach { type ->
                         add(ChartSeries(chart.points.map { ChartPoint(it.x, if (it.type == type) it.deviationY else chart.zeroY) }, createColumnLine(deviationColor(type))))
                     }
-                    if (showUsedLine) add(ChartSeries(chart.points.map { ChartPoint(it.x, it.usedDeviationY) }, usedLine))
-                    // On the absorption line, where the minimum was used
-                    add(ChartSeries(chart.points.filter { it.minUsed }.map { ChartPoint(it.x, it.usedDeviationY) }, failoverDots))
+                    if (showBgi) add(ChartSeries(chart.points.map { ChartPoint(it.x, it.bgiY) }, bgiLine))
                 },
                 xTicks = chart.xTicks,
-                yTicks = chart.deviationTicks,
+                yTicks = chart.absorptionTicks,
+                endTicks = chart.deviationTicks,
+                startLabelColor = cob,
                 description = stringResource(UiStrings.a11y_cob_deviations, state.minDeviation),
                 zeroY = chart.zeroY,
                 vLines = chart.mealX.mapIndexed { i, x -> ChartVLine(x, badgeColor, (i + 1).toString()) }
             )
-            FilterChip(
-                selected = showUsedLine,
-                onClick = { showUsedLine = !showUsedLine },
-                label = { Text(stringResource(UiStrings.chip_details_dev_line)) }
-            )
-            LegendRow {
-                LegendItem(stringResource(UiStrings.chip_details_min_used), failover, SwatchStyle.DOT)
-                if (showUsedLine) LegendItem(stringResource(UiStrings.chip_details_dev_line_legend), cob, SwatchStyle.LINE)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+                FilterChip(
+                    selected = showBgi,
+                    onClick = { showBgi = !showBgi },
+                    label = { Text(stringResource(UiStrings.chip_details_bgi)) }
+                )
+                LegendItem(stringResource(UiStrings.chip_details_min_used_dots), failover, SwatchStyle.DOT)
             }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
+                LegendItem(stringResource(UiStrings.chip_details_carb_absorption), cob, SwatchStyle.LINE)
+                LegendItem(stringResource(UiStrings.chip_details_deviation), MaterialTheme.colorScheme.onSurfaceVariant)
+                if (showBgi) LegendItem(stringResource(UiStrings.chip_details_bgi_legend), seriesColors.colorFor(SeriesType.BGI), SwatchStyle.LINE)
+            }
+            state.slowShare?.let { BarRow(stringResource(UiStrings.chip_details_slow_absorption), it, failover) }
         }
         if (state.hours.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
@@ -204,7 +227,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
         }
         if (state.notYet) EquationBox { EquationNote(stringResource(UiStrings.chip_details_not_absorbing_yet)) }
         else EquationBox {
-            EquationRow {
+            EquationRow(compact = true) {
                 EquationOp(Op.MAX_OPEN)
                 EquationTerm(state.deviation, stringResource(UiStrings.chip_details_deviation))
                 EquationOp(Op.COMMA)
@@ -217,7 +240,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 EquationOp(if (state.approx) Op.APPROX else Op.EQUALS)
                 EquationTerm(state.per5min, stringResource(UiStrings.chip_details_grams_per_5_min), cob, result = true)
             }
-            EquationRow {
+            EquationRow(compact = true) {
                 EquationTerm(state.per5min, stringResource(UiStrings.chip_details_grams_per_5_min), cob)
                 EquationOp(Op.TIMES)
                 EquationOp("12")

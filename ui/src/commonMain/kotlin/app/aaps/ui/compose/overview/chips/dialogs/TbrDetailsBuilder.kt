@@ -126,10 +126,12 @@ class TbrDetailsBuilder(
             else null
         } else null
         val guard = d?.minGuardBG?.let { g -> d.threshold?.let { th -> if (needed != null && g >= th) TbrGuard(source.bg(g), source.bg(th)) else null } }
+        val lowGuard = if (d?.lowGuardZeroTemp == true && rt.rate != null) lowGuard(rt, basal) else null
+        val lowTemp = if (d?.lowTempSet == true && lowGuard == null) lowTemp(rt, basal) else null
         // "Not given" only when no SMB went out in this run: an SMB gives that insulin anyway
         val notGiven = if (capped && smbGiven == null) TbrNotGiven(fraction(requested, 0.0, top), source.insulinUnits((requested - maxSafe) * 0.5)) else null
         // The reason explains every result no sum explains: other paths, no temp sent, low temp without an SMB
-        val showReason = needed == null || lowTempWithoutSmb || algorithmRate == null || cancelled
+        val showReason = (needed == null && lowGuard == null && lowTemp == null) || lowTempWithoutSmb || algorithmRate == null || cancelled
         return TbrDetailsUiState(
             lines = lines,
             profileBasal = basal?.let { bar(it) },
@@ -147,6 +149,8 @@ class TbrDetailsBuilder(
             rate = rateSum,
             smbLowTemp = smbLowTemp,
             guard = guard,
+            lowGuard = lowGuard,
+            lowTemp = lowTemp,
             basal = if (runTime == null || basal == null) null
             else basalChart(basalGraph, basal, if (tempSet) rate else null, duration, if (smbPath && requested != null) min(requested, maxSafe ?: requested) else null, runTime),
             reason = if (showReason) rt?.reason?.toString().orEmpty() else "",
@@ -188,6 +192,67 @@ class TbrDetailsBuilder(
         )
     }
 
+    /**
+     * The zero temp of low glucose suspend: BG or minGuardBG below the low limit. `( target − guard ) ÷ ISF`
+     * is the insulin to make up, and the zero temp lasts that long at the current basal (30 to 120 min).
+     */
+    internal fun lowGuard(rt: RT, currentBasal: Double?): TbrLowGuard? {
+        val d = rt.details ?: return null
+        val guard = d.minGuardBG ?: return null
+        val low = d.threshold ?: return null
+        val target = rt.targetBG ?: return null
+        val sens = d.sens ?: return null
+        val worst = d.worstCaseInsulinReq ?: return null
+        val minutes = d.zeroTempMinutes ?: return null
+        val bg = rt.bg
+        val df = source.decimalFormatter
+        // BG itself below the low limit: then that is the reason, also when the guard is above it
+        val bgBelow = bg != null && bg < low && guard >= low
+        return TbrLowGuard(
+            value = source.bg(if (bgBelow) bg else guard),
+            isBg = bgBelow,
+            low = source.bg(low),
+            target = source.bg(target),
+            guard = source.bg(guard),
+            isf = source.bg(sens),
+            worstCase = df.to2Decimal(worst),
+            basal = currentBasal?.let { df.to2Decimal(it) }.orEmpty(),
+            duration = source.rh.gs(CoreUiStrings.format_mins, minutes)
+        )
+    }
+
+    /**
+     * The low temp when eventual BG is below min BG: `2 × ( eventual − target ) ÷ ISF = needed` (negative), then
+     * `basal + 2 × needed = rate`. A rate of 0 or less is a zero temp.
+     */
+    internal fun lowTemp(rt: RT, algorithmBasal: Double?): TbrLowTemp? {
+        val d = rt.details ?: return null
+        val eventual = rt.eventualBG ?: return null
+        val target = rt.targetBG ?: return null
+        val sens = d.lowTempSens?.takeIf { it > 0.0 } ?: return null
+        val insulinReq = d.lowTempInsulinReq ?: return null
+        val requested = d.requestedRate ?: return null
+        val basal = d.algorithmBasal ?: algorithmBasal ?: return null
+        val result = rt.rate ?: return null
+        val df = source.decimalFormatter
+        val factor = d.lowTempDeltaFactor
+        val shown = 2 * minOf(0.0, (source.bgRounded(eventual) - source.bgRounded(target)) / source.bgRounded(sens)) * (factor?.let { round(it, 2) } ?: 1.0)
+        return TbrLowTemp(
+            eventual = source.bg(eventual),
+            target = source.bg(target),
+            isf = source.bg(sens),
+            deltaFactor = factor?.let { df.to2Decimal(it) },
+            insulinReq = df.to2Decimal(insulinReq),
+            approx = df.to2Decimal(shown) != df.to2Decimal(insulinReq),
+            basal = df.to2Decimal(basal),
+            rate = df.to2Decimal(requested),
+            rateApprox = df.to2Decimal(round(basal, 2) + 2 * round(insulinReq, 2)) != df.to2Decimal(requested),
+            result = df.to2Decimal(result),
+            duration = rt.duration?.let { source.rh.gs(CoreUiStrings.format_mins, it) }.orEmpty(),
+            zeroTemp = requested <= 0.0
+        )
+    }
+
     /** `min(max basal allowed, 3 × max daily basal, 4 × current basal)`, as `DetermineBasalSMB.getMaxSafeBasal`. max_basal is `getMaxBasalAllowed`. */
     internal fun maxBasalSource(p: OapsProfile, maxSafe: Double?): MaxBasalSource? {
         maxSafe ?: return null
@@ -225,19 +290,25 @@ class TbrDetailsBuilder(
         val lowMark = pu.convertToMgdlDetect(preferences.get(UnitDoubleKey.OverviewLowMark))
         val highMark = pu.convertToMgdlDetect(preferences.get(UnitDoubleKey.OverviewHighMark))
         val d = rt.details
-        // The SMB guard (minGuardBG) and the low limit it is compared with: lines in the chart
-        val guard = d?.minGuardBG
+        // The low limit is a line in the chart. The guard (minGuardBG) is not: it is often far below the
+        // curves and would squash the scale; it is shown in the guard row and the guard bar instead.
         val low = d?.threshold
-        val values = curves.values.flatten().map { it.toDouble() } + target + lowMark + highMark + listOfNotNull(guard, low)
-        val (range, ticks) = niceRange(source.bgValue(values.min()), source.bgValue(values.max()), 3)
+        // The scale fits the curves and the lines; the in-range shade is cut where it is outside
+        val values = curves.values.flatten().map { it.toDouble() } + target + listOfNotNull(low, d?.naiveEventualBG)
+        val (range, ticks) = niceRange(source.bgValue(values.min()), source.bgValue(values.max()), 4)
         fun y(mgdl: Double) = fraction(source.bgValue(mgdl), range.start, range.endInclusive)
         fun x(i: Int) = i / (length - 1f)
+        // Points of the curves themselves: the lowest and the last COB value, the last value of the others
         val markers = buildList {
-            // The min IOB marker sits on the IOB curve where that value is; the other marked values are blends, not points of one curve
-            val minIob = d?.minIOBPredBG
-            val iob = pred.IOB.orEmpty()
-            val at = if (minIob != null) iob.indexOfLast { it.toDouble() == minIob } else -1
-            if (minIob != null && at >= 0) add(PredictionMarker(ChartPoint(x(at), y(minIob)), source.bg(minIob), PredictionMarkerKind.MIN_IOB, PredictionCurve.IOB))
+            fun mark(values: List<Int>, i: Int, kind: PredictionMarkerKind, curve: PredictionCurve) =
+                add(PredictionMarker(ChartPoint(x(i), y(values[i].toDouble())), source.bg(values[i].toDouble()), kind, curve))
+            pred.COB?.takeIf { it.isNotEmpty() }?.let { cob ->
+                mark(cob, cob.indices.minBy { cob[it] }, PredictionMarkerKind.COB_LOWEST, PredictionCurve.COB)
+                mark(cob, cob.lastIndex, PredictionMarkerKind.COB_EVENTUAL, PredictionCurve.COB)
+            }
+            pred.IOB?.takeIf { it.isNotEmpty() }?.let { mark(it, it.lastIndex, PredictionMarkerKind.IOB_END, PredictionCurve.IOB) }
+            pred.ZT?.takeIf { it.isNotEmpty() }?.let { mark(it, it.lastIndex, PredictionMarkerKind.ZT_END, PredictionCurve.ZT) }
+            pred.UAM?.takeIf { it.isNotEmpty() }?.let { mark(it, it.lastIndex, PredictionMarkerKind.UAM_END, PredictionCurve.UAM) }
         }
         val naive = d?.naiveEventualBG?.let { value ->
             val bg = rt.bg
@@ -261,8 +332,6 @@ class TbrDetailsBuilder(
             lowest = d?.minPredBG?.let { source.bg(it) }.orEmpty(),
             eventual = rt.eventualBG?.let { source.bg(it) }.orEmpty(),
             naive = naive,
-            guardY = guard?.let { y(it) },
-            guard = guard?.let { source.bg(it) }.orEmpty(),
             lowY = low?.let { y(it) },
             low = low?.let { source.bg(it) }.orEmpty()
         )
@@ -277,7 +346,10 @@ class TbrDetailsBuilder(
         fun window(points: List<GraphDataPoint>, until: Long): List<GraphDataPoint> {
             // The step before the window holds its value into the window
             val before = points.lastOrNull { it.timestamp <= start }?.let { GraphDataPoint(start, it.value) }
-            return listOfNotNull(before) + points.filter { it.timestamp in (start + 1)..until }
+            val inside = listOfNotNull(before) + points.filter { it.timestamp in (start + 1)..<until }
+            // A step line ends at its last point: hold the last value to the end of the window
+            val endValue = inside.lastOrNull()?.value ?: return inside
+            return inside + GraphDataPoint(until, endValue)
         }
         val profile = window(graph.profileBasal, end)
         val delivered = window(graph.actualBasal, now)
@@ -296,7 +368,6 @@ class TbrDetailsBuilder(
             newTempDuration = if (newTemp != null && duration != null) source.rh.gs(CoreUiStrings.format_mins, duration) else "",
             noSmbY = noSmb?.let { fraction(it, 0.0, range.endInclusive) },
             noSmbRate = noSmb?.let { df.to2Decimal(it) }.orEmpty(),
-            profileRate = df.to2Decimal(profileRate),
             xTicks = source.timeTicks(start, end, now, 1),
             yTicks = source.valueTicks(ticks, 0.0, range.endInclusive) { df.to1Decimal(it) }
         )

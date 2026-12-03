@@ -2,6 +2,7 @@ package app.aaps.ui.compose.main
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -24,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.ui.compose.overview.chips.dialogs.DialogLineText
+import app.aaps.ui.compose.overview.chips.dialogs.SoftDivider
 import app.aaps.ui.compose.overview.chips.dialogs.SmbDetailsSection
 import app.aaps.ui.compose.overview.chips.dialogs.SmbDetailsUiState
 
@@ -64,7 +66,11 @@ fun SmbInfoDialog(
                             textAlign = TextAlign.Center
                         )
                     }
-                    details?.lines?.forEach { DialogLineText(it) }
+                    // A quiet line between the SMB settings text and this loop run
+                    details?.lines?.takeIf { it.isNotEmpty() }?.let { lines ->
+                        SoftDivider(Modifier.padding(vertical = AapsSpacing.small))
+                        lines.forEach { DialogLineText(it) }
+                    }
                 }
                 if (info.canChangeUseSmb) {
                     // The preference rows read their theme from here; the overview does not provide it.

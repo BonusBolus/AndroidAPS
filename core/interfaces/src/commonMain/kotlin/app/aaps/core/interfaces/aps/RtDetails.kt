@@ -66,6 +66,35 @@ data class RtDetails(
     var requestedRate: Double? = null,
     var tempBasalPath: TempBasalPath? = null,
 
+    // The parts of minGuardBG. Null when that prediction was not made (its lowest value stayed 999).
+    /** Lowest BG of the COB, UAM, IOB and ZT predictions, without the wait of minPredBG. */
+    var minCOBGuardBG: Double? = null,
+    var minUAMGuardBG: Double? = null,
+    var minIOBGuardBG: Double? = null,
+    var minZTGuardBG: Double? = null,
+    /** Which lowest values minGuardBG is made of: COB and UAM (blended), COB, UAM, or neither (IOB). */
+    var guardUsesCob: Boolean? = null,
+    var guardUsesUam: Boolean? = null,
+    /** COB ÷ carbs, the share of the COB part when COB and UAM are blended, 0..1. */
+    var guardCarbsFraction: Double? = null,
+
+    // The temp basal paths that lower the basal. Booleans, not more TempBasalPath values, so an older
+    // client that does not know them still reads the device status.
+    /** True when BG or minGuardBG below the low threshold set a zero temp (low glucose suspend). */
+    var lowGuardZeroTemp: Boolean? = null,
+    /** (target − minGuardBG) ÷ sens of that zero temp, or (target − naive eventual BG) ÷ sens of the low temp, in U. */
+    var worstCaseInsulinReq: Double? = null,
+    /** The minutes of the zero temp of those two paths. */
+    var zeroTempMinutes: Int? = null,
+    /** True when eventual BG below min BG set a low temp: rate = basal + 2 × insulinReq ([requestedRate]). */
+    var lowTempSet: Boolean? = null,
+    /** insulinReq of that low temp in U: 2 × min(0, (eventual BG − target) ÷ sens), times [lowTempDeltaFactor]. */
+    var lowTempInsulinReq: Double? = null,
+    /** The sens of that low temp (future_sens with dynamic ISF). */
+    var lowTempSens: Double? = null,
+    /** minDelta ÷ expectedDelta when BG falls only a little and insulinReq was made smaller by it. Null otherwise. */
+    var lowTempDeltaFactor: Double? = null,
+
     // SMB (DetermineBasalSMB)
     /** max_iob of this run in U. */
     var maxIob: Double? = null,

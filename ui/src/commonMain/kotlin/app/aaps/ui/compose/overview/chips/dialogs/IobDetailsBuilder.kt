@@ -47,23 +47,20 @@ class IobDetailsBuilder(
     }
 
     /**
-     * The bar of now. Positive basal IOB is stacked after the bolus; negative basal IOB goes left of 0, and
-     * the total is marked. The bar always keeps a part left of 0, so the 0 mark is always inside it.
+     * The bars of now on one scale, as steps: bolus from 0, basal from where the bolus ends (to the left when it is
+     * negative), and the total from 0. So the bars show the sum, also when basal IOB is negative.
      */
     internal fun nowBar(bolus: Double, basal: Double): IobNowBar {
-        val high = max(max(bolus, 0.0) + max(basal, 0.0), 0.0).let { if (it <= 0.0) 1.0 else it }
-        val low = min(min(0.0, min(bolus, 0.0) + min(basal, 0.0)), -high * NEGATIVE_SHARE)
-        return if (basal >= 0.0) IobNowBar(
+        val total = bolus + basal
+        val values = listOf(0.0, bolus, total)
+        val span = (values.max() - values.min()).let { if (it <= 0.0) 1.0 else it }
+        val low = values.min() - span * MARGIN
+        val high = values.max() + span * MARGIN
+        return IobNowBar(
             zero = fraction(0.0, low, high),
             bolusEnd = fraction(bolus, low, high),
-            basalStart = fraction(bolus, low, high),
-            basalEnd = fraction(bolus + basal, low, high)
-        ) else IobNowBar(
-            zero = fraction(0.0, low, high),
-            bolusEnd = fraction(bolus, low, high),
-            basalStart = fraction(0.0, low, high),
-            basalEnd = fraction(basal, low, high),
-            total = fraction(bolus + basal, low, high)
+            basalEnd = fraction(total, low, high),
+            total = fraction(total, low, high)
         )
     }
 
@@ -75,20 +72,20 @@ class IobDetailsBuilder(
         val bolusValues = array.map { it.iob - it.basaliob }
         val basalValues = array.map { it.basaliob }
         val totals = array.map { it.iob }
-        val (range, ticks) = niceRange(
-            min(0.0, minOf(totals.min(), bolusValues.min(), basalValues.min())),
-            max(totals.max(), bolusValues.max()).coerceAtLeast(0.1),
-            2
-        )
+        // Positive parts stacked above 0, negative parts below 0
+        val tops = array.indices.map { max(bolusValues[it], 0.0) + max(basalValues[it], 0.0) }
+        val bottoms = array.indices.map { min(bolusValues[it], 0.0) + min(basalValues[it], 0.0) }
+        val (range, ticks) = niceRange(min(0.0, bottoms.min()), max(tops.max(), 0.1), 3)
         val lo = range.start
         val hi = range.endInclusive
         return IobCurve(
             points = array.indices.map { i ->
                 IobCurvePoint(
                     x = fraction(array[i].time.toDouble(), start.toDouble(), end.toDouble()),
-                    bolusY = fraction(bolusValues[i], lo, hi),
+                    bolusY = fraction(max(bolusValues[i], 0.0), lo, hi),
                     totalY = fraction(totals[i], lo, hi),
-                    negativeBasalY = fraction(min(basalValues[i], 0.0), lo, hi)
+                    negativeBasalY = fraction(bottoms[i], lo, hi),
+                    positiveTopY = fraction(tops[i], lo, hi)
                 )
             },
             zeroY = fraction(0.0, lo, hi),
@@ -99,7 +96,7 @@ class IobDetailsBuilder(
 
     companion object {
 
-        /** Share of the bar left of 0 when no IOB is negative. */
-        private const val NEGATIVE_SHARE = 0.2
+        /** Room at both ends of the bars, as a share of their span. */
+        private const val MARGIN = 0.08
     }
 }

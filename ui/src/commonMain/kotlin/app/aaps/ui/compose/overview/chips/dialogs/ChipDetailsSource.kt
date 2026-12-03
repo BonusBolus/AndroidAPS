@@ -175,15 +175,24 @@ class ChipDetailsSource(
             }
         }
 
-        /** A range around [low]..[high] that starts and ends on a nice step, and its ticks. */
+        /**
+         * A range that fits [low]..[high] with a small margin, so the data fills the chart, and its ticks on
+         * nice steps inside it. An end at 0 stays at 0 (areas and bars stand on it).
+         */
         fun niceRange(low: Double, high: Double, count: Int = 3): Pair<ClosedFloatingPointRange<Double>, List<Double>> {
-            val span = if (abs(high - low) < 1e-9) maxOf(abs(high), 1.0) else high - low
+            val flat = abs(high - low) < 1e-9
+            val span = if (flat) maxOf(abs(high), 1.0) else high - low
             val step = niceStep(span, count)
-            val start = floor(low / step) * step
-            val end = ceil(high / step) * step
-            val ticks = generateSequence(start) { it + step }.takeWhile { it <= end + step / 2 }.toList()
+            val pad = span * FIT_MARGIN
+            val start = if (low == 0.0) 0.0 else if (flat) low - span / 2 else low - pad
+            val end = if (high == 0.0 && !flat) 0.0 else if (flat) high + span / 2 else high + pad
+            val first = ceil(start / step - 1e-9) * step + 0.0 // + 0.0 turns -0.0 into 0.0, so no "-0" label
+            val ticks = generateSequence(first) { it + step }.takeWhile { it <= end + 1e-9 }.toList()
             return (start..(if (end > start) end else start + step)) to ticks
         }
+
+        /** The margin of [niceRange] at a free end, as a share of the span. */
+        private const val FIT_MARGIN = 0.06
     }
 }
 

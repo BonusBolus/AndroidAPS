@@ -34,11 +34,16 @@ class ChipDetailsDialogsTest {
     @Test
     fun `autosens dialog shows the bars and the sum`() {
         compose.setAapsContent(AapsScreenFixture()) { AutosensDetailsDialog(ChipDetailsSamples.autosens, onDismiss = {}) }
-        assertShown("Autosens in algorithm: 115%", "Autosens 100%", "Median 8 h", "1.05", "0.70–1.20", "38.2 U", "25.6 U", "268 g", "180 g", "×1.49", "1.29", "1.15", "Carbs × 60%")
+        assertShown("Autosens 100%", "Median 8 h", "1.05")
+        // How the ratio comes from the TDD opens on a tap on "Autosens in algorithm"
+        compose.onAllNodesWithText("38.2 U").assertCountEquals(0)
+        compose.onNodeWithText("Autosens in algorithm 1.15").performClick()
+        assertShown("38.2 U", "25.6 U", "268 g", "180 g", "×1.49", "1.29", "1.15", "Carbs × 60%")
+        compose.onNodeWithContentDescription("Autosens range from 0.70 to 1.20. Ratio in the algorithm: 1.15").assertExists()
+        compose.onAllNodesWithText("OK").onLast().performClick()
         // One description for both period charts
         compose.onAllNodesWithContentDescription("Deviations of the last 8 hours, median 0.02; of the last 24 hours, median 0.00").assertCountEquals(2)
         compose.onNodeWithContentDescription("Last 24 hours. Autosens now 1.00, algorithm ratio now 1.15").assertExists()
-        compose.onNodeWithContentDescription("Autosens range from 0.70 to 1.20. Ratio in the algorithm: 1.15").assertExists()
     }
 
     @Test
@@ -112,7 +117,7 @@ class ChipDetailsDialogsTest {
     @Test
     fun `a prediction name opens its explanation and OK closes it`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
-        compose.onNodeWithText("ZT").performScrollTo().performClick()
+        compose.onNodeWithText("ZT end", substring = true).performScrollTo().performClick()
         assertShown("ZT line (zero temp)", "Not part of the SMB guard. Below the low limit it pulls the UAM part down.")
         compose.onAllNodesWithText("OK").onLast().performClick()
         compose.onAllNodesWithText("ZT line (zero temp)").assertCountEquals(0)
@@ -121,7 +126,7 @@ class ChipDetailsDialogsTest {
     @Test
     fun `the naive popup shows how the naive eventual BG is made`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
-        compose.onAllNodesWithText("Naive").onFirst().performScrollTo().performClick()
+        compose.onNodeWithText("naive ", substring = true).performScrollTo().performClick()
         assertShown("Naive eventual BG", "BG − IOB × ISF: where BG ends from the insulin on board alone.", "Includes", "Insulin on board", "Entered carbs", "6.7", "0.92", "≈")
     }
 
@@ -140,11 +145,11 @@ class ChipDetailsDialogsTest {
     }
 
     @Test
-    fun `the dev line toggle adds its legend entry`() {
+    fun `the BGI toggle adds its legend entry`() {
         compose.setAapsContent(AapsScreenFixture()) { CobDetailsDialog(ChipDetailsSamples.cob, onDismiss = {}) }
-        compose.onAllNodesWithText("Carb absorption as BG rise").assertCountEquals(0)
-        compose.onNodeWithText("Dev line").performScrollTo().performClick()
-        assertShown("Carb absorption as BG rise")
+        compose.onAllNodesWithText("BGI (expected BG change from insulin)").assertCountEquals(0)
+        compose.onNodeWithText("BGI").performScrollTo().performClick()
+        assertShown("BGI (expected BG change from insulin)")
     }
 
     @Test

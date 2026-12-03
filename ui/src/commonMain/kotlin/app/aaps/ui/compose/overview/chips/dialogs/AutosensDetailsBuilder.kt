@@ -149,7 +149,28 @@ class AutosensDetailsBuilder(
             // Less than 24 h of data uses only a part of the ratio (fillResult)
             approx = df.to2Decimal(limited) != ratioText || (result.dataFactor ?: 1.0) != 1.0,
             isfIsAverage = isfIsAverage,
-            dataNote = result.dataFactor?.takeIf { it < 1.0 }?.let { source.rh.gs(UiStrings.chip_details_too_little_data, (it * 100).roundToInt()) }.orEmpty()
+            dataNote = result.dataFactor?.takeIf { it < 1.0 }?.let { source.rh.gs(UiStrings.chip_details_too_little_data, (it * 100).roundToInt()) }.orEmpty(),
+            limits = limits(ratio8h, ratio24h, result.ratio)
+        )
+    }
+
+    /** `min( 8 h , 24 h )` held to autosens min..max, on one ratio scale. */
+    private fun limits(ratio8h: Double, ratio24h: Double, result: Double): AutosensLimits {
+        val df = source.decimalFormatter
+        val (lo, hi) = ratioRange(listOf(ratio8h, ratio24h, result, autosensMin, autosensMax))
+        return AutosensLimits(
+            ratio8h = fraction(ratio8h, lo, hi),
+            ratio24h = fraction(ratio24h, lo, hi),
+            result = fraction(result, lo, hi),
+            bandStart = fraction(autosensMin, lo, hi),
+            bandEnd = fraction(autosensMax, lo, hi),
+            one = fraction(1.0, lo, hi),
+            ratio8hLabel = df.to2Decimal(ratio8h),
+            ratio24hLabel = df.to2Decimal(ratio24h),
+            resultLabel = df.to2Decimal(result),
+            minLabel = df.to2Decimal(autosensMin),
+            maxLabel = df.to2Decimal(autosensMax),
+            oneLabel = df.to2Decimal(1.0)
         )
     }
 
@@ -174,11 +195,19 @@ class AutosensDetailsBuilder(
                 medianY = fraction(source.bgValue(median ?: 0.0), lo, hi)
             )
         }
+        val format: (Double) -> String = { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }
         return DeviationStrips(
             period8h = columns(values8h, result.median8h),
             period24h = columns(values24h, result.median24h),
             zeroY = zeroY,
-            yTicks = source.valueTicks(ticks, lo, hi) { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }
+            yTicks = source.valueTicks(ticks, lo, hi, format),
+            // The same values as dots on one line per period: x is the deviation
+            dots8h = values8h.map { fraction(it, lo, hi) },
+            dots24h = values24h.map { fraction(it, lo, hi) },
+            median8hX = fraction(source.bgValue(result.median8h ?: 0.0), lo, hi),
+            median24hX = fraction(source.bgValue(result.median24h ?: 0.0), lo, hi),
+            zeroX = zeroY,
+            xTicks = source.valueTicks(ticks, lo, hi, format)
         )
     }
 
@@ -204,8 +233,7 @@ class AutosensDetailsBuilder(
         val carbsLargest = max(carbs24h, carbs7d).takeIf { it > 0.0 } ?: 1.0
         fun units(u: Double) = rh.gs(CoreUiStrings.value_with_unit, df.to1Decimal(u), rh.gs(CoreUiStrings.insulin_unit_shortname))
         fun grams(g: Double) = rh.gs(InterfacesStrings.format_carbs, g.roundToInt())
-        val low = min(min(algorithmRatio, 1.0), tddRatio) - SCALE_MARGIN
-        val high = max(max(algorithmRatio, 1.0), tddRatio) + SCALE_MARGIN
+        val (low, high) = ratioRange(listOf(algorithmRatio, tddRatio))
         // No band: the dynamic ISF ratio is not held to the autosens min and max
         val scale = RatioScale(
             bandStart = null,
@@ -256,9 +284,18 @@ class AutosensDetailsBuilder(
         )
     }
 
+    /** A ratio scale of 0.70 to 1.20, wider only when a value is outside it. */
+    private fun ratioRange(values: List<Double>): Pair<Double, Double> {
+        val lo = min(SCALE_LOW, values.min() - SCALE_MARGIN)
+        val hi = max(SCALE_HIGH, values.max() + SCALE_MARGIN)
+        return (if (values.min() < SCALE_LOW) lo else SCALE_LOW) to (if (values.max() > SCALE_HIGH) hi else SCALE_HIGH)
+    }
+
     companion object {
 
-        private const val SCALE_MARGIN = 0.1
+        private const val SCALE_MARGIN = 0.05
+        private const val SCALE_LOW = 0.7
+        private const val SCALE_HIGH = 1.2
 
         /** The sensResult the APS plugins write when autosens is off. */
         private const val AUTOSENS_DISABLED = "autosens disabled"

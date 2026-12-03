@@ -2,6 +2,8 @@ package app.aaps.ui.compose.overview.chips.dialogs
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -27,6 +29,9 @@ private const val FLOOR_ALPHA = 0.3f
 
 /** Alpha of the profile target line in the 24 h chart. */
 private const val PROFILE_ALPHA = 0.6f
+
+/** How far under the track the lowest-target label sits: under the profile target label. */
+private val FLOOR_LABEL_OFFSET = 14.dp
 
 /** What the target dialog shows. All values are display-ready. */
 @Immutable
@@ -123,8 +128,9 @@ private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
             // The same number twice is shown once.
             text.draw(this, adjustment.algorithmTarget, to)
             if (adjustment.profileTarget != adjustment.algorithmTarget) text.draw(this, adjustment.profileTarget, from, below = true, color = target)
+            // The lowest possible target under its line, one row lower than the profile target so they do not meet
+            text.draw(this, floorLabel, Offset(floorX, rect.bottom + FLOOR_LABEL_OFFSET.toPx()), below = true, color = floor, fontWeight = FontWeight.Normal)
         }
-        LegendRow { LegendItem(floorLabel, floor, SwatchStyle.DASHED_LINE) }
     }
     EquationBox {
         EquationRow {
@@ -159,14 +165,12 @@ private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
                 yTicks = history.yTicks,
                 description = stringResource(UiStrings.a11y_target_history, adjustment.profileTarget, adjustment.algorithmTarget, adjustment.floorTarget),
                 hLines = listOf(ChartHLine(history.floorY, floor)),
-                marks = listOfNotNull(
-                    ChartMark(ChartPoint(0.9f, history.floorY), floor, text = floorLabel, below = true, size = 0.dp),
-                    history.algorithm.lastOrNull()?.let { ChartMark(it, algorithmColor, text = adjustment.algorithmTarget, below = true) }
-                )
+                marks = listOfNotNull(history.algorithm.lastOrNull()?.let { ChartMark(it, algorithmColor, text = adjustment.algorithmTarget, below = true) })
             )
-            LegendRow {
-                LegendItem(stringResource(UiStrings.chip_details_target_before), beforeColor, SwatchStyle.LINE)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
+                LegendItem(stringResource(UiStrings.chip_details_profile_target), beforeColor, SwatchStyle.LINE)
                 LegendItem(stringResource(UiStrings.chip_details_algorithm_target), algorithmColor, SwatchStyle.DASHED_LINE)
+                LegendItem(floorLabel, floor, SwatchStyle.DASHED_LINE)
             }
         }
     }

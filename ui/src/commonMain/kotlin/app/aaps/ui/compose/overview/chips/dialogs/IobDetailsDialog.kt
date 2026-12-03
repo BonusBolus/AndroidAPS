@@ -56,12 +56,11 @@ data class IobDetailsUiState(
 )
 
 /**
- * The "now" bar: bolus from [zero] to [bolusEnd], basal from [basalStart] to [basalEnd]. All 0..1 of the bar
- * width. Positive basal IOB follows the bolus ([basalStart] = [bolusEnd]). Negative basal IOB goes from 0 to
- * the left ([basalStart] = [zero]); then [total] marks bolus + basal. The bar always has a part left of 0.
+ * The three bars of now on one scale, all 0..1 of the bar width: bolus from [zero] to [bolusEnd], basal from
+ * [bolusEnd] to [basalEnd] (to the left when basal IOB is negative), and IOB from [zero] to [total].
  */
 @Immutable
-data class IobNowBar(val zero: Float, val bolusEnd: Float, val basalStart: Float, val basalEnd: Float, val total: Float? = null)
+data class IobNowBar(val zero: Float, val bolusEnd: Float, val basalEnd: Float, val total: Float)
 
 /** IOB of the next hours. All values are fractions of the plot. */
 @Immutable
@@ -77,11 +76,11 @@ data class IobCurve(
 )
 
 /**
- * One time of the IOB curve, all 0..1: the bolus part, the total, and the basal part where it is negative
- * ([IobCurve.zeroY] where it is not).
+ * One time of the IOB curve, all 0..1: the positive parts stacked above 0 (bolus, then positive basal up to
+ * [positiveTopY]), the negative parts below 0 down to [negativeBasalY] ([IobCurve.zeroY] when none), and the total.
  */
 @Immutable
-data class IobCurvePoint(val x: Float, val bolusY: Float, val totalY: Float, val negativeBasalY: Float)
+data class IobCurvePoint(val x: Float, val bolusY: Float, val totalY: Float, val negativeBasalY: Float, val positiveTopY: Float = bolusY)
 
 /** IOB dialog: bolus and basal IOB now and in the next hours. */
 @Composable
@@ -96,27 +95,19 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
             SectionHeader(stringResource(UiStrings.chip_details_now), bolusColor, value = state.totalText)
             val zeroColor = MaterialTheme.colorScheme.onSurfaceVariant
             val nowDescription = stringResource(UiStrings.a11y_iob_now, state.bolus, state.basal, state.total)
-            BarTrack(
-                segments = listOf(
-                    TrackSegment(state.now.zero, state.now.bolusEnd, bolusColor),
-                    TrackSegment(state.now.basalStart, state.now.basalEnd, basalColor)
-                ),
-                markerFraction = state.now.zero,
-                markerColor = zeroColor,
-                moreMarkers = listOfNotNull(state.now.total?.let { BarMarker(it, totalColor, dashed = false) }),
-                modifier = Modifier.semantics { contentDescription = nowDescription }
-            )
-            LegendRow(note = stringResource(UiStrings.chip_details_zero_mark)) {
-                LegendItem(bolusLabel, bolusColor)
-                LegendItem(basalLabel, basalColor)
-                if (state.now.total != null) LegendItem(stringResource(CoreUiStrings.iob), totalColor, SwatchStyle.LINE)
+            val now = state.now
+            // Steps of the sum on one scale: bolus from 0, basal on from there (left when negative), IOB from 0
+            Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small), modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = nowDescription }) {
+                BarRow(bolusLabel, state.bolus, listOf(TrackSegment(now.zero, now.bolusEnd, bolusColor)), markerFraction = now.zero, markerColor = zeroColor)
+                BarRow(basalLabel, state.basal, listOf(TrackSegment(now.bolusEnd, now.basalEnd, basalColor)), markerFraction = now.zero, markerColor = zeroColor)
+                BarRow(stringResource(CoreUiStrings.iob), state.total, listOf(TrackSegment(now.zero, now.total, totalColor)), markerFraction = now.zero, markerColor = zeroColor, valueBold = true)
             }
+            LegendRow(note = stringResource(UiStrings.chip_details_zero_mark)) {}
         }
         state.curve?.let { curve -> Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
             SectionHeader(stringResource(UiStrings.chip_details_next_hours), bolusColor, unit = stringResource(CoreUiStrings.insulin_unit_shortname))
-            // Areas standing on 0, as the overview IOB graph: the total in the basal shade with the bolus part
-            // over it, so positive basal IOB is the band above the bolus. Negative basal IOB is its own area
-            // below 0. The total line is drawn last, on top of everything.
+            // Areas standing on 0, as the overview IOB graph: the positive parts stacked above 0 (positive basal
+            // IOB is the band above the bolus), negative basal IOB below 0. The total line is drawn last, on top.
             val totalArea = remember(basalColor) { areaLine(basalColor) }
             val bolusArea = remember(bolusColor) { areaLine(bolusColor.copy(alpha = AREA_ALPHA)) }
             val totalLine = remember(totalColor) {
@@ -124,7 +115,7 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
             }
             DetailsChart(
                 series = buildList {
-                    add(ChartSeries(curve.points.map { ChartPoint(it.x, it.totalY) }, totalArea))
+                    add(ChartSeries(curve.points.map { ChartPoint(it.x, it.positiveTopY) }, totalArea))
                     add(ChartSeries(curve.points.map { ChartPoint(it.x, it.bolusY) }, bolusArea))
                     if (curve.points.any { it.negativeBasalY < curve.zeroY }) add(ChartSeries(curve.points.map { ChartPoint(it.x, it.negativeBasalY) }, totalArea))
                     add(ChartSeries(curve.points.map { ChartPoint(it.x, it.totalY) }, totalLine))

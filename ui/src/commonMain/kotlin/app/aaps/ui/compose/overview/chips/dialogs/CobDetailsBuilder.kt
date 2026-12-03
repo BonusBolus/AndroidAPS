@@ -94,11 +94,15 @@ class CobDetailsBuilder(
         val start = points.first().time.toDouble()
         val end = points.last().time.toDouble()
         val minImpact = last.usedMinCarbsImpact
-        // ci = max(deviation, min impact) for every 5 min of a meal; with a min impact of 0 that is max(deviation, 0)
-        fun used(d: AutosensData) = max(d.deviation, d.usedMinCarbsImpact)
-        val devValues = points.map { source.bgValue(it.deviation) } + points.map { source.bgValue(used(it)) } + 0.0
-        val (devRange, devTicks) = niceRange(devValues.min(), devValues.max(), 2)
+        // Right scale: deviation and BGI per 5 min, in the BG unit
+        val devValues = points.map { source.bgValue(it.deviation) } + points.map { source.bgValue(it.bgi) } + 0.0
+        val (devRange, devTicks) = niceRange(devValues.min(), devValues.max(), 3)
         fun devY(mgdl: Double) = fraction(source.bgValue(mgdl), devRange.start, devRange.endInclusive)
+        val zeroY = devY(0.0)
+        // Left scale: carb absorption in g/h, from the same 0 height up to the top
+        val rates = points.map { it.this5MinAbsorption * 12 }
+        val (absRange, absTicks) = niceRange(0.0, rates.max().coerceAtLeast(1.0), 3)
+        fun absY(rate: Double) = zeroY + (1f - zeroY) * fraction(rate, 0.0, absRange.endInclusive)
         val largest = meals.maxOf { it.carbs + it.future }.takeIf { it > 0.0 } ?: 1.0
         val format: (Double) -> String = { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }
         val chart = CobChart(
@@ -108,14 +112,18 @@ class CobDetailsBuilder(
                     deviationY = devY(it.deviation),
                     type = deviationType(it),
                     minUsed = it.failOverToMinAbsorptionRate,
-                    usedDeviationY = devY(used(it))
+                    absorptionY = absY(it.this5MinAbsorption * 12),
+                    bgiY = devY(it.bgi)
                 )
             },
-            zeroY = devY(0.0),
+            zeroY = zeroY,
             mealX = meals.map { fraction(it.time.toDouble(), start, end) },
             xTicks = source.timeTicks(points.first().time, points.last().time, if (stale) now else points.last().time, 1),
-            deviationTicks = source.valueTicks(devTicks, devRange.start, devRange.endInclusive, format)
+            deviationTicks = source.valueTicks(devTicks, devRange.start, devRange.endInclusive, format),
+            absorptionTicks = absTicks.filter { it >= 0.0 }.map { ScaleTick(absY(it), df.to0Decimal(it)) }
         )
+        val slowCount = points.count { it.failOverToMinAbsorptionRate }
+        val slowShare = slowCount.toDouble() / points.size
         val per5min = df.to1Decimal(last.this5MinAbsorption)
         val rate = df.to0Decimal(rateNow)
         val shownPer5 = max(source.deviationRounded(last.deviation), source.deviationRounded(minImpact)) * round(ic, 1) / source.bgRounded(last.sens)
@@ -134,6 +142,7 @@ class CobDetailsBuilder(
             bgUnit = source.bgUnit,
             chart = chart,
             hours = hours(points),
+            slowShare = BarValue(rh.gs(CoreUiStrings.units_format_percent, (slowShare * 100).roundToInt()), slowShare.toFloat()),
             deviation = source.deviation(last.deviation),
             minDeviation = source.deviation(minImpact),
             ic = df.to1Decimal(ic),
@@ -225,7 +234,7 @@ class CobDetailsBuilder(
         cob = cobText,
         meals = emptyList(),
         bgUnit = source.bgUnit,
-        chart = CobChart(emptyList(), 0f, emptyList(), emptyList(), emptyList()),
+        chart = CobChart(emptyList(), 0f, emptyList(), emptyList(), emptyList(), emptyList()),
         deviation = "",
         minDeviation = "",
         ic = "",

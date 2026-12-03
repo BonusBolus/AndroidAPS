@@ -76,7 +76,10 @@ class SmbDetailsBuilder(
                 smbEnd = fraction(max(iob, 0.0) + smb, 0.0, top),
                 maxIob = fraction(maxIob, 0.0, top),
                 room = rh.gs(UiStrings.chip_details_room, source.insulinUnits(maxIob - iob)),
-                description = rh.gs(UiStrings.a11y_smb_iob_room, source.insulinUnits(iob), source.insulinUnits(smb), source.insulinUnits(maxIob))
+                description = rh.gs(UiStrings.a11y_smb_iob_room, source.insulinUnits(iob), source.insulinUnits(smb), source.insulinUnits(maxIob)),
+                iob = rh.gs(UiStrings.chip_details_iob_part, source.insulinUnits(iob)),
+                smb = if (given != null) rh.gs(UiStrings.chip_details_smb_part, source.insulinUnits(given)) else "",
+                max = rh.gs(UiStrings.chip_details_max, source.insulinUnits(maxIob))
             )
         } else null
         val tempRate = run?.tempRate
@@ -88,6 +91,7 @@ class SmbDetailsBuilder(
             lines = lines,
             prediction = rt?.let { tbrDetailsBuilder.prediction(it, run.time) },
             guard = guard,
+            guardBar = d?.let { guardBar(it) },
             notes = notes,
             needed = if (rt != null && smbRan) tbrDetailsBuilder.needed(rt) else null,
             chain = chain,
@@ -109,12 +113,21 @@ class SmbDetailsBuilder(
         val df = source.decimalFormatter
         val half = insulinReq / 2
         val steps = (smb / step).roundToInt()
+        // One scale for the four bars, a little above the largest
+        val top = maxOf(insulinReq, maxBolus, smb).coerceAtLeast(step) * BAR_HEADROOM
         return SmbChain(
+            neededFraction = fraction(insulinReq, 0.0, top),
+            halfFraction = fraction(half, 0.0, top),
+            maxFraction = fraction(maxBolus, 0.0, top),
+            limitedFraction = fraction(limited, 0.0, top),
+            stepFraction = fraction(step, 0.0, top),
+            stepCount = steps,
             needed = df.to2Decimal(insulinReq),
             half = df.to2Decimal(half),
             maxSmb = df.to2Decimal(maxBolus),
             limited = df.to2Decimal(limited),
             cut = half > maxBolus,
+            cutAmount = if (half > maxBolus) df.to2Decimal(half - maxBolus) else "",
             steps = steps.toString(),
             step = df.to2Decimal(step),
             smb = df.to2Decimal(smb),
@@ -131,8 +144,18 @@ class SmbDetailsBuilder(
         val start = now - T.hours(1).msecs()
         val (range, ticks) = niceRange(0.0, smbs.maxOf { it.second }, 2)
         val df = source.decimalFormatter
+        // Thin columns: each SMB holds its height for a short time, 0 between them (a step line on 0)
+        val columns = buildList {
+            add(ChartPoint(0f, 0f))
+            smbs.sortedBy { it.first }.forEach { (t, u) ->
+                val x = fraction(t.toDouble(), start.toDouble(), now.toDouble())
+                add(ChartPoint((x - COLUMN_WIDTH / 2).coerceAtLeast(0f), fraction(u, 0.0, range.endInclusive)))
+                add(ChartPoint((x + COLUMN_WIDTH / 2).coerceAtMost(1f), 0f))
+            }
+            add(ChartPoint(1f, 0f))
+        }.sortedBy { it.x }
         return SmbTimeline(
-            points = smbs.map { (t, u) -> ChartPoint(fraction(t.toDouble(), start.toDouble(), now.toDouble()), fraction(u, 0.0, range.endInclusive)) },
+            points = columns,
             xTicks = source.timeTicks(start, now, now, 1),
             yTicks = source.valueTicks(ticks, 0.0, range.endInclusive) { df.to1Decimal(it) },
             description = source.rh.gs(UiStrings.a11y_smb_timeline, smbs.size)
@@ -142,5 +165,52 @@ class SmbDetailsBuilder(
     companion object {
 
         private const val BAR_HEADROOM = 1.1
+
+        /** Width of one SMB column of the last hour, as a share of the hour (about 1 min). */
+        private const val COLUMN_WIDTH = 0.016f
     }
+
+    /**
+     * The lowest values of the predictions on one line, and what minGuardBG is made of, as `DetermineBasalSMB`
+     * blends it. Null when the run did not store them.
+     */
+    internal fun guardBar(d: RtDetails): SmbGuardBar? {
+        val guard = d.minGuardBG ?: return null
+        val low = d.threshold ?: return null
+        val usesCob = d.guardUsesCob ?: return null
+        val usesUam = d.guardUsesUam ?: return null
+        val rh = source.rh
+        val points = buildList {
+            d.minZTGuardBG?.let { add(GuardBarPoint(it, PredictionCurve.ZT, partOfGuard = false)) }
+            d.minIOBGuardBG?.takeIf { !usesCob && !usesUam }?.let { add(GuardBarPoint(it, PredictionCurve.IOB, partOfGuard = true)) }
+            d.minUAMGuardBG?.takeIf { usesUam }?.let { add(GuardBarPoint(it, PredictionCurve.UAM, partOfGuard = true)) }
+            d.minCOBGuardBG?.takeIf { usesCob }?.let { add(GuardBarPoint(it, PredictionCurve.COB, partOfGuard = true)) }
+        }
+        val values = points.map { it.mgdl } + guard + low
+        val lo = values.min()
+        val hi = values.max()
+        val margin = ((hi - lo) * 0.1).coerceAtLeast(5.0)
+        fun at(mgdl: Double) = fraction(mgdl, lo - margin, hi + margin)
+        val fractionCob = d.guardCarbsFraction
+        fun percent(v: Double) = rh.gs(CoreUiStrings.units_format_percent, (v * 100).roundToInt())
+        val mix = when {
+            usesCob && usesUam && fractionCob != null ->
+                rh.gs(UiStrings.chip_details_guard_mix, percent(fractionCob), percent(1 - fractionCob), percent(fractionCob))
+            usesCob                                    -> rh.gs(UiStrings.chip_details_guard_is_cob)
+            usesUam                                    -> rh.gs(UiStrings.chip_details_guard_is_uam)
+            else                                       -> rh.gs(UiStrings.chip_details_guard_is_iob)
+        }
+        return SmbGuardBar(
+            points = points.map { GuardBarMark(at(it.mgdl), source.bg(it.mgdl), it.curve, it.partOfGuard) },
+            lowFraction = at(low),
+            low = source.bg(low),
+            guardFraction = at(guard),
+            guard = source.bg(guard),
+            allowed = guard >= low,
+            mix = mix,
+            ztNote = if (d.minZTGuardBG != null) rh.gs(UiStrings.chip_details_zt_not_guard) else ""
+        )
+    }
+
+    private data class GuardBarPoint(val mgdl: Double, val curve: PredictionCurve, val partOfGuard: Boolean)
 }
