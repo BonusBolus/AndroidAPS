@@ -10,7 +10,7 @@ internal fun NameIconStepPreview() {
     MaterialTheme {
         NameIconStep(
             state = previewState,
-            onSetName = {}, onSetIcon = {},
+            onSetName = {}, onSetIcon = {}, onSetColor = {}, onSetOpacity = {},
             onBack = {}, onFinish = {}
         )
     }

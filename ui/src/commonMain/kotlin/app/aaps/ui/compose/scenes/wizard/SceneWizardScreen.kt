@@ -128,6 +128,8 @@ fun SceneWizardScreen(
                     SceneWizardViewModel.STEP_NAME_ICON -> NameIconStep(
                         state = state, onSetName = viewModel::setName,
                         onSetIcon = viewModel::setIcon,
+                        onSetColor = viewModel::setColor,
+                        onSetOpacity = viewModel::setOpacity,
                         onBack = onBack,
                         onFinish = {
                             focusManager.clearFocus()

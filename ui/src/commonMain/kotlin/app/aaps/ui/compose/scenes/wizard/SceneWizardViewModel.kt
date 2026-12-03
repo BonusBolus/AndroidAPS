@@ -11,6 +11,7 @@ import app.aaps.core.data.model.Scene
 import app.aaps.core.data.model.SceneAction
 import app.aaps.core.data.model.SceneEndAction
 import app.aaps.core.data.model.TE
+import app.aaps.core.ui.compose.LOOK_OPACITY_DEFAULT
 import app.aaps.core.data.model.TTPreset
 import app.aaps.core.interfaces.profile.ProfileRepository
 import app.aaps.core.interfaces.profile.ProfileUtil
@@ -104,7 +105,11 @@ class SceneWizardViewModel(
         val durationMinutes: Int = 60,
         val chainTargetId: String? = null,
         val name: String = "",
-        val icon: String = "star"
+        val icon: String = "star",
+        /** Belt colour of the scene's events as `#RRGGBB`; null = Automatic (the event type colour). */
+        val color: String? = null,
+        /** Bar strength in percent. A new scene starts lighter than an old one, which keeps 100. */
+        val opacity: Int = LOOK_OPACITY_DEFAULT
     )
 
     private val editingSceneId: String? = savedStateHandle.get<String>("sceneId")
@@ -143,7 +148,9 @@ class SceneWizardViewModel(
             chainTargetId = (scene.endAction as? SceneEndAction.ChainScene)?.sceneId
                 ?.takeIf { id -> sceneRepository.getScene(id) != null },
             name = scene.name,
-            icon = scene.icon
+            icon = scene.icon,
+            color = scene.color,
+            opacity = scene.opacity
         )
     }
 
@@ -282,6 +289,14 @@ class SceneWizardViewModel(
         _state.update { it.copy(icon = iconKey) }
     }
 
+    fun setColor(color: String?) {
+        _state.update { it.copy(color = color) }
+    }
+
+    fun setOpacity(opacity: Int) {
+        _state.update { it.copy(opacity = opacity) }
+    }
+
     @OptIn(ExperimentalUuidApi::class)
     fun save(): Boolean {
         val s = _state.value
@@ -308,6 +323,8 @@ class SceneWizardViewModel(
             id = sceneId,
             name = s.name,
             icon = s.icon,
+            color = s.color,
+            opacity = s.opacity,
             defaultDurationMinutes = s.durationMinutes,
             actions = actions,
             endAction = endAction,

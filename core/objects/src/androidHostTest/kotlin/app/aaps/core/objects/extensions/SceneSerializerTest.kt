@@ -208,4 +208,45 @@ class SceneSerializerTest : TestBase() {
             assertThat(lm.mode).isEqualTo(mode)
         }
     }
+
+    @Test
+    fun look_oldBlobWithoutKeys_givesSameScenesAsBefore() {
+        val old = """[{"id":"a","name":"Sport","icon":"exercise","defaultDurationMinutes":90,"isDeletable":true,"isEnabled":true,"sortOrder":2,""" +
+            """"actions":[{"type":"careportal","teType":"Exercise","note":"run"}],"endAction":{"type":"notification"}}]"""
+
+        val restored = old.toScenes()
+
+        assertThat(restored).containsExactly(
+            Scene(
+                id = "a", name = "Sport", icon = "exercise", defaultDurationMinutes = 90, sortOrder = 2,
+                actions = listOf(SceneAction.CarePortalEvent(type = TE.Type.EXERCISE, note = "run"))
+            )
+        )
+        assertThat(restored[0].color).isNull()
+        assertThat(restored[0].opacity).isEqualTo(100)
+    }
+
+    @Test
+    fun look_roundTrip() {
+        val scene = Scene(id = "c", name = "Colour", color = "#12AB9f", opacity = 45)
+
+        assertThat(listOf(scene).toJson().toScenes()).containsExactly(scene)
+        // No colour (Automatic) writes no key and reads back as null.
+        assertThat(listOf(Scene(id = "d", name = "Auto")).toJson()).doesNotContain("\"color\"")
+        assertThat(listOf(Scene(id = "d", name = "Auto", opacity = 30)).toJson().toScenes()[0].color).isNull()
+    }
+
+    @Test
+    fun look_badValues_areLenient() {
+        val json = JSONArray().apply {
+            put(JSONObject().apply { put("id", "1"); put("name", "Bad colour"); put("color", "red"); put("opacity", 5) })
+            put(JSONObject().apply { put("id", "2"); put("name", "Too much"); put("color", "#12345"); put("opacity", 500) })
+            put(JSONObject().apply { put("id", "3"); put("name", "Text"); put("color", 7); put("opacity", "abc") })
+        }.toString()
+
+        val restored = json.toScenes()
+
+        assertThat(restored.map { it.color }).containsExactly(null, null, null).inOrder()
+        assertThat(restored.map { it.opacity }).containsExactly(10, 100, 100).inOrder()
+    }
 }

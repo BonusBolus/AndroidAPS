@@ -12,6 +12,10 @@ data class Scene(
     val name: String,
     /** Icon resource name (material icon name for future use) */
     val icon: String = "star",
+    /** Colour of its events on the treatment belt, as `#RRGGBB`. Null: the colour of the event type ("Automatic"). */
+    val color: String? = null,
+    /** How strong the bar of its events is, in percent (10..100). */
+    val opacity: Int = 100,
     /** Default duration in minutes (user can override at activation) */
     val defaultDurationMinutes: Int = 60,
     /** Actions to execute when scene is activated */

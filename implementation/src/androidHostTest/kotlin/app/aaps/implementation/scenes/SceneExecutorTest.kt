@@ -7,6 +7,7 @@ import app.aaps.core.data.model.PS
 import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.Scene
 import app.aaps.core.data.model.SceneAction
+import app.aaps.core.data.model.TE
 import app.aaps.core.data.time.T
 import app.aaps.core.data.ui.ConfirmationLine
 import app.aaps.core.data.ui.ConfirmationRole
@@ -18,10 +19,13 @@ import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationAction
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationLevel
+import app.aaps.core.interfaces.overview.TherapyEventLook
+import app.aaps.core.interfaces.overview.TherapyEventLooks
 import app.aaps.core.interfaces.profile.SingleProfile
 import app.aaps.core.interfaces.pump.PumpWithConcentration
 import app.aaps.core.interfaces.scenes.SceneChainResolver
 import app.aaps.core.interfaces.utils.Translator
+import app.aaps.core.keys.BooleanKey
 import app.aaps.implementation.profile.ProfileSwitchSilentGate
 import app.aaps.shared.tests.TestBaseWithProfile
 import app.aaps.shared.tests.generatedTextResolver
@@ -53,6 +57,7 @@ class SceneExecutorTest : TestBaseWithProfile() {
     @Mock lateinit var translator: Translator
     @Mock lateinit var profileSwitchSilentGate: ProfileSwitchSilentGate
     @Mock lateinit var sceneChainResolver: SceneChainResolver
+    @Mock lateinit var therapyEventLooks: TherapyEventLooks
 
     private lateinit var sut: SceneExecutor
     private val expiryScheduler = TestSceneExpiryScheduler()
@@ -76,7 +81,7 @@ class SceneExecutorTest : TestBaseWithProfile() {
         sut = SceneExecutor(
             persistenceLayer, profileFunction, profileRepository, preferences, activeSceneManager,
             uel, dateUtil, aapsLogger, generatedTextResolver(), rxBus, loop, activePlugin, profileUtil, translator,
-            profileSwitchSilentGate, notificationManager, expiryScheduler, sceneChainResolver
+            profileSwitchSilentGate, notificationManager, expiryScheduler, sceneChainResolver, therapyEventLooks
         )
         runBlocking {
             // Everything validateActivation() gates on, so the run reaches the action itself.
@@ -409,5 +414,45 @@ class SceneExecutorTest : TestBaseWithProfile() {
 
         verifyBlocking(persistenceLayer) { cancelProfileSwitch(eq(30L), eq(now), any(), any(), anyOrNull(), any()) }
         verifyBlocking(persistenceLayer, never()) { cancelProfileSwitch(eq(22L), any(), any(), any(), anyOrNull(), any()) }
+    }
+
+    /** A careportal event first, then an action that must still run whatever happens to the look. */
+    private val lookScene = Scene(
+        id = "s3",
+        name = "Sport",
+        icon = "exercise",
+        color = "#112233",
+        opacity = 45,
+        defaultDurationMinutes = 0,
+        actions = listOf(SceneAction.CarePortalEvent(type = TE.Type.EXERCISE, note = "run"), SceneAction.SmbToggle(enabled = false))
+    )
+
+    @Test fun `the look of a scene event is written with its timestamp before the event`(): Unit = runBlocking {
+        whenever(persistenceLayer.insertPumpTherapyEventIfNewByTimestamp(anyOrNull(), anyLong(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull()))
+            .thenReturn(PersistenceLayer.TransactionResult())
+
+        val result = sut.activate(lookScene, durationMinutes = 0)
+
+        assertThat(result.actionResults.map { it.success }).containsExactly(true, true).inOrder()
+        val te = argumentCaptor<TE>()
+        val order = inOrder(therapyEventLooks, persistenceLayer)
+        order.verify(therapyEventLooks).put(
+            any(),
+            eq(TherapyEventLook(color = "#112233", opacity = 45, icon = "exercise", source = TherapyEventLook.SOURCE_SCENE, id = "s3", name = "Sport"))
+        )
+        order.verify(persistenceLayer).insertPumpTherapyEventIfNewByTimestamp(te.capture(), anyLong(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
+        verify(therapyEventLooks).put(eq(te.firstValue.timestamp), any())
+    }
+
+    @Test fun `a failing look still writes the event and runs the other actions`(): Unit = runBlocking {
+        whenever(therapyEventLooks.put(anyLong(), any())).thenThrow(RuntimeException("disk full"))
+        whenever(persistenceLayer.insertPumpTherapyEventIfNewByTimestamp(anyOrNull(), anyLong(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull()))
+            .thenReturn(PersistenceLayer.TransactionResult())
+
+        val result = sut.activate(lookScene, durationMinutes = 0)
+
+        assertThat(result.actionResults.map { it.success }).containsExactly(true, true).inOrder()
+        verify(persistenceLayer).insertPumpTherapyEventIfNewByTimestamp(any(), anyLong(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
+        verify(preferences).put(BooleanKey.ApsUseSmb, false)
     }
 }
