@@ -15,10 +15,18 @@ import androidx.compose.ui.unit.dp
 import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.Scene
+import app.aaps.core.interfaces.navigation.ElementType
+import app.aaps.core.interfaces.scenes.SceneIconResolver
 import app.aaps.core.ui.CoreUiStrings
+import app.aaps.core.ui.compose.LOOK_OPACITY_DEFAULT
 import app.aaps.core.ui.compose.LabeledSwitch
+import app.aaps.core.ui.compose.LookColorPicker
 import app.aaps.core.ui.compose.NumberInputRow
+import app.aaps.core.ui.compose.lookColorOf
+import app.aaps.core.ui.compose.navigation.color
+import app.aaps.core.ui.compose.navigation.icon
 import app.aaps.core.ui.compose.stringResource
+import app.aaps.core.ui.compose.toLookHex
 import app.aaps.plugins.automation.AutomationStrings
 import app.aaps.plugins.automation.actions.Action
 import app.aaps.plugins.automation.actions.ActionAlarm
@@ -37,11 +45,13 @@ import app.aaps.plugins.automation.actions.ActionSettingsExport
 import app.aaps.plugins.automation.actions.ActionSmoothingChange
 import app.aaps.plugins.automation.actions.ActionStartTempTarget
 import app.aaps.plugins.automation.actions.ActionStopScene
+import app.aaps.plugins.automation.actions.BeltLook
 import app.aaps.plugins.automation.compose.elements.AutomationDropdown
 import app.aaps.plugins.automation.compose.elements.InputDropdownOnOffToggleEditor
 import app.aaps.plugins.automation.compose.elements.InputStringEditor
 import app.aaps.plugins.automation.compose.elements.InputWeekDayEditor
 import app.aaps.plugins.automation.compose.elements.LabelWithElementRow
+import app.aaps.plugins.automation.elements.InputCarePortalMenu
 import app.aaps.plugins.automation.elements.InputPercent
 
 @Composable
@@ -70,7 +80,7 @@ fun ActionEditor(
     ) {
         when (action) {
             is ActionAlarm                -> ActionAlarmEditor(action, onChange)
-            is ActionNotification         -> ActionNotificationEditor(action, onChange)
+            is ActionNotification         -> ActionNotificationEditor(action, tick, onChange)
             is ActionSendSMS              -> ActionSendSMSEditor(action, onChange)
             is ActionSettingsExport       -> ActionSettingsExportEditor(action, onChange)
             is ActionCarePortalEvent      -> ActionCarePortalEventEditor(action, tick, onChange)
@@ -105,12 +115,13 @@ fun ActionAlarmEditor(a: ActionAlarm, onChange: () -> Unit) {
 }
 
 @Composable
-fun ActionNotificationEditor(a: ActionNotification, onChange: () -> Unit) {
+fun ActionNotificationEditor(a: ActionNotification, tick: Int = 0, onChange: () -> Unit) {
     InputStringEditor(
         value = a.text.value,
         onValueChange = { a.text.value = it; onChange() },
         label = stringResource(AutomationStrings.message_short)
     )
+    BeltLookEditor(a.look, withLook = true, ElementType.ANNOUNCEMENT, a.sceneIconResolver, tick, onChange)
 }
 
 @Composable
@@ -135,7 +146,7 @@ fun ActionSettingsExportEditor(a: ActionSettingsExport, onChange: () -> Unit) {
 @Composable
 fun ActionCarePortalEventEditor(a: ActionCarePortalEvent, tick: Int = 0, onChange: () -> Unit) {
     @Suppress("UNUSED_EXPRESSION") tick
-    val options = app.aaps.plugins.automation.elements.InputCarePortalMenu.EventType.entries
+    val options = InputCarePortalMenu.EventType.entries
     val labels = options.map { stringResource(it.stringRes) }
     AutomationDropdown(
         value = labels[options.indexOf(a.cpEvent.value)],
@@ -160,10 +171,34 @@ fun ActionCarePortalEventEditor(a: ActionCarePortalEvent, tick: Int = 0, onChang
         onValueChange = { a.note.value = it; onChange() },
         label = stringResource(CoreUiStrings.notes_label)
     )
+    // A cannula change keeps its own look, see ActionCarePortalEvent.doAction
+    val withLook = a.cpEvent.value != InputCarePortalMenu.EventType.CANNULA_CHANGE
+    BeltLookEditor(a.look, withLook, a.elementType(), a.sceneIconResolver, tick, onChange)
+}
+
+/** "Show in treatment bar", and below it the icon and colour of the event, unless [withLook] is false. */
+@Composable
+private fun BeltLookEditor(look: BeltLook, withLook: Boolean, type: ElementType, sceneIconResolver: SceneIconResolver, tick: Int, onChange: () -> Unit) {
+    @Suppress("UNUSED_EXPRESSION") tick
     LabeledSwitch(
         label = stringResource(AutomationStrings.show_on_treatment_belt),
-        checked = a.showOnBelt,
-        onCheckedChange = { a.showOnBelt = it; onChange() }
+        checked = look.showOnBelt,
+        onCheckedChange = { look.showOnBelt = it; onChange() }
+    )
+    if (!withLook) return
+    Text(stringResource(AutomationStrings.look_section), style = MaterialTheme.typography.titleSmall)
+    sceneIconResolver.LookIconPicker(look.icon, type.icon()) { look.icon = it; onChange() }
+    LookColorPicker(
+        color = lookColorOf(look.color),
+        opacity = look.opacity,
+        automaticColor = type.color(),
+        onColorChange = { picked ->
+            // The first colour starts with a lighter bar, unless the user already chose an opacity
+            if (look.color == null && picked != null && look.opacity == 100) look.opacity = LOOK_OPACITY_DEFAULT
+            look.color = picked?.toLookHex()
+            onChange()
+        },
+        onOpacityChange = { look.opacity = it; onChange() }
     )
 }
 

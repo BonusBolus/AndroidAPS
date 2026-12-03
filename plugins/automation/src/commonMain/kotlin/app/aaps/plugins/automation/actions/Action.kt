@@ -45,6 +45,9 @@ abstract class Action(
 
     var title = ""
 
+    /** The id of the rule that runs this action, set together with [title]. */
+    var ruleId: String? = null
+
     open fun hasDialog(): Boolean = false
 
     open fun toJSON(): String =

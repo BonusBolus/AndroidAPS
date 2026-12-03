@@ -173,6 +173,7 @@
     <string name="action_not_in_simple_mode" comment="%1$s=description of the automation action. Example: Change SMB to OFF did not run: SMB settings cannot be changed in simple mode. Turn off simple mode first.">%1$s did not run: SMB settings cannot be changed in simple mode. Turn off simple mode first.</string>
     <string name="newSmbMode">New SMB mode:</string>
     <string name="show_on_treatment_belt" comment="Switch in the automation careportal action. Off: the note is not drawn in the treatment bar above the BG graph, but it is still saved and sent to Nightscout.">Show in treatment bar</string>
+    <string name="look_section" comment="Title of the part of an automation action that sets the colour and icon of the event in the treatment bar above the BG graph">Look in treatment bar</string>
     <string name="on">ON</string>
     <string name="off">OFF</string>
 

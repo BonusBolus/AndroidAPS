@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.RM
@@ -297,10 +298,13 @@ internal fun DropdownSelector(
 @Composable
 internal fun SceneIconPicker(
     selectedKey: String,
-    onIconSelected: (String) -> Unit
+    onIconSelected: (String) -> Unit,
+    /** Not null: a first choice, key "", for the icon of the event type. */
+    typeIcon: ImageVector? = null
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val selected = remember(selectedKey) { SceneIcons.fromKey(selectedKey) }
+    val typeEntry = remember(typeIcon) { typeIcon?.let { SceneIconEntry("", it, CoreUiStrings.look_type_icon) } }
+    val selected = remember(selectedKey, typeEntry) { typeEntry?.takeIf { selectedKey.isEmpty() } ?: SceneIcons.fromKey(selectedKey) }
 
     ElevatedCard(
         modifier = Modifier
@@ -345,6 +349,12 @@ internal fun SceneIconPicker(
             // Expanded: categorized grid
             AnimatedVisibility(visible = expanded) {
                 Column(modifier = Modifier.padding(top = AapsSpacing.medium)) {
+                    typeEntry?.let { entry ->
+                        SceneIconButton(entry, selectedKey.isEmpty()) {
+                            onIconSelected(it)
+                            expanded = false
+                        }
+                    }
                     SceneIcons.categories.forEach { category ->
                         Text(
                             text = stringResource(category.name),

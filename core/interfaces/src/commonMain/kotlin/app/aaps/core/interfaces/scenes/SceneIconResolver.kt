@@ -1,5 +1,6 @@
 package app.aaps.core.interfaces.scenes
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 
 /**
@@ -11,4 +12,11 @@ interface SceneIconResolver {
 
     /** Resolved icon for the scene's stored icon key, or null if the scene is missing. */
     fun iconForScene(sceneId: String): ImageVector?
+
+    /**
+     * Choice of a scene icon for the look of an event. The first choice, [selectedKey] null, is the
+     * icon of the event type, shown as [typeIcon].
+     */
+    @Composable
+    fun LookIconPicker(selectedKey: String?, typeIcon: ImageVector, onIconSelected: (String?) -> Unit)
 }
