@@ -8,6 +8,9 @@
   dialogs (RtDetails, AutosensResult). Display only: no calculation changed.
 - SMB chip dialog: under the status text and the Enable SMB switch, the SMB details: predictions, guard,
   insulin needed, half, max SMB, pump step, max IOB room and the SMBs of the last hour.
+- SMB and temp basal dialogs: a state box that says what the loop did and why (SMB allowed, blocked, off or
+  not reached; the temp basal path). The temp basal shows the rate without SMB and with SMB side by side.
+  The prediction chart marks eventual, lowest and lowest after the start time, and explains Pred ↓.
 ## UI
 
 - Overview: show the profile glucose target and the current sensitivity-adjusted target, with the active target highlighted. Use a direction arrow for the adjusted target.
