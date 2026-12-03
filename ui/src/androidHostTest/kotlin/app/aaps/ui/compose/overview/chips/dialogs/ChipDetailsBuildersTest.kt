@@ -1,6 +1,7 @@
 package app.aaps.ui.compose.overview.chips.dialogs
 
 import app.aaps.core.data.format.NumberFormat
+import app.aaps.core.data.model.CA
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.AutosensData
@@ -238,12 +239,12 @@ internal class ChipDetailsBuildersTest {
         assertThat(c.autosensRatio).isEqualTo("1.12")
         // min(1.12, 1.00) = 1.00 but the result is 1.12: does not add up, so "≈"
         assertThat(c.approx).isTrue()
-        assertThat(c.deviations.dots24h).hasSize(3)
+        assertThat(c.deviations.period24h.positive).hasSize(3)
     }
 
     // Temp basal
 
-    private fun tbr(units: GlucoseUnit = GlucoseUnit.MGDL) = TbrDetailsBuilder(mock(), mock(), preferences, mock(), source(units))
+    private fun tbr(units: GlucoseUnit = GlucoseUnit.MGDL) = TbrDetailsBuilder(mock(), mock(), preferences, mock(), source(units), autosens(units))
 
     private fun rt(details: RtDetails?, rate: Double? = null, duration: Int? = null, units: Double? = null) = RT(
         runningDynamicIsf = false, eventualBG = 180.0, targetBG = 100.0, rate = rate, duration = duration, units = units, details = details
@@ -359,9 +360,24 @@ internal class ChipDetailsBuildersTest {
     }
 
     @Test
-    fun `max iob limit hides the sums`() {
+    fun `max iob limit is a step of the sum and the rate uses the limited insulin`() {
+        val s = tbr().build(run(rt(highTemp.copy(maxIobLimited = true), rate = 2.0, duration = 30).also { it.insulinReq = 0.4 }), 1.0, null, null)
+        assertThat(s.needed?.insulinReq).isEqualTo("1.20")
+        assertThat(s.needed?.maxIobCap).isEqualTo("0.40")
+        assertThat(s.rate?.insulinReq).isEqualTo("0.40")
+    }
+
+    @Test
+    fun `max iob limit without the limited insulin shows no sum`() {
         val s = tbr().build(run(rt(highTemp.copy(maxIobLimited = true), rate = 2.0, duration = 30)), 1.0, null, null)
         assertThat(s.needed).isNull()
+    }
+
+    @Test
+    fun `algorithm basal is profile basal times the ratio`() {
+        val s = tbr().build(run(rt(highTemp, rate = 2.0, duration = 30).also { it.sensitivityRatio = 1.0 }), 1.0, null, null, AutosensDetailsBuilder.RatioSource.TDD)
+        assertThat(listOf(s.basalSum?.profile, s.basalSum?.ratio, s.basalSum?.algorithm, s.basalSum?.ratioLabel)).containsExactly("1.00", "1.00", "1.00", "TDD ratio").inOrder()
+        assertThat(s.basalSum?.approx).isFalse()
     }
 
     @Test
@@ -449,9 +465,8 @@ internal class ChipDetailsBuildersTest {
         assertThat(listOf(s.deviation, s.minDeviation, s.isf, s.per5min, s.rate)).containsExactly("5.0", "8.0", "50", "1.6", "19").inOrder()
         assertThat(s.approx).isFalse()
         assertThat(s.notYet).isFalse()
-        assertThat(s.minVaries).isFalse()
         assertThat(s.chart.points.last().minUsed).isTrue()
-        assertThat(s.lines.last().text).isEqualTo("Absorption now: 19 g/h")
+        assertThat(s.lines.map { it.text }).containsAtLeast("Absorption now: 19 g/h", "Min carb impact: 8.0 mg/dL / 5 min").inOrder()
     }
 
     @Test
@@ -469,10 +484,40 @@ internal class ChipDetailsBuildersTest {
     }
 
     @Test
-    fun `a changing min impact is drawn per point and labelled as the newest`() {
+    fun `failover dots sit on the absorption line at the min impact`() {
         val s = cob().build(listOf(cobData(0L, 10.0, 2.0, false, minImpact = 6.0), cobData(300_000L, 5.0, 1.6, true, minImpact = 8.0)), "30 g", 10.0, 300_000L)
-        assertThat(s.minVaries).isTrue()
-        assertThat(s.chart.points.first().minImpactY).isLessThan(s.chart.points.last().minImpactY)
+        val last = s.chart.points.last()
+        assertThat(last.minUsed).isTrue()
+        assertThat(last.usedDeviationY).isGreaterThan(last.deviationY)
+    }
+
+    @Test
+    fun `the parts of an extended entry make one meal with the part still to come`() {
+        val start = 1_000_000L
+        val quarter = 15 * 60_000L
+        // 60 g over 1 h: 15 g every 15 min. Two parts started, two to come.
+        val entry = CA(timestamp = start, duration = 4 * quarter, amount = 60.0)
+        val active = listOf(
+            AutosensData.CarbsInPast(time = start, carbs = 15.0, remaining = 5.0),
+            AutosensData.CarbsInPast(time = start + quarter, carbs = 15.0, remaining = 15.0),
+            AutosensData.CarbsInPast(time = start - quarter, carbs = 20.0, remaining = 10.0)
+        )
+        val future = listOf(CA(timestamp = start + 2 * quarter, duration = 0L, amount = 15.0), CA(timestamp = start + 3 * quarter, duration = 0L, amount = 15.0))
+        val meals = cob().meals(active, listOf(entry), future)
+        assertThat(meals).hasSize(2)
+        // The normal entry is first (older) and has nothing to come
+        assertThat(meals[0].future).isEqualTo(0.0)
+        assertThat(listOf(meals[1].carbs, meals[1].remaining, meals[1].future)).containsExactly(30.0, 20.0, 30.0).inOrder()
+    }
+
+    @Test
+    fun `absorption per hour is the average and marks the min impact part`() {
+        // deviation 4 below min 8: absorbed 1.6 g is all min impact; deviation 16 above: absorbed 3.2 g, min part 1.6 g
+        val hours = cob().hours(listOf(cobData(0L, 4.0, 1.6, true), cobData(300_000L, 16.0, 3.2, false)))
+        val hour = hours.single()
+        assertThat(hour.bar.text).isEqualTo("29 g/h")
+        // average (1.6 + 3.2) ÷ 2 × 12 = 28.8 g/h; min part 1.6 g each 5 min = 19.2 g/h
+        assertThat(hour.minFraction!!).isWithin(1e-4f).of(19.2f / 28.8f)
     }
 
     @Test
@@ -555,8 +600,25 @@ internal class ChipDetailsBuildersTest {
         val b = IobDetailsBuilder(mock(), mock(), source(GlucoseUnit.MGDL))
         val curve = b.curve(listOf(IobTotal(0L).also { it.iob = 1.0; it.basaliob = -0.2 }, IobTotal(300_000L).also { it.iob = 0.5; it.basaliob = 0.0 }))!!
         assertThat(curve.points).hasSize(2)
-        // Nothing below 0: zero is the bottom
-        assertThat(curve.zeroY).isEqualTo(0f)
+        // Negative basal IOB goes below 0, the total is under the bolus part
+        assertThat(curve.zeroY).isGreaterThan(0f)
+        assertThat(curve.points.first().negativeBasalY).isLessThan(curve.zeroY)
         assertThat(curve.points.first().bolusY).isGreaterThan(curve.points.first().totalY)
+        assertThat(curve.points.last().negativeBasalY).isEqualTo(curve.zeroY)
+    }
+
+    @Test
+    fun `iob now bar always has room left of 0`() {
+        val b = IobDetailsBuilder(mock(), mock(), source(GlucoseUnit.MGDL))
+        val positive = b.nowBar(0.7, 0.2)
+        assertThat(positive.zero).isGreaterThan(0f)
+        assertThat(positive.basalStart).isEqualTo(positive.bolusEnd)
+        assertThat(positive.total).isNull()
+        val negative = b.nowBar(0.7, -0.3)
+        // Negative basal starts at 0 and goes left; the total is marked between 0 and the bolus end
+        assertThat(negative.basalStart).isEqualTo(negative.zero)
+        assertThat(negative.basalEnd).isLessThan(negative.zero)
+        assertThat(negative.total!!).isGreaterThan(negative.zero)
+        assertThat(negative.total!!).isLessThan(negative.bolusEnd)
     }
 }

@@ -14,10 +14,9 @@ import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import app.aaps.ui.UiStrings
-import app.aaps.ui.compose.overview.graphs.rememberIobLineStyles
 import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.compose.common.Fill
 
@@ -26,6 +25,14 @@ private const val BASAL_ALPHA = 0.5f
 
 /** Alpha of the filled areas of the IOB curve. */
 private const val AREA_ALPHA = 0.55f
+
+/** A line with its area to 0 and no visible stroke, for the parts of the IOB curve. */
+private fun areaLine(color: Color): LineCartesianLayer.Line =
+    LineCartesianLayer.Line(
+        fill = LineCartesianLayer.LineFill.single(Fill(color)),
+        stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 0.dp),
+        areaFill = LineCartesianLayer.AreaFill.single(Fill(color))
+    )
 
 /** What the IOB dialog shows. All values are display-ready. */
 @Immutable
@@ -49,11 +56,12 @@ data class IobDetailsUiState(
 )
 
 /**
- * The "now" bar: bolus from [zero] to [bolusEnd], basal from [bolusEnd] to [basalEnd]. All 0..1 of the bar
- * width. Basal IOB can be negative, then [basalEnd] is left of [bolusEnd].
+ * The "now" bar: bolus from [zero] to [bolusEnd], basal from [basalStart] to [basalEnd]. All 0..1 of the bar
+ * width. Positive basal IOB follows the bolus ([basalStart] = [bolusEnd]). Negative basal IOB goes from 0 to
+ * the left ([basalStart] = [zero]); then [total] marks bolus + basal. The bar always has a part left of 0.
  */
 @Immutable
-data class IobNowBar(val zero: Float, val bolusEnd: Float, val basalEnd: Float)
+data class IobNowBar(val zero: Float, val bolusEnd: Float, val basalStart: Float, val basalEnd: Float, val total: Float? = null)
 
 /** IOB of the next hours. All values are fractions of the plot. */
 @Immutable
@@ -68,9 +76,12 @@ data class IobCurve(
     val yTicks: List<ScaleTick>
 )
 
-/** One time of the IOB curve: the top of the bolus part and the total, both 0..1. */
+/**
+ * One time of the IOB curve, all 0..1: the bolus part, the total, and the basal part where it is negative
+ * ([IobCurve.zeroY] where it is not).
+ */
 @Immutable
-data class IobCurvePoint(val x: Float, val bolusY: Float, val totalY: Float)
+data class IobCurvePoint(val x: Float, val bolusY: Float, val totalY: Float, val negativeBasalY: Float)
 
 /** IOB dialog: bolus and basal IOB now and in the next hours. */
 @Composable
@@ -88,33 +99,36 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
             BarTrack(
                 segments = listOf(
                     TrackSegment(state.now.zero, state.now.bolusEnd, bolusColor),
-                    TrackSegment(state.now.bolusEnd, state.now.basalEnd, basalColor)
+                    TrackSegment(state.now.basalStart, state.now.basalEnd, basalColor)
                 ),
                 markerFraction = state.now.zero,
                 markerColor = zeroColor,
+                moreMarkers = listOfNotNull(state.now.total?.let { BarMarker(it, totalColor, dashed = false) }),
                 modifier = Modifier.semantics { contentDescription = nowDescription }
             )
             LegendRow(note = stringResource(UiStrings.chip_details_zero_mark)) {
                 LegendItem(bolusLabel, bolusColor)
                 LegendItem(basalLabel, basalColor)
+                if (state.now.total != null) LegendItem(stringResource(CoreUiStrings.iob), totalColor, SwatchStyle.LINE)
             }
         }
         state.curve?.let { curve -> Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
             SectionHeader(stringResource(UiStrings.chip_details_next_hours), bolusColor, unit = stringResource(CoreUiStrings.insulin_unit_shortname))
-            // IOB as on the overview IOB graph (line with area, standing on 0); the bolus part dashed
-            val iobStyles = rememberIobLineStyles()
-            val iobColor = AapsTheme.generalColors.iobPrediction
-            val bolusLine = remember(iobColor) {
-                LineCartesianLayer.Line(
-                    fill = LineCartesianLayer.LineFill.single(Fill(iobColor)),
-                    stroke = LineCartesianLayer.LineStroke.Dashed(thickness = 1.dp, cap = StrokeCap.Round, dashLength = 4.dp, gapLength = 3.dp)
-                )
+            // Areas standing on 0, as the overview IOB graph: the total in the basal shade with the bolus part
+            // over it, so positive basal IOB is the band above the bolus. Negative basal IOB is its own area
+            // below 0. The total line is drawn last, on top of everything.
+            val totalArea = remember(basalColor) { areaLine(basalColor) }
+            val bolusArea = remember(bolusColor) { areaLine(bolusColor.copy(alpha = AREA_ALPHA)) }
+            val totalLine = remember(totalColor) {
+                LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(totalColor)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.5.dp))
             }
             DetailsChart(
-                series = listOf(
-                    ChartSeries(curve.points.map { ChartPoint(it.x, it.totalY) }, iobStyles.iobLine),
-                    ChartSeries(curve.points.map { ChartPoint(it.x, it.bolusY) }, bolusLine)
-                ),
+                series = buildList {
+                    add(ChartSeries(curve.points.map { ChartPoint(it.x, it.totalY) }, totalArea))
+                    add(ChartSeries(curve.points.map { ChartPoint(it.x, it.bolusY) }, bolusArea))
+                    if (curve.points.any { it.negativeBasalY < curve.zeroY }) add(ChartSeries(curve.points.map { ChartPoint(it.x, it.negativeBasalY) }, totalArea))
+                    add(ChartSeries(curve.points.map { ChartPoint(it.x, it.totalY) }, totalLine))
+                },
                 xTicks = curve.xTicks,
                 yTicks = curve.yTicks,
                 description = stringResource(UiStrings.a11y_iob_curve, curve.xTicks.lastOrNull()?.label.orEmpty(), state.totalText),
@@ -122,8 +136,9 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
                 marks = listOfNotNull(curve.points.firstOrNull()?.let { ChartMark(ChartPoint(it.x, it.totalY), totalColor, text = state.total) })
             )
             LegendRow {
-                LegendItem(stringResource(CoreUiStrings.iob), iobColor, SwatchStyle.LINE)
-                LegendItem(bolusLabel, iobColor, SwatchStyle.DASHED_LINE)
+                LegendItem(bolusLabel, bolusColor.copy(alpha = AREA_ALPHA))
+                LegendItem(basalLabel, basalColor)
+                LegendItem(stringResource(CoreUiStrings.iob), totalColor, SwatchStyle.LINE)
             }
         } }
         EquationBox {

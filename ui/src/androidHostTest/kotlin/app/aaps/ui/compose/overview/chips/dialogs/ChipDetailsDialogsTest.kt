@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -34,7 +35,8 @@ class ChipDetailsDialogsTest {
     fun `autosens dialog shows the bars and the sum`() {
         compose.setAapsContent(AapsScreenFixture()) { AutosensDetailsDialog(ChipDetailsSamples.autosens, onDismiss = {}) }
         assertShown("Autosens in algorithm: 115%", "Autosens 100%", "Median 8 h", "1.05", "0.70–1.20", "38.2 U", "25.6 U", "268 g", "180 g", "×1.49", "1.29", "1.15", "Carbs × 60%")
-        compose.onNodeWithContentDescription("Deviations of the last 8 hours, median 0.02; of the last 24 hours, median 0.00").assertExists()
+        // One description for both period charts
+        compose.onAllNodesWithContentDescription("Deviations of the last 8 hours, median 0.02; of the last 24 hours, median 0.00").assertCountEquals(2)
         compose.onNodeWithContentDescription("Last 24 hours. Autosens now 1.00, algorithm ratio now 1.15").assertExists()
         compose.onNodeWithContentDescription("Autosens range from 0.70 to 1.20. Ratio in the algorithm: 1.15").assertExists()
     }
@@ -42,15 +44,24 @@ class ChipDetailsDialogsTest {
     @Test
     fun `isf dialog shows the tdd parts, the sum and the average`() {
         compose.setAapsContent(AapsScreenFixture()) { IsfDetailsDialog(ChipDetailsSamples.isfMmol, onDismiss = {}) }
-        assertShown("Variable ISF: 5.6", "31.3 U", "36.0 U", "34%", "100", "0.55", "1.05", "ln(", "Divisor", "3.6", "1469", "288", "5.1")
+        assertShown("Variable ISF: 5.6", "31.3 U", "36.0 U", "34%", "100", "0.55", "1.05", "1469", "288", "5.1")
+        compose.onAllNodesWithText("Divisor").assertCountEquals(0)
         compose.onNodeWithContentDescription("ISF at each BG. At BG 6.7 the ISF is 5.6").assertExists()
         compose.onNodeWithContentDescription("Variable ISF of the last 24 hours. Average 5.1, now 5.6").assertExists()
     }
 
     @Test
+    fun `a tap on the bg part of the isf sum shows how it is made`() {
+        compose.setAapsContent(AapsScreenFixture()) { IsfDetailsDialog(ChipDetailsSamples.isfMmol, onDismiss = {}) }
+        compose.onNodeWithText("1.05").performScrollTo().performClick()
+        assertShown("BG part of the variable ISF", "ln(", "Divisor", "3.6")
+    }
+
+    @Test
     fun `isf dialog without a variable isf in the newest result has no average part`() {
         compose.setAapsContent(AapsScreenFixture()) { IsfDetailsDialog(ChipDetailsSamples.isfMgdl, onDismiss = {}) }
-        assertShown("1800", "121", "65", "101")
+        // BG and divisor are in the popup of the BG part now
+        assertShown("1800", "101")
         compose.onAllNodesWithText("Sum 24 h").assertCountEquals(0)
     }
 
@@ -124,17 +135,16 @@ class ChipDetailsDialogsTest {
     @Test
     fun `cob dialog shows the meals and the sum`() {
         compose.setAapsContent(AapsScreenFixture()) { CobDetailsDialog(ChipDetailsSamples.cob, onDismiss = {}) }
-        assertShown("COB: 26 g", "6 / 40 g", "20 / 20 g", "0.56", "0.44", "10", "Avg ISF", "g / 5 min", "1.1", "13")
+        assertShown("COB: 26(10) g", "6 / 40 g", "20 / 20(10) g", "Absorption per hour", "25 g/h", "0.56", "0.44", "10", "Avg ISF", "g / 5 min", "1.1", "13")
         compose.onNodeWithContentDescription("BG deviations since the first meal, per 5 minutes. Below 0.44, 0.44 is used").assertExists()
-        compose.onNodeWithContentDescription("Carb absorption since the first meal. Now 13 g/h").assertExists()
     }
 
     @Test
     fun `the dev line toggle adds its legend entry`() {
         compose.setAapsContent(AapsScreenFixture()) { CobDetailsDialog(ChipDetailsSamples.cob, onDismiss = {}) }
-        compose.onAllNodesWithText("Used deviation").assertCountEquals(0)
+        compose.onAllNodesWithText("Carb absorption as BG rise").assertCountEquals(0)
         compose.onNodeWithText("Dev line").performScrollTo().performClick()
-        assertShown("Used deviation")
+        assertShown("Carb absorption as BG rise")
     }
 
     @Test

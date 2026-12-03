@@ -892,7 +892,7 @@ private val DEVIATION_COLOR_EQUAL = Color(0x72000000)    // black (matches @colo
 private val DEVIATION_COLOR_UAM = Color(0xFFC9BD60)      // yellow (matches @color/uam)
 private val DEVIATION_COLOR_CSF = Color(0xC8666666)      // grey (matches @color/deviationGrey)
 
-private fun deviationColor(type: DeviationType): Color = when (type) {
+internal fun deviationColor(type: DeviationType): Color = when (type) {
     DeviationType.POSITIVE -> DEVIATION_COLOR_POSITIVE
     DeviationType.NEGATIVE -> DEVIATION_COLOR_NEGATIVE
     DeviationType.EQUAL    -> DEVIATION_COLOR_EQUAL

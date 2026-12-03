@@ -46,12 +46,7 @@ class AutosensDetailsBuilder(
         val last = ads.getLastAutosensData("AutosensDetails", aapsLogger, dateUtil)
         val rt = source.lastRt()
         val algorithmRatio = rt?.sensitivityRatio?.takeIf { it > 0.0 }
-        val request = source.lastRequest()
-        // Whether the algorithm read autosens at all: the plugins write this text when autosens is off
-        val autosensUsed =
-            if (source.isClient) preferences.get(BooleanNonKey.AutosensUsedOnMainPhone)
-            else request?.autosensResult?.let { it.sensResult != AUTOSENS_DISABLED }
-        val ratioSource = rt?.let { ratioSource(it, autosensUsed, request?.autosensResult?.ratio) }
+        val ratioSource = currentRatioSource()
         val lines = buildList {
             last?.let { add(DialogLine(source.rh.gs(CoreUiStrings.autosens_long, it.autosensResult.ratio * 100))) }
             algorithmRatio?.let { add(DialogLine(source.rh.gs(CoreUiStrings.algorithm_long, it * 100), LineEmphasis.VALUE)) }
@@ -76,7 +71,18 @@ class AutosensDetailsBuilder(
     }
 
     /** Where the algorithm ratio comes from. */
-    internal enum class RatioSource { AUTOSENS, TDD, DYN_NO_ADJUST, AUTOSENS_OFF, TEMP_TARGET, UNKNOWN }
+    enum class RatioSource { AUTOSENS, TDD, DYN_NO_ADJUST, AUTOSENS_OFF, TEMP_TARGET, UNKNOWN }
+
+    /** Where the ratio of the newest loop run comes from. Null when there is no run. */
+    fun currentRatioSource(): RatioSource? {
+        val rt = source.lastRt() ?: return null
+        val request = source.lastRequest()
+        // Whether the algorithm read autosens at all: the plugins write this text when autosens is off
+        val autosensUsed =
+            if (source.isClient) preferences.get(BooleanNonKey.AutosensUsedOnMainPhone)
+            else request?.autosensResult?.let { it.sensResult != AUTOSENS_DISABLED }
+        return ratioSource(rt, autosensUsed, request?.autosensResult?.ratio)
+    }
 
     /**
      * @param autosensUsed whether the algorithm read autosens, null when not known
@@ -147,22 +153,32 @@ class AutosensDetailsBuilder(
         )
     }
 
+    /**
+     * The deviations of both periods as columns, lowest to highest: oref1 stores them sorted, without their
+     * times, so they cannot be drawn over time. The middle column is the median. Both charts share one scale.
+     */
     private fun strips(result: AutosensResult): DeviationStrips {
-        val dots8h = result.deviations8h?.map { source.bgValue(it) } ?: emptyList()
-        val dots24h = result.deviations24h?.map { source.bgValue(it) } ?: emptyList()
-        val all = dots8h + dots24h
-        val largest = (all.maxOfOrNull { abs(it) } ?: 0.0).takeIf { it > 0.0 } ?: 1.0
-        val (range, ticks) = niceRange(-largest, largest, 2)
-        val edge = max(abs(range.start), abs(range.endInclusive))
-        fun x(v: Double) = fraction(v, -edge, edge)
+        val values8h = result.deviations8h?.map { source.bgValue(it) }?.sorted() ?: emptyList()
+        val values24h = result.deviations24h?.map { source.bgValue(it) }?.sorted() ?: emptyList()
+        val all = values8h + values24h + 0.0
+        val (range, ticks) = niceRange(all.min(), all.max().let { if (it <= all.min()) all.min() + 1.0 else it }, 2)
+        val lo = range.start
+        val hi = range.endInclusive
+        val zeroY = fraction(0.0, lo, hi)
         val df = source.decimalFormatter
+        fun columns(values: List<Double>, median: Double?): DeviationColumns {
+            fun x(i: Int) = if (values.size < 2) 0.5f else i / (values.size - 1f)
+            return DeviationColumns(
+                positive = values.mapIndexed { i, v -> ChartPoint(x(i), if (v > 0.0) fraction(v, lo, hi) else zeroY) },
+                negative = values.mapIndexed { i, v -> ChartPoint(x(i), if (v < 0.0) fraction(v, lo, hi) else zeroY) },
+                medianY = fraction(source.bgValue(median ?: 0.0), lo, hi)
+            )
+        }
         return DeviationStrips(
-            dots8h = dots8h.map { x(it) },
-            median8h = x(source.bgValue(result.median8h ?: 0.0)),
-            dots24h = dots24h.map { x(it) },
-            median24h = x(source.bgValue(result.median24h ?: 0.0)),
-            zero = x(0.0),
-            ticks = source.valueTicks(ticks.filter { abs(it) <= edge }, -edge, edge) { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }
+            period8h = columns(values8h, result.median8h),
+            period24h = columns(values24h, result.median24h),
+            zeroY = zeroY,
+            yTicks = source.valueTicks(ticks, lo, hi) { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }
         )
     }
 

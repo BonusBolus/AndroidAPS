@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -16,7 +15,6 @@ import androidx.compose.ui.unit.dp
 import app.aaps.ui.compose.overview.graphs.createPredictionLine
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
@@ -29,7 +27,7 @@ private const val SMB_ALPHA = 0.5f
 /** What the SMB part of the SMB dialog shows. All values are display-ready. */
 @Immutable
 data class SmbDetailsUiState(
-    /** Loop run time, "SMB given: 0.30 U" or why none was given. */
+    /** Loop run time, "SMB given: 0.30 U" or why none was given. Shown by the dialog with its own top lines. */
     val lines: List<DialogLine>,
     /** The predictions of this run, the same chart as in the temp basal dialog. */
     val prediction: PredictionChart? = null,
@@ -51,9 +49,12 @@ data class SmbDetailsUiState(
     val reason: String = ""
 )
 
-/** minGuardBG against the low threshold. Plain numbers in the BG unit. */
+/**
+ * minGuardBG against the low threshold. Plain numbers in the BG unit. [checked] is false when SMB was
+ * already off by the settings or conditions: then the algorithm did not use the guard in this run.
+ */
 @Immutable
-data class SmbGuard(val guardBg: String, val low: String, val allowed: Boolean)
+data class SmbGuard(val guardBg: String, val low: String, val allowed: Boolean, val checked: Boolean = true)
 
 /** `needed ÷ 2 = half`, `min( half , max SMB )`, then down to the pump step. Plain numbers in U. */
 @Immutable
@@ -95,7 +96,7 @@ data class SmbIobRoom(
 @Immutable
 data class SmbTimeline(val points: List<ChartPoint>, val xTicks: List<ScaleTick>, val yTicks: List<ScaleTick>, val description: String)
 
-/** The SMB details under the status text and the switch of the SMB dialog. */
+/** The SMB details under the top text and the switch of the SMB dialog. Its [SmbDetailsUiState.lines] are shown by the dialog. */
 @Composable
 fun SmbDetailsSection(state: SmbDetailsUiState) {
     val insulin = AapsTheme.elementColors.insulin
@@ -103,20 +104,18 @@ fun SmbDetailsSection(state: SmbDetailsUiState) {
     var info by remember { mutableStateOf<PredictionInfo?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraLarge)) {
         HorizontalDivider()
-        Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-            state.lines.forEach { line ->
-                Text(
-                    text = line.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (line.emphasis == LineEmphasis.NONE) null else FontWeight.Medium
-                )
-            }
-        }
         state.prediction?.let { PredictionSection(it, onInfo = { kind -> info = kind }) }
         val guard = state.guard
         if (guard != null || state.notes.isNotEmpty()) {
             EquationBox {
-                guard?.let { GuardRow(it.guardBg, it.low, allowed = it.allowed, result = stringResource(if (it.allowed) UiStrings.chip_details_smb_allowed else UiStrings.chip_details_smb_blocked)) }
+                guard?.let {
+                    val result = when {
+                        !it.checked -> UiStrings.chip_details_guard_not_checked
+                        it.allowed  -> UiStrings.chip_details_smb_allowed
+                        else        -> UiStrings.chip_details_smb_blocked
+                    }
+                    GuardRow(it.guardBg, it.low, allowed = it.allowed, result = stringResource(result), checked = it.checked)
+                }
                 state.notes.forEach { EquationNote(it) }
             }
         }
@@ -188,7 +187,7 @@ fun SmbDetailsSection(state: SmbDetailsUiState) {
             }
         }
         if (state.tempLine.isNotEmpty()) EquationNote(state.tempLine)
-        if (state.reason.isNotEmpty()) EquationBox { EquationNote(state.reason) }
+        if (state.reason.isNotEmpty()) ReasonBox(state.reason)
     }
     info?.let { PredictionInfoDialog(it, state.prediction?.naive, onDismiss = { info = null }) }
 }

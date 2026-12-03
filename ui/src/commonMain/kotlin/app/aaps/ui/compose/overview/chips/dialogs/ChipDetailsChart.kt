@@ -1,6 +1,8 @@
 package app.aaps.ui.compose.overview.chips.dialogs
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -8,6 +10,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -21,6 +24,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.LeftToRight
 import app.aaps.ui.compose.overview.graphs.rememberGridLine
@@ -83,7 +87,8 @@ internal data class ChartMark(val point: ChartPoint, val color: Color, val style
 /**
  * A chart of a chip detail dialog, drawn with Vico as the overview graphs: the same axis style (labels
  * only, dotted grid, a quiet baseline) and the line styles of the overview series, passed in [series].
- * Not scrollable or zoomable: it shows the whole range.
+ * Not scrollable or zoomable: it shows the whole range. It sits on its own rounded panel, a step darker
+ * than the dialog, so the lines read well there and it is not taken for an overview graph.
  *
  * [zeroY] is where the value 0 is (a fraction): area fills and columns stand on it, as on the overview,
  * also when a series goes below 0 (basal IOB, deviations).
@@ -117,7 +122,8 @@ internal fun DetailsChart(
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     val valueStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
     val gridColor = AapsTheme.generalColors.graphGrid
-    val surface = MaterialTheme.colorScheme.surfaceContainerHigh
+    val surface = MaterialTheme.colorScheme.surfaceContainerLow
+    val panelShape = MaterialTheme.shapes.small
     val decoration = remember(shades, hLines, vLines, marks, zero, valueStyle, surface) {
         DetailsDecoration(shades, hLines, vLines, marks, zero, TextComponent(textStyle = valueStyle), surface)
     }
@@ -159,6 +165,9 @@ internal fun DetailsChart(
             zoomState = rememberVicoZoomState(zoomEnabled = false, initialZoom = Zoom.Content),
             modifier = modifier
                 .fillMaxWidth()
+                .clip(panelShape)
+                .background(surface)
+                .padding(AapsSpacing.small)
                 .height(height)
                 .semantics { contentDescription = description }
         )

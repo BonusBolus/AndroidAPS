@@ -33,14 +33,7 @@ class IobDetailsBuilder(
             DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.treatments_wizard_basaliob_label), source.insulinUnits(basal))),
             DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.iob), source.insulinUnits(total)), LineEmphasis.VALUE)
         )
-        // The bar: 0 is placed so a negative basal IOB fits on the left
-        val low = min(0.0, min(bolus, bolus + basal))
-        val high = max(max(bolus, 0.0), bolus + basal).let { if (it <= low) low + 1.0 else it }
-        val now = IobNowBar(
-            zero = fraction(0.0, low, high),
-            bolusEnd = fraction(bolus, low, high),
-            basalEnd = fraction(bolus + basal, low, high)
-        )
+        val now = nowBar(bolus, basal)
         return IobDetailsUiState(
             lines = lines,
             bolus = df.to2Decimal(bolus),
@@ -53,14 +46,40 @@ class IobDetailsBuilder(
         )
     }
 
+    /**
+     * The bar of now. Positive basal IOB is stacked after the bolus; negative basal IOB goes left of 0, and
+     * the total is marked. The bar always keeps a part left of 0, so the 0 mark is always inside it.
+     */
+    internal fun nowBar(bolus: Double, basal: Double): IobNowBar {
+        val high = max(max(bolus, 0.0) + max(basal, 0.0), 0.0).let { if (it <= 0.0) 1.0 else it }
+        val low = min(min(0.0, min(bolus, 0.0) + min(basal, 0.0)), -high * NEGATIVE_SHARE)
+        return if (basal >= 0.0) IobNowBar(
+            zero = fraction(0.0, low, high),
+            bolusEnd = fraction(bolus, low, high),
+            basalStart = fraction(bolus, low, high),
+            basalEnd = fraction(bolus + basal, low, high)
+        ) else IobNowBar(
+            zero = fraction(0.0, low, high),
+            bolusEnd = fraction(bolus, low, high),
+            basalStart = fraction(0.0, low, high),
+            basalEnd = fraction(basal, low, high),
+            total = fraction(bolus + basal, low, high)
+        )
+    }
+
     /** IOB of the next hours: one point per 5 min. Bolus part = total − basal part, as `IobTotal.combine` makes them. */
     internal fun curve(array: List<IobTotal>): IobCurve? {
         if (array.size < 2) return null
         val start = array.first().time
         val end = array.last().time
         val bolusValues = array.map { it.iob - it.basaliob }
+        val basalValues = array.map { it.basaliob }
         val totals = array.map { it.iob }
-        val (range, ticks) = niceRange(min(0.0, min(totals.min(), bolusValues.min())), max(totals.max(), bolusValues.max()).coerceAtLeast(0.1), 2)
+        val (range, ticks) = niceRange(
+            min(0.0, minOf(totals.min(), bolusValues.min(), basalValues.min())),
+            max(totals.max(), bolusValues.max()).coerceAtLeast(0.1),
+            2
+        )
         val lo = range.start
         val hi = range.endInclusive
         return IobCurve(
@@ -68,12 +87,19 @@ class IobDetailsBuilder(
                 IobCurvePoint(
                     x = fraction(array[i].time.toDouble(), start.toDouble(), end.toDouble()),
                     bolusY = fraction(bolusValues[i], lo, hi),
-                    totalY = fraction(totals[i], lo, hi)
+                    totalY = fraction(totals[i], lo, hi),
+                    negativeBasalY = fraction(min(basalValues[i], 0.0), lo, hi)
                 )
             },
             zeroY = fraction(0.0, lo, hi),
             xTicks = source.timeTicks(start, end, start, 1),
             yTicks = source.valueTicks(ticks, lo, hi) { source.decimalFormatter.to1Decimal(it) }
         )
+    }
+
+    companion object {
+
+        /** Share of the bar left of 0 when no IOB is negative. */
+        private const val NEGATIVE_SHARE = 0.2
     }
 }

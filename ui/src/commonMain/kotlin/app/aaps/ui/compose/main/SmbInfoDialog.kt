@@ -18,6 +18,12 @@ import app.aaps.core.ui.compose.htmlToAnnotatedString
 import app.aaps.core.ui.compose.preference.ProvidePreferenceTheme
 import app.aaps.core.ui.compose.preference.SwitchPreference
 import app.aaps.core.ui.compose.stringResource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import app.aaps.core.ui.compose.AapsSpacing
+import app.aaps.ui.compose.overview.chips.dialogs.DialogLineText
 import app.aaps.ui.compose.overview.chips.dialogs.SmbDetailsSection
 import app.aaps.ui.compose.overview.chips.dialogs.SmbDetailsUiState
 
@@ -46,8 +52,20 @@ fun SmbInfoDialog(
             )
         },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text(text = info.message.htmlToAnnotatedString())
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+                // One centred block of top lines, as the other chip dialogs: the headline, the reasons, then this run
+                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    info.message.lines().filter { it.isNotBlank() }.forEachIndexed { i, line ->
+                        Text(
+                            text = line.htmlToAnnotatedString(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (i == 0) FontWeight.Medium else null,
+                            color = if (i == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    details?.lines?.forEach { DialogLineText(it) }
+                }
                 if (info.canChangeUseSmb) {
                     // The preference rows read their theme from here; the overview does not provide it.
                     ProvidePreferenceTheme {

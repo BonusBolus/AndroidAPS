@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -194,20 +195,7 @@ internal fun ChipDetailsDialog(
                 verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraLarge)
             ) {
                 Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    lines.forEach { line ->
-                        Text(
-                            text = line.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = when (line.emphasis) {
-                                LineEmphasis.NONE                         -> null
-                                LineEmphasis.VALUE, LineEmphasis.VARIABLE -> FontWeight.Medium
-                                LineEmphasis.AVERAGE                      -> FontWeight.Bold
-                            },
-                            fontStyle = if (line.emphasis == LineEmphasis.VARIABLE) FontStyle.Italic else null,
-                            color = if (line.emphasis == LineEmphasis.NONE) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+                    lines.forEach { DialogLineText(it) }
                 }
                 if (content != null) {
                     HorizontalDivider()
@@ -220,6 +208,23 @@ internal fun ChipDetailsDialog(
                 Text(stringResource(CoreUiStrings.ok))
             }
         }
+    )
+}
+
+/** One top line of a detail dialog, centred, drawn as strong as its [DialogLine.emphasis]. */
+@Composable
+internal fun DialogLineText(line: DialogLine) {
+    Text(
+        text = line.text,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = when (line.emphasis) {
+            LineEmphasis.NONE                         -> null
+            LineEmphasis.VALUE, LineEmphasis.VARIABLE -> FontWeight.Medium
+            LineEmphasis.AVERAGE                      -> FontWeight.Bold
+        },
+        fontStyle = if (line.emphasis == LineEmphasis.VARIABLE) FontStyle.Italic else null,
+        color = if (line.emphasis == LineEmphasis.NONE) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        textAlign = TextAlign.Center
     )
 }
 
@@ -306,13 +311,20 @@ internal fun BarRow(label: String, bar: BarValue, color: Color, markerFraction: 
         markerColor = markerColor
     )
 
-/** A rounded bar track with coloured [segments] and an optional dashed [markerFraction] line. Decorative: the values are text next to it. */
+/** A line across a bar track at [fraction], dashed (a limit or zero) or solid (a result). */
+internal data class BarMarker(val fraction: Float, val color: Color, val dashed: Boolean = true)
+
+/**
+ * A rounded bar track with coloured [segments], an optional dashed [markerFraction] line and [moreMarkers].
+ * Decorative: the values are text next to it.
+ */
 @Composable
 internal fun BarTrack(
     segments: List<TrackSegment>,
     modifier: Modifier = Modifier,
     markerFraction: Float? = null,
-    markerColor: Color = Color.Unspecified
+    markerColor: Color = Color.Unspecified,
+    moreMarkers: List<BarMarker> = emptyList()
 ) {
     val trackColor = MaterialTheme.colorScheme.surfaceContainerLow
     Canvas(
@@ -331,14 +343,14 @@ internal fun BarTrack(
                 size = Size(size.width * abs(end - start), size.height)
             )
         }
-        markerFraction?.let { fraction ->
-            val x = size.width * fraction.coerceIn(0f, 1f)
+        (listOfNotNull(markerFraction?.let { BarMarker(it, markerColor) }) + moreMarkers).forEach { marker ->
+            val x = size.width * marker.fraction.coerceIn(0f, 1f)
             drawLine(
-                color = markerColor,
+                color = marker.color,
                 start = Offset(x, 0f),
                 end = Offset(x, size.height),
                 strokeWidth = CHART_STROKE.toPx(),
-                pathEffect = dashEffect()
+                pathEffect = if (marker.dashed) dashEffect() else null
             )
         }
     }
@@ -441,15 +453,16 @@ internal fun EquationBox(content: @Composable ColumnScope.() -> Unit) {
 
 /**
  * One equation: values and operators. Always left to right, also in RTL languages, because
- * maths reads left to right there too. [badge] puts a step number in front.
+ * maths reads left to right there too. [badge] puts a step number in front. Each value keeps its
+ * full width; a row that is too wide for the dialog goes on in a second line instead of cutting values.
  */
 @Composable
 internal fun EquationRow(badge: String = "", content: @Composable RowScope.() -> Unit) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(AapsSpacing.extraSmall, Alignment.CenterHorizontally)
+            horizontalArrangement = Arrangement.spacedBy(AapsSpacing.small, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
         ) {
             if (badge.isNotEmpty()) {
                 Box(modifier = Modifier.padding(top = AapsSpacing.small)) { NumberBadge(badge) }
@@ -463,7 +476,8 @@ internal fun EquationRow(badge: String = "", content: @Composable RowScope.() ->
  * One value of an equation with its [label] below: plain text in [color] (null = neutral) with a thin
  * underline in the same colour. [result] = the value after "=", drawn bold. [limit] = a limit value
  * (max basal), its underline is dashed in the error colour. [italic] and [labelBold] are for the ISF
- * dialog, where italic means variable ISF and bold means average ISF.
+ * dialog, where italic means variable ISF and bold means average ISF. With [onClick] the value is a
+ * button that explains it ([onClickLabel] is what a screen reader says it does).
  */
 @Composable
 internal fun RowScope.EquationTerm(
@@ -473,12 +487,17 @@ internal fun RowScope.EquationTerm(
     result: Boolean = false,
     limit: Boolean = false,
     italic: Boolean = false,
-    labelBold: Boolean = false
+    labelBold: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null
 ) {
     val foreground = color ?: MaterialTheme.colorScheme.onSurface
     val underline = if (limit) MaterialTheme.colorScheme.error else foreground.copy(alpha = UNDERLINE_ALPHA)
     Column(
-        modifier = Modifier.weight(1f),
+        modifier = if (onClick != null) Modifier
+            .clip(RoundedCornerShape(AapsSpacing.small))
+            .clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
+        else Modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)
     ) {
@@ -530,6 +549,26 @@ internal fun EquationOp(symbol: String) {
     )
 }
 
+/** The algorithm's own reason text under a "Reason" heading, so it is not taken for an equation. */
+@Composable
+internal fun ReasonBox(reason: String) {
+    EquationBox {
+        Text(
+            text = stringResource(CoreUiStrings.reason),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            text = reason,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
 /** A small grey note line under an equation. */
 @Composable
 internal fun EquationNote(text: String, color: Color? = null) {
@@ -571,11 +610,15 @@ internal class ChartText(private val measurer: TextMeasurer, private val style: 
     }
 }
 
-/** A one-line scale (autosens ratio, target): a track with tick labels under it and [draw] on top. */
+/**
+ * A one-line scale (autosens ratio, target): a track with tick labels under it and [draw] on top.
+ * With [roomBelow] there is space for a value label under the track too.
+ */
 @Composable
 internal fun ScaleCanvas(
     ticks: List<ScaleTick>,
     description: String,
+    roomBelow: Boolean = false,
     draw: DrawScope.(track: Rect, text: ChartText) -> Unit
 ) {
     val measurer = rememberTextMeasurer()
@@ -585,14 +628,14 @@ internal fun ScaleCanvas(
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(CHART_HEIGHT * 0.6f)
+            .height(CHART_HEIGHT * if (roomBelow) 0.95f else 0.6f)
             .semantics { contentDescription = description }
     ) {
         val gap = AapsSpacing.small.toPx()
         val labels = ticks.map { measurer.measure(it.label, labelStyle) }
         val labelHeight = labels.maxOfOrNull { it.size.height } ?: 0
         val trackHeight = BAR_HEIGHT.toPx() * 0.7f
-        val centerY = (size.height - labelHeight - gap) * 0.6f
+        val centerY = (size.height - labelHeight - gap) * if (roomBelow) 0.45f else 0.6f
         val track = Rect(CHART_DOT_RADIUS.toPx(), centerY - trackHeight / 2, size.width - CHART_DOT_RADIUS.toPx(), centerY + trackHeight / 2)
         ticks.forEachIndexed { i, tick ->
             val layout = labels[i]

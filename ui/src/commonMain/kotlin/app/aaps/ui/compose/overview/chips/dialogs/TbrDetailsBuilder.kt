@@ -32,22 +32,30 @@ class TbrDetailsBuilder(
     private val profileFunction: ProfileFunction,
     private val preferences: Preferences,
     private val dateUtil: DateUtil,
-    private val source: ChipDetailsSource
+    private val source: ChipDetailsSource,
+    private val autosensDetailsBuilder: AutosensDetailsBuilder
 ) {
 
     suspend fun build(basalGraph: BasalGraphData?): TbrDetailsUiState {
         val now = dateUtil.now()
         val profile = profileFunction.getProfile()
         val runningText = persistenceLayer.getTemporaryBasalActiveAt(now)?.let { tb -> profile?.let { tb.toStringFull(it, dateUtil, source.rh) } }
-        return build(source.loopRun(), profile?.getBasal(), runningText, basalGraph)
+        return build(source.loopRun(), profile?.getBasal(), runningText, basalGraph, autosensDetailsBuilder.currentRatioSource())
     }
 
     /**
      * @param run the newest loop run, null when there is none
      * @param profileBasal the current profile basal in U/h, null without a profile
      * @param runningTempText the temp basal running now, as the old text dialog showed it
+     * @param ratioSource where the ratio of the run comes from (autosens, TDD, temp target), null when not known
      */
-    internal fun build(run: LoopRunInfo?, profileBasal: Double?, runningTempText: String?, basalGraph: BasalGraphData?): TbrDetailsUiState {
+    internal fun build(
+        run: LoopRunInfo?,
+        profileBasal: Double?,
+        runningTempText: String?,
+        basalGraph: BasalGraphData?,
+        ratioSource: AutosensDetailsBuilder.RatioSource? = null
+    ): TbrDetailsUiState {
         val rh = source.rh
         val df = source.decimalFormatter
         val rt = run?.rt
@@ -78,9 +86,27 @@ class TbrDetailsBuilder(
         val lowTempWithoutSmb = smbPath && smbGiven == null
         val capped = path != null && requested != null && maxSafe != null && requested > maxSafe
         val target = rt?.targetBG
-        val insulinReq = d?.insulinReqUncapped
+        // The rate is made from insulinReq after the max IOB limit
+        val insulinReq = if (d?.maxIobLimited == true) rt?.insulinReq else d?.insulinReqUncapped
         val needed = rt?.let { needed(it) }
         val algorithmBasal = d?.algorithmBasal
+        val ratio = rt?.sensitivityRatio
+        // basal = round_basal(profile basal × sensitivityRatio), DetermineBasalSMB
+        val basalSum = if (basal != null && ratio != null && algorithmBasal != null)
+            TbrBasalSum(
+                profile = df.to2Decimal(basal),
+                ratio = df.to2Decimal(ratio),
+                ratioLabel = rh.gs(
+                    when (ratioSource) {
+                        AutosensDetailsBuilder.RatioSource.AUTOSENS    -> UiStrings.chip_details_autosens
+                        AutosensDetailsBuilder.RatioSource.TDD         -> UiStrings.chip_details_tdd_ratio
+                        AutosensDetailsBuilder.RatioSource.TEMP_TARGET -> CoreUiStrings.temporary_target
+                        else                                           -> UiStrings.chip_details_ratio_label
+                    }
+                ),
+                algorithm = df.to2Decimal(algorithmBasal),
+                approx = df.to2Decimal(round(basal, 2) * round(ratio, 2)) != df.to2Decimal(algorithmBasal)
+            ) else null
         // On the SMB path this is the rate without the SMB: the dialog labels it "No SMB"
         val rateSum = if (needed != null && algorithmBasal != null && requested != null && insulinReq != null)
             TbrRate(
@@ -115,6 +141,7 @@ class TbrDetailsBuilder(
             noSmbRate = if (smbPath && requested != null) bar(if (maxSafe != null) min(requested, maxSafe) else requested) else null,
             maxBasalFraction = maxSafe?.let { fraction(it, 0.0, top) },
             maxBasal = maxSafe?.let { source.rateUnits(it) }.orEmpty(),
+            basalSum = basalSum,
             prediction = rt?.let { prediction(it, runTime ?: 0L) },
             needed = needed,
             rate = rateSum,
@@ -135,12 +162,15 @@ class TbrDetailsBuilder(
     }
 
     /**
-     * Step 1 of the high temp and the SMB: `( min(minPredBG, eventualBG) − target ) ÷ ISF = insulinReq`.
-     * Null for every other path, and when max IOB cut insulinReq (a step the sum does not show).
+     * Step 1 of the high temp and the SMB: `( min(minPredBG, eventualBG) − target ) ÷ ISF = insulinReq`,
+     * then `→ max IOB` when max IOB cut it. Null for every other path.
      */
     internal fun needed(rt: RT): TbrNeeded? {
         val d = rt.details ?: return null
-        if (d.tempBasalPath == null || d.maxIobLimited != false) return null
+        val maxIobLimited = d.maxIobLimited ?: return null
+        if (d.tempBasalPath == null) return null
+        // insulinReq after the max IOB limit: max_iob − IOB
+        val capped = if (maxIobLimited) rt.insulinReq ?: return null else null
         val lowest = d.minPredBG?.let { mp -> rt.eventualBG?.let { min(mp, it) } } ?: return null
         val target = rt.targetBG ?: return null
         val isf = d.insulinReqSens?.takeIf { it > 0.0 } ?: return null
@@ -152,8 +182,9 @@ class TbrDetailsBuilder(
             target = source.bg(target),
             isf = source.bg(isf),
             insulinReq = df.to2Decimal(insulinReq),
-            insulinReqText = source.insulinUnits(insulinReq),
-            approx = df.to2Decimal(shown) != df.to2Decimal(insulinReq)
+            insulinReqText = source.insulinUnits(capped ?: insulinReq),
+            approx = df.to2Decimal(shown) != df.to2Decimal(insulinReq),
+            maxIobCap = capped?.let { df.to2Decimal(it) }
         )
     }
 
@@ -193,11 +224,14 @@ class TbrDetailsBuilder(
         val pu = source.profileUtil
         val lowMark = pu.convertToMgdlDetect(preferences.get(UnitDoubleKey.OverviewLowMark))
         val highMark = pu.convertToMgdlDetect(preferences.get(UnitDoubleKey.OverviewHighMark))
-        val values = curves.values.flatten().map { it.toDouble() } + target + lowMark + highMark
+        val d = rt.details
+        // The SMB guard (minGuardBG) and the low limit it is compared with: lines in the chart
+        val guard = d?.minGuardBG
+        val low = d?.threshold
+        val values = curves.values.flatten().map { it.toDouble() } + target + lowMark + highMark + listOfNotNull(guard, low)
         val (range, ticks) = niceRange(source.bgValue(values.min()), source.bgValue(values.max()), 3)
         fun y(mgdl: Double) = fraction(source.bgValue(mgdl), range.start, range.endInclusive)
         fun x(i: Int) = i / (length - 1f)
-        val d = rt.details
         val markers = buildList {
             // The min IOB marker sits on the IOB curve where that value is; the other marked values are blends, not points of one curve
             val minIob = d?.minIOBPredBG
@@ -226,7 +260,11 @@ class TbrDetailsBuilder(
             target = source.bg(target),
             lowest = d?.minPredBG?.let { source.bg(it) }.orEmpty(),
             eventual = rt.eventualBG?.let { source.bg(it) }.orEmpty(),
-            naive = naive
+            naive = naive,
+            guardY = guard?.let { y(it) },
+            guard = guard?.let { source.bg(it) }.orEmpty(),
+            lowY = low?.let { y(it) },
+            low = low?.let { source.bg(it) }.orEmpty()
         )
     }
 

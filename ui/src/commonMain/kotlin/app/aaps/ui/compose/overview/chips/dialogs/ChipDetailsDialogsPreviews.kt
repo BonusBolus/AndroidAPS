@@ -13,18 +13,23 @@ internal object ChipDetailsSamples {
     /** A ratio 0.7..1.6 as a height of the 24 h chart. */
     private fun ratioY(ratio: Double) = ((ratio - 0.7) / 0.9).toFloat()
 
+    /** Sorted deviation heights (0.5 = 0) as columns above and below 0. */
+    private fun deviationColumns(heights: List<Float>, medianY: Float) = DeviationColumns(
+        positive = heights.mapIndexed { i, y -> ChartPoint(i / (heights.size - 1f), maxOf(y, 0.5f)) },
+        negative = heights.mapIndexed { i, y -> ChartPoint(i / (heights.size - 1f), minOf(y, 0.5f)) },
+        medianY = medianY
+    )
+
     val autosens = AutosensDetailsUiState(
         lines = listOf(DialogLine("Autosens Value: 100%"), DialogLine("Autosens in algorithm: 115%", emphasis = LineEmphasis.VALUE)),
         calc = AutosensCalc(
         autosensValue = "100%",
         bgUnit = "mmol/L",
         deviations = DeviationStrips(
-            dots8h = listOf(0.28f, 0.37f, 0.43f, 0.47f, 0.51f, 0.54f, 0.5f, 0.52f, 0.55f, 0.58f, 0.62f, 0.67f, 0.73f, 0.81f),
-            median8h = 0.525f,
-            dots24h = listOf(0.2f, 0.28f, 0.33f, 0.38f, 0.42f, 0.45f, 0.47f, 0.49f, 0.5f, 0.52f, 0.54f, 0.56f, 0.6f, 0.63f, 0.67f, 0.73f, 0.8f),
-            median24h = 0.5f,
-            zero = 0.5f,
-            ticks = listOf(ScaleTick(0.17f, "−0.4"), ScaleTick(0.5f, "0"), ScaleTick(0.83f, "+0.4"))
+            period8h = deviationColumns(listOf(0.28f, 0.37f, 0.43f, 0.47f, 0.5f, 0.51f, 0.52f, 0.54f, 0.55f, 0.58f, 0.62f, 0.67f, 0.73f, 0.81f), 0.525f),
+            period24h = deviationColumns(listOf(0.2f, 0.28f, 0.33f, 0.38f, 0.42f, 0.45f, 0.47f, 0.49f, 0.5f, 0.52f, 0.54f, 0.56f, 0.6f, 0.63f, 0.67f, 0.73f, 0.8f), 0.5f),
+            zeroY = 0.5f,
+            yTicks = listOf(ScaleTick(0.17f, "−0.4"), ScaleTick(0.5f, "0"), ScaleTick(0.83f, "0.4"))
         ),
         period8h = AutosensPeriod(median = "0.02", isf = "5.6", maxBasal = "0.80", ratio = "1.05"),
         period24h = AutosensPeriod(median = "0.00", isf = "5.6", maxBasal = "0.80", ratio = "1.00"),
@@ -194,9 +199,9 @@ internal object ChipDetailsSamples {
         basal = "0.22",
         total = "0.92",
         totalText = "0.92 U",
-        now = IobNowBar(zero = 0.2f, bolusEnd = 0.686f, basalEnd = 0.839f),
+        now = IobNowBar(zero = 0.2f, bolusEnd = 0.686f, basalStart = 0.686f, basalEnd = 0.839f),
         curve = IobCurve(
-            points = iobBolus.indices.map { IobCurvePoint(it / 5f, iobBolus[it], iobTotal[it]) },
+            points = iobBolus.indices.map { IobCurvePoint(it / 5f, iobBolus[it], iobTotal[it], 0f) },
             zeroY = 0f,
             xTicks = listOf(ScaleTick(0f, "now"), ScaleTick(0.2f, "+1h"), ScaleTick(0.4f, "+2h"), ScaleTick(0.6f, "+3h"), ScaleTick(0.8f, "+4h"), ScaleTick(1f, "+5h")),
             yTicks = listOf(ScaleTick(0f, "0"), ScaleTick(1f, "1"))
@@ -290,36 +295,41 @@ internal object ChipDetailsSamples {
         reason = "minGuardBG 3.6 < 3.9"
     )
 
-    private val cobRates = listOf(9.5, 9.5, 9.5, 9.5, 9.5, 9.5, 22.0, 26.0, 30.0, 29.0, 26.0, 22.0, 18.0, 15.0, 13.0, 13.0)
     private val cobDeviations = listOf(0.1, -0.2, 0.3, 0.2, 0.0, 0.4, 1.0, 1.2, 1.4, 1.3, 1.2, 1.0, 0.8, 0.7, 0.6, 0.56)
-
-    /** Absorption 8..32 g/h (zoomed to the data, not from 0) as a height of the rate chart. */
-    private fun rateZoomY(rate: Double) = ((rate - 8.0) / 24.0).toFloat()
 
     /** Deviation −0.5..1.5 as a height of the deviation chart. */
     private fun devY(dev: Double) = ((dev + 0.5) / 2.0).toFloat()
 
     val cob = CobDetailsUiState(
-        lines = listOf(DialogLine("Carbs: 60 g"), DialogLine("COB: 26 g", emphasis = LineEmphasis.VALUE), DialogLine("Absorption now: 13 g/h")),
-        cob = "26 g",
-        meals = listOf(CobMeal(absorbed = 0.85f, remaining = 0.15f, text = "6 / 40 g"), CobMeal(absorbed = 0f, remaining = 0.5f, text = "20 / 20 g")),
+        lines = listOf(
+            DialogLine("Carbs: 60 g"),
+            DialogLine("COB: 26(10) g", emphasis = LineEmphasis.VALUE),
+            DialogLine("Absorption now: 13 g/h"),
+            DialogLine("Min carb impact: 0.44 mmol/L / 5 min")
+        ),
+        cob = "26(10) g",
+        meals = listOf(
+            CobMeal(absorbed = 0.85f, remaining = 0.15f, text = "6 / 40 g"),
+            CobMeal(absorbed = 0f, remaining = 0.5f, future = 0.25f, text = "20 / 20(10) g")
+        ),
         bgUnit = "mmol/L",
         chart = CobChart(
-            points = cobRates.indices.map { i ->
+            points = cobDeviations.indices.map { i ->
                 CobPoint(
-                    x = i / (cobRates.size - 1f),
+                    x = i / (cobDeviations.size - 1f),
                     deviationY = devY(cobDeviations[i]),
                     minUsed = cobDeviations[i] < 0.44,
-                    usedDeviationY = devY(maxOf(cobDeviations[i], 0.44)),
-                    rateY = rateZoomY(cobRates[i])
+                    usedDeviationY = devY(maxOf(cobDeviations[i], 0.44))
                 )
             },
             zeroY = devY(0.0),
-            minImpactY = devY(0.44),
             mealX = listOf(0f, 0.8f),
             xTicks = listOf(ScaleTick(0.33f, "−2h"), ScaleTick(0.66f, "−1h"), ScaleTick(1f, "now")),
-            deviationTicks = listOf(ScaleTick(devY(0.0), "0"), ScaleTick(devY(1.0), "1")),
-            rateTicks = listOf(ScaleTick(rateZoomY(8.0), "8"), ScaleTick(rateZoomY(20.0), "20"), ScaleTick(rateZoomY(32.0), "32"))
+            deviationTicks = listOf(ScaleTick(devY(0.0), "0"), ScaleTick(devY(1.0), "1"))
+        ),
+        hours = listOf(
+            CobHour("12:05", BarValue("10 g/h", 0.4f), 0.38f),
+            CobHour("13:05", BarValue("25 g/h", 1f), 0.38f)
         ),
         deviation = "0.56",
         minDeviation = "0.44",

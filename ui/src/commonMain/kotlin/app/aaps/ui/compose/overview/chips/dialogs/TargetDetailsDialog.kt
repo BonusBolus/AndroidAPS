@@ -105,13 +105,13 @@ private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
         SectionHeader(stringResource(CoreUiStrings.target_label), target, unit = adjustment.bgUnit)
         ScaleCanvas(
             ticks = adjustment.ticks,
-            description = stringResource(UiStrings.a11y_target_scale, adjustment.profileTarget, adjustment.algorithmTarget, adjustment.floorTarget)
+            description = stringResource(UiStrings.a11y_target_scale, adjustment.profileTarget, adjustment.algorithmTarget, adjustment.floorTarget),
+            roomBelow = true
         ) { rect, text ->
             drawRoundRect(track, rect.topLeft, rect.size, CornerRadius(rect.height / 2))
             val floorX = rect.xAt(adjustment.floorPosition)
             drawRoundRect(floor.copy(alpha = FLOOR_ALPHA), rect.topLeft, rect.size.copy(width = floorX - rect.left), CornerRadius(rect.height / 2))
             drawLine(floor, Offset(floorX, rect.top - rect.height), Offset(floorX, rect.bottom + rect.height), CHART_STROKE.toPx() / 2, pathEffect = dashEffect())
-            text.draw(this, floorLabel, Offset(floorX, rect.top - rect.height), color = floor)
             val from = Offset(rect.xAt(adjustment.profilePosition), rect.center.y)
             val to = Offset(rect.xAt(adjustment.algorithmPosition), rect.center.y)
             val r = CHART_DOT_RADIUS.toPx()
@@ -119,9 +119,12 @@ private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
             drawCircle(surface, r, from)
             drawCircle(target, r, from, style = Stroke(CHART_STROKE.toPx()))
             drawCircle(target, r, to)
-            text.draw(this, adjustment.profileTarget, from)
+            // The target in the algorithm above the track, the profile target below it: they never overlap.
+            // The same number twice is shown once.
             text.draw(this, adjustment.algorithmTarget, to)
+            if (adjustment.profileTarget != adjustment.algorithmTarget) text.draw(this, adjustment.profileTarget, from, below = true, color = target)
         }
+        LegendRow { LegendItem(floorLabel, floor, SwatchStyle.DASHED_LINE) }
     }
     EquationBox {
         EquationRow {

@@ -60,8 +60,10 @@ class SmbDetailsBuilder(
             if (d?.smbBlockedByMaxDelta == true) add(rh.gs(UiStrings.chip_details_smb_max_delta))
             if (d?.smbTooSoon == true) d.smbIntervalMinutes?.let { add(rh.gs(UiStrings.chip_details_smb_too_soon, it)) }
         }
-        // The guard is checked only when the settings allowed SMB in this run
-        val guard = if (d?.smbEnabled == true) d.minGuardBG?.let { g -> d.threshold?.let { th -> SmbGuard(source.bg(g), source.bg(th), allowed = d.smbBlockedByGuard != true) } } else null
+        // The guard is checked only when the settings allowed SMB in this run; otherwise it is shown as not checked
+        val guard = d?.minGuardBG?.let { g ->
+            d.threshold?.let { th -> SmbGuard(source.bg(g), source.bg(th), allowed = g >= th, checked = d.smbEnabled == true) }
+        }
         val smbRan = d?.maxBolus != null
         val chain = if (rt != null && smbRan) chain(rt.insulinReq, d, run.oapsProfile?.current_basal) else null
         val iob = rt?.IOB

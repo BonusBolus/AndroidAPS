@@ -1,6 +1,9 @@
 package app.aaps.ui.compose.overview.chips.dialogs
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.graphics.StrokeCap
@@ -51,6 +54,9 @@ private const val ALGORITHM_ALPHA = 0.7f
 /** Alpha of the prediction lines, as on the overview graph. */
 private const val PREDICTION_ALPHA = 0.6f
 
+/** Alpha of the tint behind the guard row. */
+private const val GUARD_BOX_ALPHA = 0.12f
+
 /** Alpha of the part of a rate bar above max basal: asked for, not given. */
 private const val NOT_GIVEN_ALPHA = 0.35f
 
@@ -77,6 +83,8 @@ data class TbrDetailsUiState(
     val maxBasalFraction: Float? = null,
     /** Max basal with unit, e.g. "2.0 U/h". */
     val maxBasal: String = "",
+    /** Where the basal in the algorithm comes from: profile basal × ratio. Null when not known. */
+    val basalSum: TbrBasalSum? = null,
     /** The BG predictions of this loop run. Null when there are none. */
     val prediction: PredictionChart? = null,
     /** Step 1: the insulin needed. Set on the high temp path and the SMB path, null on the others. */
@@ -168,6 +176,18 @@ data class BasalChart(
     val yTicks: List<ScaleTick>
 )
 
+/** `profile basal × ratio = basal in algorithm`. Plain numbers in U/h; the ratio without unit. */
+@Immutable
+data class TbrBasalSum(
+    val profile: String,
+    val ratio: String,
+    /** What the ratio is: "Autosens", "TDD ratio", "Temporary target" or "Ratio". */
+    val ratioLabel: String,
+    val algorithm: String,
+    /** True when round_basal makes the shown numbers not give [algorithm] exactly: "≈". */
+    val approx: Boolean = false
+)
+
 /** `( lowest BG − target ) ÷ ISF = needed`. Plain numbers in the BG unit and U. */
 @Immutable
 data class TbrNeeded(
@@ -177,12 +197,14 @@ data class TbrNeeded(
     val target: String,
     /** The sens used for insulinReq in the BG unit (future sens with dynamic ISF), e.g. "5.6". */
     val isf: String,
-    /** Insulin required in U, after the max IOB cap, plain number, e.g. "0.86". */
+    /** Insulin required in U, before the max IOB limit, plain number, e.g. "0.86". */
     val insulinReq: String,
-    /** The same with unit, e.g. "0.86 U". */
+    /** The insulin used on, with unit, e.g. "0.86 U": after the max IOB limit when there is one. */
     val insulinReqText: String,
     /** True when rounding makes the shown numbers not give [insulinReq] exactly: "≈". */
-    val approx: Boolean = false
+    val approx: Boolean = false,
+    /** insulinReq after the max IOB limit (max IOB − IOB) in U, e.g. "0.40". Null when max IOB did not cut it. */
+    val maxIobCap: String? = null
 )
 
 /** `basal + needed × 2 = rate`, then the max basal cap. Plain numbers. */
@@ -240,7 +262,13 @@ data class PredictionChart(
     /** Eventual BG, e.g. "16.0". */
     val eventual: String,
     /** The naive eventual BG: a marker and a popup with how it is made. Null when it is not shown. */
-    val naive: NaiveEventual? = null
+    val naive: NaiveEventual? = null,
+    /** Height of the SMB guard (minGuardBG), 0..1, and its value. Null when not known. */
+    val guardY: Float? = null,
+    val guard: String = "",
+    /** Height of the low BG limit the guard is compared with, 0..1, and its value. Null when not known. */
+    val lowY: Float? = null,
+    val low: String = ""
 )
 
 /** Naive eventual BG: `BG − IOB × ISF ≈ naive`. Plain numbers in the BG unit and U. */
@@ -341,6 +369,17 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
             if (state.rate?.cappedAt != null && state.smbGiven.isNotEmpty()) EquationNote(stringResource(UiStrings.chip_details_with_smb_line, state.smbGiven))
             state.barNotes.forEach { EquationNote(it) }
         }
+        state.basalSum?.let { sum ->
+            EquationBox {
+                EquationRow {
+                    EquationTerm(sum.profile, stringResource(CoreUiStrings.profile), tempBasal.copy(alpha = PROFILE_ALPHA))
+                    EquationOp(Op.TIMES)
+                    EquationTerm(sum.ratio, sum.ratioLabel, AapsTheme.elementColors.autosens)
+                    EquationOp(if (sum.approx) Op.APPROX else Op.EQUALS)
+                    EquationTerm(sum.algorithm, stringResource(UiStrings.chip_details_algorithm), tempBasal, result = true)
+                }
+            }
+        }
         state.prediction?.let { chart -> PredictionSection(chart, onInfo = { info = it }) }
         val needed = state.needed
         val rate = state.rate
@@ -387,7 +426,7 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
                 state.guard?.let { GuardRow(it.guardBg, it.low, allowed = true, result = stringResource(UiStrings.chip_details_no_low_stop)) }
             }
         }
-        if (state.reason.isNotEmpty()) EquationBox { EquationNote(state.reason) }
+        if (state.reason.isNotEmpty()) ReasonBox(state.reason)
         state.basal?.let { BasalSection(it) }
     }
     info?.let { PredictionInfoDialog(it, state.prediction?.naive, onDismiss = { info = null }) }
@@ -438,15 +477,43 @@ private fun MaxBasalDialog(source: MaxBasalSource, onDismiss: () -> Unit) {
     )
 }
 
-/** `guard ≥ low → result` (or `<` when not [allowed]): the low BG guard of the temp basal and the SMB. */
+/**
+ * `guard ≥ low → result` (or `<` when not [allowed]): the low BG guard of the temp basal and the SMB.
+ * Drawn in a box with a check (passed) or a cross (failed); the same look for both, only the tint and
+ * the sign change. With [checked] false the algorithm did not use the guard: a neutral box, no sign.
+ */
 @Composable
-internal fun GuardRow(guardBg: String, low: String, allowed: Boolean, result: String) {
-    EquationRow {
-        EquationTerm(guardBg, stringResource(UiStrings.chip_details_guard_label), AapsTheme.generalColors.cobPrediction)
-        EquationOp(if (allowed) Op.GREATER_EQUAL else Op.LESS)
-        EquationTerm(low, stringResource(UiStrings.chip_details_low_label), MaterialTheme.colorScheme.error)
-        EquationOp(Op.ARROW)
-        EquationTerm(result, "", result = true, limit = !allowed)
+internal fun GuardRow(guardBg: String, low: String, allowed: Boolean, result: String, checked: Boolean = true) {
+    val passed = AapsTheme.generalColors.bgInRange
+    val failed = MaterialTheme.colorScheme.error
+    val tint = when {
+        !checked -> MaterialTheme.colorScheme.onSurfaceVariant
+        allowed  -> passed
+        else     -> failed
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .background(tint.copy(alpha = GUARD_BOX_ALPHA))
+            .padding(AapsSpacing.medium)
+    ) {
+        if (checked) Icon(
+            imageVector = if (allowed) Icons.Default.Check else Icons.Default.Close,
+            contentDescription = stringResource(if (allowed) UiStrings.chip_details_guard_passed else UiStrings.chip_details_guard_failed),
+            tint = tint
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            EquationRow {
+                EquationTerm(guardBg, stringResource(UiStrings.chip_details_guard_label), AapsTheme.generalColors.cobPrediction)
+                EquationOp(if (allowed) Op.GREATER_EQUAL else Op.LESS)
+                EquationTerm(low, stringResource(UiStrings.chip_details_low_label), MaterialTheme.colorScheme.error)
+                EquationOp(Op.ARROW)
+                EquationTerm(result, "", tint.takeIf { checked }, result = true)
+            }
+        }
     }
 }
 
@@ -462,7 +529,11 @@ internal fun NeededRow(needed: TbrNeeded, badge: String = "") {
         EquationOp(Op.DIVIDE)
         EquationTerm(needed.isf, stringResource(CoreUiStrings.isf_short), isfTextColor())
         EquationOp(if (needed.approx) Op.APPROX else Op.EQUALS)
-        EquationTerm(needed.insulinReq, stringResource(UiStrings.chip_details_needed), AapsTheme.elementColors.insulin, result = true)
+        EquationTerm(needed.insulinReq, stringResource(UiStrings.chip_details_needed), AapsTheme.elementColors.insulin, result = needed.maxIobCap == null)
+        needed.maxIobCap?.let {
+            EquationOp(Op.ARROW)
+            EquationTerm(it, stringResource(UiStrings.chip_details_max_iob), AapsTheme.elementColors.insulin, result = true, limit = true)
+        }
     }
 }
 
@@ -514,6 +585,10 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
     val targetText = stringResource(UiStrings.chip_details_target_line, chart.target)
     val naive = chart.naive
     val naiveText = naive?.let { stringResource(UiStrings.chip_details_marker_naive, it.value) }.orEmpty()
+    val guardColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val lowColor = MaterialTheme.colorScheme.error
+    val guardText = stringResource(UiStrings.chip_details_guard_value, chart.guard)
+    val lowText = stringResource(UiStrings.chip_details_low_value, chart.low)
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(stringResource(UiStrings.chip_details_predicted_bg), MaterialTheme.colorScheme.onSurfaceVariant)
         // The prediction dots of the overview BG graph, its faint in-range shade and the target as a dashed line
@@ -524,9 +599,16 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
             yTicks = chart.yTicks,
             description = stringResource(UiStrings.a11y_prediction, chart.xTicks.lastOrNull()?.label.orEmpty(), chart.lowest, chart.eventual, chart.target),
             shades = listOf(ChartShade(chart.rangeLowY, chart.rangeHighY, range.copy(alpha = IN_RANGE_SHADE_ALPHA))),
-            hLines = listOf(ChartHLine(chart.targetY, target)),
+            hLines = listOfNotNull(
+                ChartHLine(chart.targetY, target),
+                chart.guardY?.let { ChartHLine(it, guardColor) },
+                chart.lowY?.let { ChartHLine(it, lowColor) }
+            ),
             marks = buildList {
                 add(ChartMark(ChartPoint(0.12f, chart.targetY), target, text = targetText, size = 0.dp))
+                // Guard and low limit labelled at the right end, under their line, so they do not hit the target label
+                chart.guardY?.let { add(ChartMark(ChartPoint(0.88f, it), guardColor, text = guardText, below = true, size = 0.dp)) }
+                chart.lowY?.let { add(ChartMark(ChartPoint(0.5f, it), lowColor, text = lowText, below = true, size = 0.dp)) }
                 curves.values.firstOrNull { it.isNotEmpty() }?.first()?.let { add(ChartMark(it, start, size = 4.dp)) }
                 chart.markers.forEachIndexed { i, marker ->
                     add(ChartMark(marker.point, colors.getValue(marker.curve), MarkStyle.RING, markerTexts[i], below = marker.kind == PredictionMarkerKind.MIN_IOB))
@@ -579,7 +661,12 @@ private fun infoParts(info: PredictionInfo): List<Pair<TextRef, Boolean>> = when
     PredictionInfo.IOB   -> listOf(UiStrings.chip_details_part_insulin to true, UiStrings.chip_details_part_deviation to true, UiStrings.chip_details_part_carbs to false)
     PredictionInfo.ZT    -> listOf(UiStrings.chip_details_part_insulin_zero_temp to true, UiStrings.chip_details_part_deviation to false, UiStrings.chip_details_part_carbs to false)
     PredictionInfo.COB   -> listOf(UiStrings.chip_details_part_insulin to true, UiStrings.chip_details_part_deviation_fall to true, UiStrings.chip_details_part_carbs to true)
-    PredictionInfo.UAM   -> listOf(UiStrings.chip_details_part_insulin to true, UiStrings.chip_details_part_uam to true, UiStrings.chip_details_part_carbs to false)
+    PredictionInfo.UAM   -> listOf(
+        UiStrings.chip_details_part_insulin to true,
+        UiStrings.chip_details_part_deviation_fall to true,
+        UiStrings.chip_details_part_uam to true,
+        UiStrings.chip_details_part_carbs to false
+    )
     PredictionInfo.NAIVE -> listOf(UiStrings.chip_details_part_insulin to true, UiStrings.chip_details_part_deviation to false, UiStrings.chip_details_part_carbs to false)
 }
 

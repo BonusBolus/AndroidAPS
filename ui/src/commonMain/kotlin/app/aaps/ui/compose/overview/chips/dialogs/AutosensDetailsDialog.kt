@@ -16,7 +16,9 @@ import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.core.interfaces.overview.graph.SeriesType
 import app.aaps.ui.UiStrings
-import app.aaps.ui.compose.overview.graphs.createPredictionLine
+import app.aaps.core.interfaces.overview.graph.DeviationType
+import app.aaps.ui.compose.overview.graphs.createColumnLine
+import app.aaps.ui.compose.overview.graphs.deviationColor
 import app.aaps.ui.compose.overview.graphs.createSeriesLine
 import app.aaps.ui.compose.overview.graphs.rememberSeriesColors
 import androidx.compose.runtime.remember
@@ -27,9 +29,8 @@ private const val SHADE_ALPHA = 0.6f
 /** Alpha of the autosens min..max band in the 24 h chart. */
 private const val BAND_ALPHA = 0.12f
 
-/** Heights of the 8 h and 24 h rows of deviation dots. */
-private const val ROW_8H = 0.75f
-private const val ROW_24H = 0.25f
+/** The deviation charts are lower than the other charts: there are two of them. */
+private const val DEVIATION_CHART_SHARE = 0.6f
 
 /** What the autosens dialog shows. All values are display-ready. */
 @Immutable
@@ -102,18 +103,23 @@ data class AutosensTdd(
     val approx: Boolean = false
 )
 
-/** Deviation dots of the last 8 h and 24 h. All positions are fractions 0..1 of the width. */
+/** The deviations of the last 8 h and 24 h as columns, on one shared scale. Fractions of the plot. */
 @Immutable
 data class DeviationStrips(
-    val dots8h: List<Float>,
-    val median8h: Float,
-    val dots24h: List<Float>,
-    val median24h: Float,
-    /** Where deviation 0 is. */
-    val zero: Float,
-    /** Deviation labels, e.g. "−0.4", "0", "+0.4". */
-    val ticks: List<ScaleTick>
+    val period8h: DeviationColumns,
+    val period24h: DeviationColumns,
+    /** Where deviation 0 is, 0..1. */
+    val zeroY: Float,
+    /** Deviation labels, e.g. "−0.4", "0", "0.4". */
+    val yTicks: List<ScaleTick>
 )
+
+/**
+ * The deviations of one period, lowest to highest (x 0..1). [positive] has the columns above 0 and
+ * [negative] those below; each list has every x, at 0 where the column belongs to the other list.
+ */
+@Immutable
+data class DeviationColumns(val positive: List<ChartPoint>, val negative: List<ChartPoint>, val medianY: Float)
 
 /** One period of autosens: `1 + median × 12 ÷ ISF ÷ max basal = ratio`. Plain numbers. */
 @Immutable
@@ -181,11 +187,7 @@ data class RatioHistory(
 /** Autosens dialog: how autosens is made, how the algorithm ratio is made, and both over 24 h. */
 @Composable
 fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) {
-    val insulin = AapsTheme.elementColors.insulin
-    val carbs = AapsTheme.elementColors.carbs
     val autosens = AapsTheme.elementColors.autosens
-    val last24h = stringResource(UiStrings.chip_details_last_24h)
-    val avg7d = stringResource(UiStrings.chip_details_7d_avg)
     val calc = state.calc
     val tdd = state.tdd
     val history = state.history
@@ -195,8 +197,11 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
         lines = state.lines,
         onDismiss = onDismiss,
         content = if (!hasContent) null else ({
-            // 1. The autosens value itself.
+            // 1. What the algorithm uses.
+            if (tdd != null) TddPart(tdd)
+            // 2. The autosens value itself.
             if (calc != null) {
+                if (tdd != null) HorizontalDivider()
                 val range = stringResource(UiStrings.chip_details_range, calc.minLabel, calc.maxLabel)
                 SectionHeader(stringResource(UiStrings.chip_details_autosens_value, calc.autosensValue), autosens)
                 DeviationChart(calc)
@@ -218,62 +223,76 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                     if (calc.dataNote.isNotEmpty()) EquationNote(calc.dataNote)
                 }
             }
-            // 2. What the algorithm makes of it.
-            if (tdd != null) {
-                if (calc != null) HorizontalDivider()
-                SectionHeader(stringResource(UiStrings.chip_details_autosens_in_algorithm, tdd.algorithmRatio), autosens)
-                Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-                    SectionHeader(stringResource(CoreUiStrings.insulin_label), insulin, value = stringResource(UiStrings.chip_details_ratio, tdd.insulinRatio))
-                    BarRow(last24h, tdd.insulinLast24h, insulin)
-                    BarRow(avg7d, tdd.insulin7dAvg, insulin.copy(alpha = SHADE_ALPHA))
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-                    SectionHeader(
-                        stringResource(InterfacesStrings.carbs),
-                        carbs,
-                        value = if (tdd.carbsRatio.isEmpty()) "" else stringResource(UiStrings.chip_details_ratio, tdd.carbsRatio)
-                    )
-                    BarRow(last24h, tdd.carbsLast24h, carbs)
-                    BarRow(avg7d, tdd.carbs7dAvg, carbs.copy(alpha = SHADE_ALPHA))
-                }
-                EquationBox {
-                    EquationRow {
-                        EquationTerm(tdd.insulinRatio, stringResource(CoreUiStrings.insulin_label), insulin)
-                        EquationOp(Op.DIVIDE)
-                        EquationTerm(tdd.carbsFactor, stringResource(UiStrings.chip_details_carbs_damped), carbs)
-                        EquationOp(if (tdd.approx) Op.APPROX else Op.EQUALS)
-                        EquationTerm(tdd.algorithmRatio, stringResource(UiStrings.chip_details_algorithm), autosens, result = true)
-                    }
-                    RatioScaleBar(tdd.scale, tdd.algorithmRatio)
-                }
-            }
             // 3. Both over the last 24 h.
             if (history != null) {
                 if (calc != null || tdd != null) HorizontalDivider()
-                Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-                    SectionHeader(last24h, autosens, unit = stringResource(UiStrings.chip_details_ratio_unit))
-                    // The overview series: autosens as on the SENS graph, the algorithm ratio dashed as its partner
-                    val colors = rememberSeriesColors()
-                    DetailsChart(
-                        series = listOf(
-                            ChartSeries(history.autosens, createSeriesLine(SeriesType.SENSITIVITY, colors)),
-                            ChartSeries(history.algorithm, createSeriesLine(SeriesType.ALGO_AUTOSENS, colors))
-                        ),
-                        xTicks = history.xTicks,
-                        yTicks = history.yTicks,
-                        description = stringResource(UiStrings.a11y_autosens_history, history.autosensNow, history.algorithmNow),
-                        shades = if (history.showBand) listOf(ChartShade(history.bandLow, history.bandHigh, autosens.copy(alpha = BAND_ALPHA))) else emptyList(),
-                        marks = listOfNotNull(history.algorithm.lastOrNull()?.let { ChartMark(it, autosens) })
-                    )
-                    LegendRow {
-                        LegendItem(stringResource(UiStrings.chip_details_autosens), colors.colorFor(SeriesType.SENSITIVITY), SwatchStyle.LINE)
-                        LegendItem(stringResource(UiStrings.chip_details_algorithm), colors.colorFor(SeriesType.ALGO_AUTOSENS), SwatchStyle.DASHED_LINE)
-                        if (history.showBand) LegendItem(stringResource(UiStrings.chip_details_autosens_limits, history.bandLowLabel, history.bandHighLabel), autosens.copy(alpha = BAND_ALPHA))
-                    }
-                }
+                HistoryPart(history)
             }
         })
     )
+}
+
+/** How dynamic ISF makes the ratio the algorithm uses. */
+@Composable
+private fun TddPart(tdd: AutosensTdd) {
+    val insulin = AapsTheme.elementColors.insulin
+    val carbs = AapsTheme.elementColors.carbs
+    val autosens = AapsTheme.elementColors.autosens
+    val last24h = stringResource(UiStrings.chip_details_last_24h)
+    val avg7d = stringResource(UiStrings.chip_details_7d_avg)
+    SectionHeader(stringResource(UiStrings.chip_details_autosens_in_algorithm, tdd.algorithmRatio), autosens)
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+        SectionHeader(stringResource(CoreUiStrings.insulin_label), insulin, value = stringResource(UiStrings.chip_details_ratio, tdd.insulinRatio))
+        BarRow(last24h, tdd.insulinLast24h, insulin)
+        BarRow(avg7d, tdd.insulin7dAvg, insulin.copy(alpha = SHADE_ALPHA))
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+        SectionHeader(
+            stringResource(InterfacesStrings.carbs),
+            carbs,
+            value = if (tdd.carbsRatio.isEmpty()) "" else stringResource(UiStrings.chip_details_ratio, tdd.carbsRatio)
+        )
+        BarRow(last24h, tdd.carbsLast24h, carbs)
+        BarRow(avg7d, tdd.carbs7dAvg, carbs.copy(alpha = SHADE_ALPHA))
+    }
+    EquationBox {
+        EquationRow {
+            EquationTerm(tdd.insulinRatio, stringResource(CoreUiStrings.insulin_label), insulin)
+            EquationOp(Op.DIVIDE)
+            EquationTerm(tdd.carbsFactor, stringResource(UiStrings.chip_details_carbs_damped), carbs)
+            EquationOp(if (tdd.approx) Op.APPROX else Op.EQUALS)
+            EquationTerm(tdd.algorithmRatio, stringResource(UiStrings.chip_details_algorithm), autosens, result = true)
+        }
+        RatioScaleBar(tdd.scale, tdd.algorithmRatio)
+    }
+}
+
+/** Autosens and the algorithm ratio of the last 24 h. */
+@Composable
+private fun HistoryPart(history: RatioHistory) {
+    val autosens = AapsTheme.elementColors.autosens
+    val last24h = stringResource(UiStrings.chip_details_last_24h)
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+        SectionHeader(last24h, autosens, unit = stringResource(UiStrings.chip_details_ratio_unit))
+        // The overview series: autosens as on the SENS graph, the algorithm ratio dashed as its partner
+        val colors = rememberSeriesColors()
+        DetailsChart(
+            series = listOf(
+                ChartSeries(history.autosens, createSeriesLine(SeriesType.SENSITIVITY, colors)),
+                ChartSeries(history.algorithm, createSeriesLine(SeriesType.ALGO_AUTOSENS, colors))
+            ),
+            xTicks = history.xTicks,
+            yTicks = history.yTicks,
+            description = stringResource(UiStrings.a11y_autosens_history, history.autosensNow, history.algorithmNow),
+            shades = if (history.showBand) listOf(ChartShade(history.bandLow, history.bandHigh, autosens.copy(alpha = BAND_ALPHA))) else emptyList(),
+            marks = listOfNotNull(history.algorithm.lastOrNull()?.let { ChartMark(it, autosens) })
+        )
+        LegendRow {
+            LegendItem(stringResource(UiStrings.chip_details_autosens), colors.colorFor(SeriesType.SENSITIVITY), SwatchStyle.LINE)
+            LegendItem(stringResource(UiStrings.chip_details_algorithm), colors.colorFor(SeriesType.ALGO_AUTOSENS), SwatchStyle.DASHED_LINE)
+            if (history.showBand) LegendItem(stringResource(UiStrings.chip_details_autosens_limits, history.bandLowLabel, history.bandHighLabel), autosens.copy(alpha = BAND_ALPHA))
+        }
+    }
 }
 
 /** One period row: `1 + median × 12 ÷ ISF ÷ max basal = ratio`. */
@@ -292,33 +311,39 @@ private fun PeriodRow(badge: String, period: AutosensPeriod, medianLabel: String
     }
 }
 
-/** Two rows of deviation dots (8 h, 24 h) with their median as a mark. */
+/**
+ * The deviations of 8 h and 24 h as the overview deviation columns (green above 0, red below), lowest to
+ * highest, with the median as a line: the middle column.
+ */
 @Composable
 private fun DeviationChart(state: AutosensCalc) {
-    val dots = MaterialTheme.colorScheme.onSurface
     val median = AapsTheme.elementColors.autosens
-    val axis = MaterialTheme.colorScheme.outlineVariant
     val strips = state.deviations
-    // The rows of dots, drawn like the prediction dots of the overview
-    val dotLine = remember(dots) { createPredictionLine(dots) }
+    val positiveLine = remember { createColumnLine(deviationColor(DeviationType.POSITIVE)) }
+    val negativeLine = remember { createColumnLine(deviationColor(DeviationType.NEGATIVE)) }
+    val description = stringResource(UiStrings.a11y_deviation_strips, state.period8h.median, state.period24h.median)
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(
             stringResource(UiStrings.chip_details_deviations),
             MaterialTheme.colorScheme.onSurfaceVariant,
             unit = stringResource(UiStrings.chip_details_per_5_min, state.bgUnit)
         )
-        DetailsChart(
-            series = listOf(
-                ChartSeries(strips.dots8h.sorted().map { ChartPoint(it, ROW_8H) }, dotLine),
-                ChartSeries(strips.dots24h.sorted().map { ChartPoint(it, ROW_24H) }, dotLine)
-            ),
-            xTicks = strips.ticks,
-            yTicks = listOf(ScaleTick(ROW_8H, stringResource(UiStrings.chip_details_8h)), ScaleTick(ROW_24H, stringResource(UiStrings.chip_details_24h))),
-            description = stringResource(UiStrings.a11y_deviation_strips, state.period8h.median, state.period24h.median),
-            vLines = listOf(ChartVLine(strips.zero, axis)),
-            marks = listOf(ChartMark(ChartPoint(strips.median8h, ROW_8H), median, MarkStyle.RING), ChartMark(ChartPoint(strips.median24h, ROW_24H), median, MarkStyle.RING))
-        )
-        LegendRow { LegendItem(stringResource(UiStrings.agp_median), median, SwatchStyle.DOT) }
+        listOf(
+            Triple(UiStrings.chip_details_median_8h, strips.period8h, state.period8h.median),
+            Triple(UiStrings.chip_details_median_24h, strips.period24h, state.period24h.median)
+        ).forEach { (title, columns, value) ->
+            SectionHeader(stringResource(title), median, value = value)
+            DetailsChart(
+                series = listOf(ChartSeries(columns.positive, positiveLine), ChartSeries(columns.negative, negativeLine)),
+                xTicks = emptyList(),
+                yTicks = strips.yTicks,
+                description = description,
+                zeroY = strips.zeroY,
+                hLines = listOf(ChartHLine(columns.medianY, median, dashed = false)),
+                height = DETAILS_CHART_HEIGHT * DEVIATION_CHART_SHARE
+            )
+        }
+        LegendRow(note = stringResource(UiStrings.chip_details_lowest_to_highest)) { LegendItem(stringResource(UiStrings.agp_median), median, SwatchStyle.LINE) }
     }
 }
 

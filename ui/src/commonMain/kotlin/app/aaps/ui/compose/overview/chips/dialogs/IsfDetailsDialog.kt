@@ -2,7 +2,18 @@ package app.aaps.ui.compose.overview.chips.dialogs
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.font.FontStyle
@@ -121,6 +132,7 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
     val dynamic = state.dynamic
     val average = state.average
     val colors = rememberSeriesColors()
+    var showBgTerm by remember { mutableStateOf(false) }
     ChipDetailsDialog(
         title = stringResource(UiStrings.chip_details_variable_isf),
         lines = state.lines,
@@ -142,19 +154,17 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
                         EquationOp(Op.TIMES)
                         EquationTerm(dynamic.factor, stringResource(UiStrings.chip_details_factor))
                         EquationOp(Op.TIMES)
-                        EquationTerm(dynamic.bgTerm, stringResource(CoreUiStrings.bg_label), bgColor)
+                        // The BG part: a tap shows how it is made
+                        EquationTerm(
+                            value = dynamic.bgTerm,
+                            label = stringResource(CoreUiStrings.bg_label),
+                            color = bgColor,
+                            onClick = { showBgTerm = true },
+                            onClickLabel = stringResource(UiStrings.chip_details_bg_term_how)
+                        )
                         EquationOp(Op.CLOSE)
                         EquationOp(if (dynamic.approx) Op.APPROX else Op.EQUALS)
                         EquationTerm(dynamic.isf, stringResource(UiStrings.chip_details_variable_isf), isfText, result = true, italic = true)
-                    }
-                    EquationRow {
-                        EquationOp(Op.LN_OPEN)
-                        EquationTerm(dynamic.bg, stringResource(CoreUiStrings.bg_label), bgColor)
-                        EquationOp(Op.DIVIDE)
-                        EquationTerm(dynamic.divisor, stringResource(UiStrings.chip_details_divisor))
-                        EquationOp(Op.PLUS_ONE_CLOSE)
-                        EquationOp(Op.EQUALS)
-                        EquationTerm(dynamic.bgTerm, stringResource(CoreUiStrings.bg_label), bgColor, result = true)
                     }
                 }
             }
@@ -209,5 +219,34 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
                 }
             }
         })
+    )
+    if (showBgTerm && dynamic != null) BgTermDialog(dynamic, onDismiss = { showBgTerm = false })
+}
+
+/** How the BG part of the variable ISF is made: `ln( BG ÷ divisor + 1 )`. */
+@Composable
+private fun BgTermDialog(dynamic: IsfDynamic, onDismiss: () -> Unit) {
+    val bgColor = AapsTheme.generalColors.bgInRange
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(UiStrings.chip_details_bg_term_title), modifier = Modifier.semantics { heading() }) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+                Text(text = stringResource(UiStrings.chip_details_bg_term_text_1), style = MaterialTheme.typography.bodyMedium)
+                Text(text = stringResource(UiStrings.chip_details_bg_term_text_2), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                EquationBox {
+                    EquationRow {
+                        EquationOp(Op.LN_OPEN)
+                        EquationTerm(dynamic.bg, stringResource(CoreUiStrings.bg_label), bgColor)
+                        EquationOp(Op.DIVIDE)
+                        EquationTerm(dynamic.divisor, stringResource(UiStrings.chip_details_divisor))
+                        EquationOp(Op.PLUS_ONE_CLOSE)
+                        EquationOp(Op.EQUALS)
+                        EquationTerm(dynamic.bgTerm, stringResource(CoreUiStrings.bg_label), bgColor, result = true)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(CoreUiStrings.ok)) } }
     )
 }
