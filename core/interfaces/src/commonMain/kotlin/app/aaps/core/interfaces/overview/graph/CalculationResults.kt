@@ -4,6 +4,7 @@ import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.model.TT
 import app.aaps.core.data.model.TrendArrow
+import app.aaps.core.interfaces.overview.TherapyEventLook
 
 /**
  * Domain models for calculated graph data.
@@ -317,7 +318,9 @@ data class TherapyEventGraphPoint(
      */
     val glucoseUserUnits: Double? = null,
     /** The exact event type. [eventType] is coarse; the belt picks the icon and colour from this one. */
-    val type: TE.Type = TE.Type.NONE
+    val type: TE.Type = TE.Type.NONE,
+    /** How the belt draws this event, given by a scene or a rule. Null: as its type. */
+    val look: TherapyEventLook? = null
 )
 
 /**

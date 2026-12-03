@@ -961,10 +961,10 @@ class OverviewDataCacheImpl(
                 }
         } else emptyList()
 
-        // Therapy events, without the ones a rule asked to keep off the belt (they still go to Nightscout)
-        val hiddenFromBelt = therapyEventLooks.all().filterValues { it.hidden }.keys
+        // Therapy events, each with its look. Without the ones a rule asked to keep off the belt (they still go to Nightscout)
+        val looks = therapyEventLooks.all()
         val therapyEventPoints = persistenceLayer.getTherapyEventDataFromToTime(fromTime - T.hours(6).msecs(), toTime)
-            .filter { te -> endOf(te.timestamp, te.duration) >= fromTime && te.timestamp <= toTime && te.timestamp !in hiddenFromBelt }
+            .filter { te -> endOf(te.timestamp, te.duration) >= fromTime && te.timestamp <= toTime && looks[te.timestamp]?.hidden != true }
             .map { te ->
                 val teType = when {
                     te.type == TE.Type.NS_MBG                -> TherapyEventType.MBG
@@ -981,7 +981,8 @@ class OverviewDataCacheImpl(
                     label = therapyEventLabel(te, translator.translate(te.type), profileUtil, rh),
                     duration = te.duration,
                     glucoseUserUnits = te.glucose?.let { profileUtil.fromMgdlToUnits(profileUtil.convertToMgdl(it, te.glucoseUnit)) },
-                    type = te.type
+                    type = te.type,
+                    look = looks[te.timestamp]
                 )
             }
 

@@ -1,6 +1,9 @@
 package app.aaps.ui.compose.overview
 
+import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.RM
+import app.aaps.core.data.model.TE
+import app.aaps.core.data.pump.defs.PumpDescription
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.db.PersistenceLayer
@@ -9,12 +12,15 @@ import app.aaps.core.interfaces.iob.GlucoseStatusProvider
 import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.nsclient.ProcessedDeviceStatusData
+import app.aaps.core.interfaces.overview.TherapyEventLook
 import app.aaps.core.interfaces.overview.TherapyEventLooks
 import app.aaps.core.interfaces.overview.graph.GraphConfig
 import app.aaps.core.interfaces.overview.graph.GraphConfigRepository
+import app.aaps.core.interfaces.overview.graph.TimeRange
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.profile.ProfileUtil
+import app.aaps.core.interfaces.pump.PumpWithConcentration
 import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.ui.UiRestartImpl
@@ -37,6 +43,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.timeout
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
@@ -54,6 +61,9 @@ internal class OverviewDataCacheRunningModeTest {
     private val persistenceLayer: PersistenceLayer = mock()
     private val config: Config = mock()
     private val dateUtil: DateUtil = mock()
+    private val activePlugin: ActivePlugin = mock()
+    private val translator: Translator = mock()
+    private val therapyEventLooks: TherapyEventLooks = mock()
 
     private lateinit var sut: OverviewDataCacheImpl
 
@@ -81,12 +91,12 @@ internal class OverviewDataCacheRunningModeTest {
             config = config,
             processedDeviceStatusData = mock<ProcessedDeviceStatusData>(),
             rxBus = mock<RxBus>(),
-            activePlugin = mock<ActivePlugin>(),
+            activePlugin = activePlugin,
             decimalFormatter = mock<DecimalFormatter>(),
-            translator = mock<Translator>(),
+            translator = translator,
             rh = mock<TextResolver>(),
             uiRestart = UiRestartImpl(),
-            therapyEventLooks = mock<TherapyEventLooks>(),
+            therapyEventLooks = therapyEventLooks,
             fabricPrivacy = mock<FabricPrivacy>(),
             signals = signals,
             // No database observers: the refresh below is the only reader under test.
@@ -138,6 +148,30 @@ internal class OverviewDataCacheRunningModeTest {
         sut.refreshRunningMode()
 
         assertThat(withTimeout(5_000) { sut.runningModeFlow.filterNotNull().first() }.mode).isEqualTo(RM.Mode.CLOSED_LOOP)
+    }
+
+    @Test
+    fun `therapy events carry their look by timestamp, and a hidden one is left out`() = runBlocking<Unit> {
+        val pump: PumpWithConcentration = mock()
+        whenever(pump.pumpDescription).thenReturn(PumpDescription())
+        whenever(activePlugin.activePump).thenReturn(pump)
+        whenever(persistenceLayer.getBolusesFromTimeToTime(any(), any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getCarbsFromTimeToTimeExpanded(any(), any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getExtendedBolusesStartingFromTimeToTime(any(), any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getValidCalibrationEntriesSince(any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getTherapyEventDataFromToTime(any(), any())).thenReturn(
+            listOf(NOW - 3_000, NOW - 2_000, NOW - 1_000).map { TE(timestamp = it, type = TE.Type.NOTE, glucoseUnit = GlucoseUnit.MGDL) }
+        )
+        whenever(translator.translate(any<TE.Type>())).thenReturn("Note")
+        val red = TherapyEventLook(color = "#FF0000")
+        whenever(therapyEventLooks.all()).thenReturn(mapOf(NOW - 2_000 to red, NOW - 1_000 to TherapyEventLook(hidden = true)))
+
+        sut.updateTimeRange(TimeRange(fromTime = NOW - 3_600_000, toTime = NOW, endTime = NOW))
+
+        val events = withTimeout(5_000) { sut.treatmentGraphFlow.first { it.therapyEvents.isNotEmpty() } }.therapyEvents
+        assertThat(events.map { it.timestamp to it.look }).containsExactly(NOW - 3_000 to null, NOW - 2_000 to red).inOrder()
+        // Read once for all events of a refresh, not once per event
+        verify(therapyEventLooks, times(1)).all()
     }
 
     private companion object {

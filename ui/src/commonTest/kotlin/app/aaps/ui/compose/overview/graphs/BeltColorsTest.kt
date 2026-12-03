@@ -2,9 +2,12 @@ package app.aaps.ui.compose.overview.graphs
 
 import androidx.compose.ui.graphics.Color
 import app.aaps.core.data.model.TE
+import app.aaps.core.interfaces.overview.TherapyEventLook
 import app.aaps.core.interfaces.overview.graph.TherapyEventGraphPoint
 import app.aaps.core.interfaces.overview.graph.TherapyEventType
+import app.aaps.core.ui.compose.icons.IcNote
 import app.aaps.core.ui.compose.navigation.LightElementColors
+import app.aaps.ui.compose.scenes.SceneIcons
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -65,5 +68,48 @@ class BeltColorsTest {
     fun theNumberIsGreyWhenTheEventsAreOfDifferentKinds() {
         val grey = Color.Gray
         assertEquals(grey, beltCountColor(listOf(colors.alcohol, colors.health), grey))
+    }
+
+    private fun note(look: TherapyEventLook?, duration: Long = 0) =
+        TherapyEventGraphPoint(0, TherapyEventType.GENERAL, "Note", duration, type = TE.Type.NOTE, look = look)
+
+    @Test
+    fun aLookColourWinsOverTheTypeColour() {
+        assertEquals(Color(0xFF123456), note(TherapyEventLook(color = "#123456")).beltColor(colors))
+    }
+
+    @Test
+    fun aMissingOrBrokenLookColourFallsBackToTheType() {
+        assertEquals(colors.note, note(null).beltColor(colors))
+        assertEquals(colors.note, note(TherapyEventLook()).beltColor(colors))
+        assertEquals(colors.note, note(TherapyEventLook(color = "red")).beltColor(colors))
+        assertEquals(colors.note, note(TherapyEventLook(color = "#12345")).beltColor(colors))
+    }
+
+    @Test
+    fun aKnownLookIconWinsAndAnUnknownOneFallsBackToTheType() {
+        assertEquals(SceneIcons.fromKey("bike").icon, note(TherapyEventLook(icon = "bike")).beltIcon())
+        assertEquals(IcNote, note(TherapyEventLook(icon = "no_such_icon")).beltIcon())
+        assertEquals(IcNote, note(null).beltIcon())
+    }
+
+    @Test
+    fun theOpacityOnlyChangesTheBarLine() {
+        val event = note(TherapyEventLook(color = "#123456", opacity = 40), duration = 60_000)
+        assertEquals(1f, event.beltColor(colors).alpha)
+        assertEquals(0.4f, event.beltBarLineColor(colors).alpha, 0.01f)
+        // Without a look the bar is as before: the full type colour
+        assertEquals(colors.note, note(null, duration = 60_000).beltBarLineColor(colors))
+    }
+
+    @Test
+    fun theNumberComparesTheColoursWithTheirLooks() {
+        val grey = Color.Gray
+        val red = TherapyEventLook(color = "#FF0000")
+        // Two notes, one with a red look: different colours, so grey
+        assertEquals(grey, beltCountColor(listOf(note(null), note(red)).map { it.beltColor(colors) }, grey))
+        // A note and an alcohol event, both red: the same colour
+        val alcohol = TherapyEventGraphPoint(0, TherapyEventType.GENERAL, "Beer", 0, type = TE.Type.ALCOHOL, look = red)
+        assertEquals(Color(0xFFFF0000), beltCountColor(listOf(note(red), alcohol).map { it.beltColor(colors) }, grey))
     }
 }

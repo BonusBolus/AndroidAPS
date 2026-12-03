@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import app.aaps.core.interfaces.overview.graph.TherapyEventType
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.LocalDateUtil
+import app.aaps.core.ui.compose.lookColorOf
 import app.aaps.core.ui.compose.icons.IcActivity
 import app.aaps.core.ui.compose.icons.IcAnnouncement
 import app.aaps.core.ui.compose.icons.IcCannulaChange
@@ -48,6 +50,7 @@ import app.aaps.core.ui.compose.icons.IcPluginInsulin
 import app.aaps.core.ui.compose.icons.IcPumpBattery
 import app.aaps.core.ui.compose.icons.IcQuestion
 import app.aaps.core.ui.compose.navigation.ElementColors
+import app.aaps.ui.compose.scenes.SceneIcons
 import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
 import com.patrykandpatrick.vico.compose.cartesian.CartesianDrawingContext
 import com.patrykandpatrick.vico.compose.cartesian.VicoScrollState
@@ -81,8 +84,14 @@ private val BELT_ICON_TAP_RADIUS = 12.dp
  */
 private val COB_FAILOVER_KEY = ExtraStore.Key<List<ClosedFloatingPointRange<Double>>>()
 
-/** The events of a model that have one moment, no duration, as (x, type), for [BeltIcons]. */
-private val BELT_ICONS_KEY = ExtraStore.Key<List<Pair<Double, TE.Type>>>()
+/** The events of a model that have one moment, no duration, for [BeltIcons]. */
+private val BELT_ICONS_KEY = ExtraStore.Key<List<BeltIconItem>>()
+
+/** One event with one moment on the belt: where it is and how it is drawn, see [beltIcon] and [beltColor]. */
+private data class BeltIconItem(val x: Double, val icon: ImageVector, val color: Color)
+
+/** How a duration bar is drawn: its end icon in full [color], its line in [lineColor], see [beltBarLineColor]. */
+private data class BeltBarStyle(val icon: ImageVector, val color: Color, val lineColor: Color)
 
 /** Size of an event icon on the belt. */
 private val BELT_ICON_SIZE = 16.dp
@@ -152,8 +161,11 @@ fun TreatmentBeltGraphCompose(
     val elementColors = AapsTheme.elementColors
     val mixedCountColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    // One painter for each icon the belt can show
-    val beltPainters = BELT_ICON_VECTORS.associateWith { rememberVectorPainter(it) }
+    // The icons of the events on the belt now. A scene or a rule can give an event any scene icon.
+    val dataVectorsState = remember { mutableStateOf<List<ImageVector>>(emptyList()) }
+    // One painter for each type icon, and for each icon of the current events
+    val beltPainters = (BELT_ICON_VECTORS + dataVectorsState.value).distinct()
+        .associateWith { vector -> key(vector) { rememberVectorPainter(vector) } }
 
     val minX = 0.0
     val maxX = remember(minTimestamp, maxTimestamp) {
@@ -173,7 +185,7 @@ fun TreatmentBeltGraphCompose(
     // Track which series are present (for dynamic line matching)
     val renderedModeSegmentsState = remember { mutableStateOf<List<Triple<Double, Double, RM.Mode>>>(emptyList()) }
     val modeSegmentCountState = remember { mutableIntStateOf(0) }
-    val durationBarTypesState = remember { mutableStateOf<List<TE.Type>>(emptyList()) }
+    val durationBarStylesState = remember { mutableStateOf<List<BeltBarStyle>>(emptyList()) }
 
     // Cache last non-empty running mode data to survive reset() cycles
     val lastRunningModeData = remember { mutableStateOf(runningModeData) }
@@ -181,7 +193,7 @@ fun TreatmentBeltGraphCompose(
         lastRunningModeData.value = runningModeData
     }
 
-    LaunchedEffect(runningModeData, treatmentGraphData, cobData, stableTimeRange) {
+    LaunchedEffect(runningModeData, treatmentGraphData, cobData, stableTimeRange, elementColors) {
         // Don't skip when hasRealTimeRange is false — always populate model to avoid flicker.
         // Use fallback time range so the chart skeleton (axes/border) always renders.
         if (!hasRealTimeRange && lastRunningModeData.value.segments.isEmpty() && lastTreatmentData.value.therapyEvents.isEmpty()) {
@@ -190,7 +202,7 @@ fun TreatmentBeltGraphCompose(
                 lineModel { series(x = normalizerX(maxX), y = NORMALIZER_Y) }
             }
             modeSegmentCountState.intValue = 0
-            durationBarTypesState.value = emptyList()
+            durationBarStylesState.value = emptyList()
             return@LaunchedEffect
         }
 
@@ -218,11 +230,11 @@ fun TreatmentBeltGraphCompose(
         // Events with one moment, drawn by BeltIcons
         val iconEvents = therapyEvents
             .filter { !it.isBeltBar() }
-            .map { timestampToX(it.timestamp, minTimestamp) to it.type }
-            .filter { it.first in minX..maxX }
-            .sortedBy { it.first }
+            .map { BeltIconItem(timestampToX(it.timestamp, minTimestamp), it.beltIcon(), it.beltColor(elementColors)) }
+            .filter { it.x in minX..maxX }
+            .sortedBy { it.x }
 
-        // Duration events — each gets its own 2-point series, with the type that picks its line style
+        // Duration events — each gets its own 2-point series, with the style of its event
         val durationBarSeries = therapyEvents
             .filter { it.isBeltBar() }
             .mapNotNull { event ->
@@ -232,7 +244,7 @@ fun TreatmentBeltGraphCompose(
                 val cStart = startX.coerceIn(minX, maxX)
                 val cEnd = endX.coerceIn(minX, maxX)
                 if (cEnd - cStart < 0.5) return@mapNotNull null
-                Triple(cStart, cEnd, event.type)
+                Triple(cStart, cEnd, BeltBarStyle(event.beltIcon(), event.beltColor(elementColors), event.beltBarLineColor(elementColors)))
             }
 
         // Stretches where carbs absorption fell back to the minimum rate
@@ -262,7 +274,9 @@ fun TreatmentBeltGraphCompose(
         // Update state after transaction
         renderedModeSegmentsState.value = modeSegmentSeries
         modeSegmentCountState.intValue = modeSegmentSeries.size
-        durationBarTypesState.value = durationBarSeries.map { it.third }
+        // The painters first, so the bar lines below always find theirs
+        dataVectorsState.value = (iconEvents.map { it.icon } + durationBarSeries.map { it.third.icon }).distinct()
+        durationBarStylesState.value = durationBarSeries.map { it.third }
     }
 
     // =========================================================================
@@ -277,18 +291,17 @@ fun TreatmentBeltGraphCompose(
 
     // Build lines list dynamically — MUST match series order from LaunchedEffect
     val modeSegmentCount by modeSegmentCountState
-    val durationBarTypes by durationBarTypesState
+    val durationBarStyles by durationBarStylesState
 
-    val lines = remember(modeSegmentCount, renderedModeSegments, durationBarTypes, beltPainters, elementColors, normalizerLine) {
-        // One line style per kind of event, with its icon at the endpoints
-        val barLines = durationBarTypes.distinct().associateWith { type ->
-            val color = type.beltColor(elementColors)
+    val lines = remember(modeSegmentCount, renderedModeSegments, durationBarStyles, beltPainters, elementColors, normalizerLine) {
+        // One line style per look of a bar, with its icon at the endpoints
+        val barLines = durationBarStyles.distinct().associateWith { style ->
             LineCartesianLayer.Line(
-                fill = LineCartesianLayer.LineFill.single(Fill(color)),
+                fill = LineCartesianLayer.LineFill.single(Fill(style.lineColor)),
                 areaFill = null,
                 pointProvider = LineCartesianLayer.PointProvider.single(
                     LineCartesianLayer.Point(
-                        component = PainterComponent(beltPainters.getValue(type.beltIcon()), tint = color),
+                        component = PainterComponent(beltPainters.getValue(style.icon), tint = style.color),
                         size = 14.dp
                     )
                 )
@@ -300,7 +313,7 @@ fun TreatmentBeltGraphCompose(
                 add(createModeSegmentLine(mode.beltColor(elementColors)))
             }
             // 2. Duration bars
-            for (type in durationBarTypes) add(barLines.getValue(type))
+            for (style in durationBarStyles) add(barLines.getValue(style))
             // 3. Normalizer (always last)
             add(normalizerLine)
         }
@@ -338,7 +351,7 @@ fun TreatmentBeltGraphCompose(
     val carbsColor = elementColors.carbs
     // In the carbs colour of the second tier, like the basal on BG
     val cobFailoverDots = remember(carbsColor) { CobFailoverDots(carbsColor.copy(alpha = SECOND_TIER_ALPHA)) }
-    val beltIcons = remember(beltPainters, elementColors, mixedCountColor) { BeltIcons(beltPainters, elementColors, mixedCountColor) }
+    val beltIcons = remember(beltPainters, mixedCountColor) { BeltIcons(beltPainters, mixedCountColor) }
     val beltDecorations = remember(cobFailoverDots, beltIcons, nowLine, visibleRangeReporter, clockChanges, inspectLine) {
         listOfNotNull(cobFailoverDots, beltIcons, nowLine, visibleRangeReporter, clockChanges, inspectLine)
     }
@@ -463,7 +476,23 @@ internal fun TE.Type.beltColor(colors: ElementColors): Color = when (this) {
     else                        -> colors.note
 }
 
-/** Every icon [beltIcon] can give, once each, so the belt can make a painter for each one up front. */
+/**
+ * The belt's icon for this event, also used in the inspect pill: the scene icon of its look when the
+ * key is known, else the icon of its type.
+ */
+internal fun TherapyEventGraphPoint.beltIcon(): ImageVector = look?.icon?.let { SceneIcons.fromKeyOrNull(it)?.icon } ?: type.beltIcon()
+
+/** The belt's colour for this event, also used in the inspect pill: the colour of its look, else the colour of its type. */
+internal fun TherapyEventGraphPoint.beltColor(colors: ElementColors): Color = lookColorOf(look?.color) ?: type.beltColor(colors)
+
+/** The colour of the line of this event's duration bar: [beltColor] at the opacity of its look. The end icon stays full colour. */
+internal fun TherapyEventGraphPoint.beltBarLineColor(colors: ElementColors): Color {
+    val color = beltColor(colors)
+    val opacity = look?.opacity ?: 100
+    return if (opacity >= 100) color else color.copy(alpha = color.alpha * opacity.coerceAtLeast(0) / 100f)
+}
+
+/** Every icon the type [beltIcon] can give, once each, so the belt can make a painter for each one up front. */
 private val BELT_ICON_VECTORS: List<ImageVector> by lazy { TE.Type.entries.map { it.beltIcon() }.distinct() }
 
 /**
@@ -583,15 +612,15 @@ internal fun beltIconGroups(events: List<Double>, pxPerX: Float, iconWidthPx: Fl
  */
 private class BeltIcons(
     private val painters: Map<ImageVector, Painter>,
-    private val colors: ElementColors,
     private val mixedCountColor: Color
 ) : Decoration {
 
-    private val icons = mutableMapOf<TE.Type, PainterComponent>()
+    private val icons = mutableMapOf<Pair<ImageVector, Color>, PainterComponent>()
     private val countTexts = mutableMapOf<Color, TextComponent>()
 
-    private fun icon(type: TE.Type): PainterComponent? =
-        icons[type] ?: painters[type.beltIcon()]?.let { PainterComponent(it, tint = type.beltColor(colors)) }?.also { icons[type] = it }
+    // Null for one frame at most: a model newer than the painters, see dataVectorsState
+    private fun icon(item: BeltIconItem): PainterComponent? =
+        icons[item.icon to item.color] ?: painters[item.icon]?.let { PainterComponent(it, tint = item.color) }?.also { icons[item.icon to item.color] = it }
 
     private fun countText(color: Color): TextComponent =
         countTexts.getOrPut(color) { TextComponent(textStyle = TextStyle(color = color, fontSize = BELT_ICON_COUNT_FONT_SIZE)) }
@@ -605,14 +634,15 @@ private class BeltIcons(
             val size = BELT_ICON_SIZE.pixels
             val half = size / 2
             val centerY = (layerBounds.top + layerBounds.bottom) / 2
-            for ((index, count) in beltIconGroups(events.map { it.first }, pxPerX, size)) {
-                val (x, type) = events[index]
+            for ((index, count) in beltIconGroups(events.map { it.x }, pxPerX, size)) {
+                val item = events[index]
+                val x = item.x
                 val px = layerBounds.left + layerDimensions.startPadding + pxPerX * (x - ranges.minX).toFloat() - scroll
                 // Only an icon fully inside the belt, so neither it nor its number reaches over the axis column
                 if (px - half < layerBounds.left || px + half > layerBounds.right) continue
-                icon(type)?.draw(context, px - half, centerY - half, px + half, centerY + half)
+                icon(item)?.draw(context, px - half, centerY - half, px + half, centerY + half)
                 if (count > 1) {
-                    val color = beltCountColor((index until index + count).map { events[it].second.beltColor(colors) }, mixedCountColor)
+                    val color = beltCountColor((index until index + count).map { events[it].color }, mixedCountColor)
                     countText(color).draw(context, count.toString(), px + half, centerY - half, horizontalPosition = Position.Horizontal.End)
                 }
             }

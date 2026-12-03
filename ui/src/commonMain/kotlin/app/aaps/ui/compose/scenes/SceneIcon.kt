@@ -182,7 +182,10 @@ object SceneIcons {
     private val byKey: Map<String, SceneIconEntry> = allIcons.associateBy { it.key } + ("aaps_activity" to EXERCISE)
 
     /** Resolve icon by persisted key, fallback to Star */
-    fun fromKey(key: String): SceneIconEntry = byKey[key] ?: STAR
+    fun fromKey(key: String): SceneIconEntry = fromKeyOrNull(key) ?: STAR
+
+    /** Resolve icon by persisted key, null for an unknown key */
+    fun fromKeyOrNull(key: String): SceneIconEntry? = byKey[key]
 
     /** All icons organized by category for the picker UI */
     val categories: List<SceneIconCategory> = listOf(
