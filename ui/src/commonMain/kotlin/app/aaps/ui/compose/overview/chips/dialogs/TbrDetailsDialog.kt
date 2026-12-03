@@ -60,9 +60,6 @@ private const val GUARD_BOX_ALPHA = 0.12f
 /** Alpha of the area under the new temp in the basal chart. */
 private const val NEW_TEMP_AREA_ALPHA = 0.3f
 
-/** Alpha of the part of a rate bar above max basal: asked for, not given. */
-private const val NOT_GIVEN_ALPHA = 0.35f
-
 /** What the temp basal dialog shows. All values are display-ready. */
 @Immutable
 data class TbrDetailsUiState(
@@ -271,10 +268,15 @@ data class TbrRate(
     /** Max basal in U/h when the rate was cut to it, e.g. "2.0". Null when it was not. */
     val cappedAt: String? = null,
     /** True when rounding makes the shown numbers not give [rate] exactly: "≈". */
-    val approx: Boolean = false
+    val approx: Boolean = false,
+    /** 2 × insulinReq in U/h, e.g. "1.72". */
+    val twiceNeeded: String = "",
+    /** The basal and the rate (before max basal) on the scale of the rate bars, 0..1. */
+    val basalFraction: Float = 0f,
+    val rateFraction: Float = 0f
 )
 
-/** SMB path: `avg( naive , min IOB ) < target → low temp`. Plain numbers. */
+/** SMB path: `avg( naive , IOB ↓ ) < target → low temp`. Plain numbers; fractions 0..1 of one BG line. */
 @Immutable
 data class TbrSmbLowTemp(
     /** Naive eventual BG in the BG unit, e.g. "1.6". */
@@ -286,7 +288,13 @@ data class TbrSmbLowTemp(
     /** The low temp rate in U/h, e.g. "0.00". */
     val rate: String,
     /** Its duration, e.g. "30 min". */
-    val duration: String
+    val duration: String,
+    /** avg( naive , IOB ↓ ), e.g. "2.4". */
+    val average: String = "",
+    val naiveFraction: Float = 0f,
+    val minIobFraction: Float = 0f,
+    val averageFraction: Float = 0f,
+    val targetFraction: Float = 0f
 )
 
 /** The BG predictions chart. All positions are fractions of the plot; an empty list is a missing curve. */
@@ -338,16 +346,13 @@ data class NaiveEventual(
 /** Which prediction a curve or marker belongs to; picks its colour. */
 enum class PredictionCurve { IOB, ZT, COB, UAM }
 
-/** What a marker shows; picks its label and its shape (lowest: ring, end: dot). */
-enum class PredictionMarkerKind { COB_LOWEST, COB_EVENTUAL, IOB_END, ZT_END, UAM_END }
-
-/** One marked point of a prediction curve. */
+/** One marked point of a prediction curve: its lowest value (ring, "↓") or its last value (dot, "→"). */
 @Immutable
 data class PredictionMarker(
     val point: ChartPoint,
     /** The BG, plain number in the BG unit, e.g. "9.6". */
     val value: String,
-    val kind: PredictionMarkerKind,
+    val lowest: Boolean,
     val curve: PredictionCurve
 )
 
@@ -360,6 +365,8 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
     var info by remember { mutableStateOf<PredictionInfo?>(null) }
     var showMaxBasal by remember { mutableStateOf(false) }
     var showBasalSum by remember { mutableStateOf(false) }
+    var showWithSmb by remember { mutableStateOf(false) }
+    var showSameAsSmb by remember { mutableStateOf(false) }
     ChipDetailsDialog(title = stringResource(CoreUiStrings.temp_basal), lines = state.lines, onDismiss = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
             state.profileBasal?.let { BarRow(stringResource(CoreUiStrings.profile), it, tempBasal.copy(alpha = PROFILE_ALPHA), state.maxBasalFraction, limit) }
@@ -377,7 +384,7 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
             }
             val noSmb = state.noSmbRate
             val notGiven = state.notGiven
-            /** A rate bar; the part above max basal that is not given is drawn dim. */
+            /** A rate bar; the part above max basal that is not given is an empty dashed box in the bar colour. */
             @Composable
             fun RateBar(label: String, bar: BarValue, color: Color) =
                 if (notGiven == null) BarRow(label, bar, color, state.maxBasalFraction, limit)
@@ -386,7 +393,7 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
                     value = bar.text,
                     segments = listOf(
                         TrackSegment(0f, bar.fraction, color),
-                        TrackSegment(state.maxBasalFraction ?: 1f, notGiven.requestedFraction, color.copy(alpha = NOT_GIVEN_ALPHA))
+                        TrackSegment(state.maxBasalFraction ?: 1f, notGiven.requestedFraction, color, outline = true)
                     ),
                     markerFraction = state.maxBasalFraction,
                     markerColor = limit
@@ -401,21 +408,24 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
             )
             if (noSmb != null) {
                 RateBar(stringResource(UiStrings.chip_details_no_smb), noSmb, MaterialTheme.colorScheme.outline)
-                state.tempBasal?.let { BarRow(tempLabel, it, tempBasal, state.maxBasalFraction, limit) }
+                // A tap on "With SMB" explains why the temp is low while an SMB goes out
+                state.tempBasal?.let {
+                    BarRow(
+                        label = tempLabel,
+                        bar = it,
+                        color = tempBasal,
+                        markerFraction = state.maxBasalFraction,
+                        markerColor = limit,
+                        onLabelClick = { showWithSmb = true },
+                        onLabelClickLabel = stringResource(UiStrings.chip_details_with_smb_how)
+                    )
+                }
             } else {
                 state.tempBasal?.let { RateBar(tempLabel, it, tempBasal) }
             }
             if (state.cancelled) EquationNote(stringResource(UiStrings.chip_details_temp_cancelled))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                val source = state.maxBasalSource
-                // A tap on max basal shows how it is made (master only)
-                Text(
-                    text = if (state.maxBasal.isEmpty()) "" else stringResource(UiStrings.chip_details_max, state.maxBasal),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = limit,
-                    textDecoration = if (source != null) TextDecoration.Underline else null,
-                    modifier = if (source != null) Modifier.clickable(role = Role.Button, onClickLabel = stringResource(UiStrings.chip_details_max_basal_how)) { showMaxBasal = true } else Modifier
-                )
+                MaxBasalText(state) { showMaxBasal = true }
                 notGiven?.let {
                     Text(
                         text = stringResource(UiStrings.chip_details_not_given, it.amount),
@@ -425,9 +435,7 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
                     )
                 }
             }
-            if (notGiven != null) EquationNote(stringResource(UiStrings.chip_details_no_smb_line))
-            // Max basal cut the rate, but the SMB really given in this run gives that insulin anyway
-            if (state.rate?.cappedAt != null && state.smbGiven.isNotEmpty()) EquationNote(stringResource(UiStrings.chip_details_with_smb_line, state.smbGiven))
+            if (notGiven != null && noSmb == null) EquationNote(stringResource(UiStrings.chip_details_no_smb_line))
             state.barNotes.forEach { EquationNote(it) }
         }
         state.prediction?.let { chart -> PredictionSection(chart, onInfo = { info = it }) }
@@ -437,44 +445,10 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
         val rate = state.rate
         if (needed != null) {
             EquationBox {
-                NeededRow(needed, badge = "1")
-                if (rate != null) {
-                    EquationRow(badge = "2") {
-                        EquationTerm(rate.basal, stringResource(CoreUiStrings.basal), tempBasal)
-                        EquationOp(Op.PLUS)
-                        EquationTerm(rate.insulinReq, stringResource(UiStrings.chip_details_needed), AapsTheme.elementColors.insulin)
-                        EquationOp(Op.TIMES_2)
-                        EquationOp(if (rate.approx) Op.APPROX else Op.EQUALS)
-                        EquationTerm(
-                            value = rate.rate,
-                            label = if (smbPath) stringResource(UiStrings.chip_details_no_smb) else stringResource(CoreUiStrings.units_insulin_rate),
-                            color = if (smbPath) null else tempBasal,
-                            result = rate.cappedAt == null
-                        )
-                        rate.cappedAt?.let {
-                            EquationOp(Op.ARROW)
-                            EquationTerm(it, stringResource(UiStrings.chip_details_max_label), result = true, limit = true)
-                        }
-                    }
-                }
-                state.smbLowTemp?.let { low ->
-                    state.prediction?.naive?.let { naive -> NaiveRow(naive) }
-                    EquationRow(badge = "3") {
-                        EquationOp(Op.AVG_OPEN)
-                        EquationTerm(low.naive, stringResource(UiStrings.chip_details_naive), AapsTheme.generalColors.iobPrediction)
-                        EquationOp(Op.COMMA)
-                        EquationTerm(low.minIob, stringResource(UiStrings.chip_details_min_iob), AapsTheme.generalColors.iobPrediction)
-                        EquationOp(Op.CLOSE)
-                        EquationOp(Op.LESS)
-                        EquationTerm(low.target, stringResource(CoreUiStrings.target_label), AapsTheme.elementColors.tempTarget)
-                        EquationOp(Op.ARROW)
-                        EquationTerm(low.rate, low.duration, tempBasal, result = true)
-                    }
-                    if (state.smbGiven.isNotEmpty()) {
-                        EquationNote(stringResource(UiStrings.chip_details_same_as_smb, needed.insulinReqText))
-                        EquationNote(stringResource(UiStrings.chip_details_smb_holds_basal))
-                    }
-                }
+                // On the SMB path a tap on "Needed" tells it is the same insulin as the SMB
+                NeededRow(needed, onNeededClick = if (smbPath && state.smbGiven.isNotEmpty()) ({ showSameAsSmb = true }) else null)
+                rate?.let { RateSumBar(it, state, smbPath, onBasalClick = if (state.basalSum != null) ({ showBasalSum = true }) else null) }
+                state.smbLowTemp?.let { SmbLowTempBar(it, smbGiven = state.smbGiven.isNotEmpty()) }
                 state.guard?.let { GuardRow(it.guardBg, it.low, allowed = true, result = stringResource(UiStrings.chip_details_no_low_stop)) }
             }
         }
@@ -484,6 +458,131 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
     info?.let { PredictionInfoDialog(it, state.prediction?.naive, onDismiss = { info = null }) }
     state.maxBasalSource?.let { if (showMaxBasal) MaxBasalDialog(it, onDismiss = { showMaxBasal = false }) }
     state.basalSum?.let { if (showBasalSum) BasalSumDialog(it, onDismiss = { showBasalSum = false }) }
+    if (showWithSmb) {
+        InfoDialog(stringResource(UiStrings.chip_details_with_smb), onDismiss = { showWithSmb = false }) {
+            if (state.notGiven != null || state.rate?.cappedAt != null) EquationNote(stringResource(UiStrings.chip_details_no_smb_line))
+            if (state.smbGiven.isNotEmpty()) EquationNote(stringResource(UiStrings.chip_details_with_smb_line, state.smbGiven))
+            EquationNote(stringResource(UiStrings.chip_details_smb_holds_basal))
+        }
+    }
+    state.needed?.let { needed ->
+        if (showSameAsSmb) InfoDialog(stringResource(UiStrings.chip_details_needed), onDismiss = { showSameAsSmb = false }) {
+            EquationNote(stringResource(UiStrings.chip_details_same_as_smb, needed.insulinReqText))
+        }
+    }
+}
+
+/** "max 2.0 U/h" under the rate bars; a tap shows how max basal is made (master only). */
+@Composable
+private fun MaxBasalText(state: TbrDetailsUiState, onClick: () -> Unit) {
+    val source = state.maxBasalSource
+    Text(
+        text = if (state.maxBasal.isEmpty()) "" else stringResource(UiStrings.chip_details_max, state.maxBasal),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.error,
+        textDecoration = if (source != null) TextDecoration.Underline else null,
+        modifier = if (source != null) Modifier.clickable(role = Role.Button, onClickLabel = stringResource(UiStrings.chip_details_max_basal_how), onClick = onClick) else Modifier
+    )
+}
+
+/**
+ * Step 2 as one bar: the basal, then 2 × needed on top, the max basal line and the part above it that is
+ * not given as an empty dashed box. A tap on "Rate" shows the sum, a tap on "Basal" where the basal comes from.
+ */
+@Composable
+private fun RateSumBar(rate: TbrRate, state: TbrDetailsUiState, smbPath: Boolean, onBasalClick: (() -> Unit)?) {
+    val tempBasal = AapsTheme.elementColors.tempBasal
+    val limit = MaterialTheme.colorScheme.error
+    val max = state.maxBasalFraction
+    val given = if (max != null && rate.cappedAt != null) minOf(rate.rateFraction, max) else rate.rateFraction
+    var showSum by remember { mutableStateOf(false) }
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+        BarRow(
+            label = stringResource(if (smbPath) UiStrings.chip_details_no_smb else UiStrings.chip_details_rate),
+            value = rate.cappedAt ?: rate.rate,
+            segments = buildList {
+                add(TrackSegment(0f, rate.basalFraction, tempBasal.copy(alpha = ALGORITHM_ALPHA)))
+                add(TrackSegment(rate.basalFraction, given, tempBasal))
+                if (rate.cappedAt != null && max != null) add(TrackSegment(max, rate.rateFraction, tempBasal, outline = true))
+            },
+            markerFraction = max,
+            markerColor = limit,
+            valueBold = true,
+            onLabelClick = { showSum = true },
+            onLabelClickLabel = stringResource(UiStrings.chip_details_rate_how)
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
+            LegendItem(
+                text = stringResource(UiStrings.chip_details_name_value, stringResource(CoreUiStrings.basal), rate.basal),
+                color = tempBasal.copy(alpha = ALGORITHM_ALPHA),
+                onClick = onBasalClick,
+                onClickLabel = stringResource(UiStrings.chip_details_basal_how)
+            )
+            LegendItem(stringResource(UiStrings.chip_details_twice_needed, rate.twiceNeeded), tempBasal)
+            if (rate.cappedAt != null) LegendItem(stringResource(UiStrings.chip_details_not_given_label), tempBasal, SwatchStyle.DASHED_BOX)
+            if (state.maxBasal.isNotEmpty()) LegendItem(stringResource(UiStrings.chip_details_max, state.maxBasal), limit, SwatchStyle.DASHED_LINE)
+        }
+    }
+    if (showSum) InfoDialog(stringResource(UiStrings.chip_details_rate), onDismiss = { showSum = false }) {
+        EquationBox {
+            EquationRow(compact = true) {
+                EquationTerm(rate.basal, stringResource(CoreUiStrings.basal), tempBasal)
+                EquationOp(Op.PLUS)
+                EquationTerm(rate.insulinReq, stringResource(UiStrings.chip_details_needed), AapsTheme.elementColors.insulin)
+                EquationOp(Op.TIMES_2)
+                EquationOp(if (rate.approx) Op.APPROX else Op.EQUALS)
+                EquationTerm(
+                    value = rate.rate,
+                    label = if (smbPath) stringResource(UiStrings.chip_details_no_smb) else stringResource(CoreUiStrings.units_insulin_rate),
+                    color = if (smbPath) null else tempBasal,
+                    result = rate.cappedAt == null
+                )
+                rate.cappedAt?.let {
+                    EquationOp(Op.ARROW)
+                    EquationTerm(it, stringResource(UiStrings.chip_details_max_label), result = true, limit = true)
+                }
+            }
+            if (smbPath) EquationNote(stringResource(UiStrings.chip_details_no_smb_rate_note))
+        }
+    }
+}
+
+/**
+ * Step 3, SMB path: naive, IOB ↓, their average and the target on one BG line. The gap from the average up
+ * to the target is what the loop holds back as a low temp.
+ */
+@Composable
+private fun SmbLowTempBar(low: TbrSmbLowTemp, smbGiven: Boolean) {
+    val tempBasal = AapsTheme.elementColors.tempBasal
+    val target = AapsTheme.elementColors.tempTarget
+    val iob = AapsTheme.generalColors.iobPrediction
+    val naive = MaterialTheme.colorScheme.onSurface
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+        BarTrack(
+            // The gap below target, in the temp basal colour: basal held back
+            segments = listOf(TrackSegment(low.averageFraction, low.targetFraction, tempBasal, outline = true)),
+            moreMarkers = listOf(
+                BarMarker(low.naiveFraction, naive),
+                BarMarker(low.minIobFraction, iob),
+                BarMarker(low.averageFraction, tempBasal, dashed = false),
+                BarMarker(low.targetFraction, target)
+            )
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
+            LegendItem(stringResource(UiStrings.chip_details_marker_naive, low.naive), naive, SwatchStyle.DASHED_LINE)
+            LegendItem(stringResource(UiStrings.chip_details_marker_lowest, stringResource(CoreUiStrings.iob), low.minIob), iob, SwatchStyle.DASHED_LINE)
+            LegendItem(stringResource(UiStrings.chip_details_average_value, low.average), tempBasal, SwatchStyle.LINE)
+            LegendItem(stringResource(UiStrings.chip_details_target_line, low.target), target, SwatchStyle.DASHED_LINE)
+        }
+        EquationRow(compact = true) {
+            EquationTerm(low.average, stringResource(UiStrings.chip_details_average), tempBasal)
+            EquationOp(Op.LESS)
+            EquationTerm(low.target, stringResource(CoreUiStrings.target_label), target)
+            EquationOp(Op.ARROW)
+            EquationTerm(low.rate, low.duration, tempBasal, result = true)
+        }
+        if (smbGiven) EquationNote(stringResource(UiStrings.chip_details_smb_holds_basal))
+    }
 }
 
 /** `profile basal × ratio = basal in algorithm`, opened from the "Algorithm" bar. */
@@ -524,7 +623,7 @@ private fun LowGuardSteps(low: TbrLowGuard) {
             EquationOp(Op.OPEN)
             EquationTerm(low.target, stringResource(CoreUiStrings.target_label), AapsTheme.elementColors.tempTarget)
             EquationOp(Op.MINUS)
-            EquationTerm(low.guard, stringResource(UiStrings.chip_details_guard_label), AapsTheme.generalColors.cobPrediction)
+            EquationTerm(low.guard, stringResource(UiStrings.chip_details_guard_label))
             EquationOp(Op.CLOSE)
             EquationOp(Op.DIVIDE)
             EquationTerm(low.isf, stringResource(CoreUiStrings.isf_short), isfTextColor())
@@ -633,7 +732,16 @@ private fun MaxBasalDialog(source: MaxBasalSource, onDismiss: () -> Unit) {
  * the sign change. With [checked] false the algorithm did not use the guard: a neutral box, no sign.
  */
 @Composable
-internal fun GuardRow(guardBg: String, low: String, allowed: Boolean, result: String, checked: Boolean = true, label: String = stringResource(UiStrings.chip_details_guard_label)) {
+internal fun GuardRow(
+    guardBg: String,
+    low: String,
+    allowed: Boolean,
+    result: String,
+    checked: Boolean = true,
+    label: String = stringResource(UiStrings.chip_details_guard_label),
+    onGuardClick: (() -> Unit)? = null,
+    onLowClick: (() -> Unit)? = null
+) {
     val passed = AapsTheme.generalColors.bgInRange
     val failed = MaterialTheme.colorScheme.error
     val tint = when {
@@ -657,9 +765,10 @@ internal fun GuardRow(guardBg: String, low: String, allowed: Boolean, result: St
         )
         Column(modifier = Modifier.weight(1f)) {
             EquationRow {
-                EquationTerm(guardBg, label, AapsTheme.generalColors.cobPrediction)
+                // The guard is neutral in every part of the dialogs; the box shows pass or fail
+                EquationTerm(guardBg, label, onClick = onGuardClick, onClickLabel = stringResource(UiStrings.chip_details_guard_how))
                 EquationOp(if (allowed) Op.GREATER_EQUAL else Op.LESS)
-                EquationTerm(low, stringResource(UiStrings.chip_details_low_label), MaterialTheme.colorScheme.error)
+                EquationTerm(low, stringResource(UiStrings.chip_details_low_label), MaterialTheme.colorScheme.error, onClick = onLowClick, onClickLabel = stringResource(UiStrings.chip_details_low_how))
                 EquationOp(Op.ARROW)
                 EquationTerm(result, "", tint.takeIf { checked }, result = true)
             }
@@ -669,7 +778,7 @@ internal fun GuardRow(guardBg: String, low: String, allowed: Boolean, result: St
 
 /** `( lowest BG − target ) ÷ ISF = needed`: step 1 of the temp basal and of the SMB. */
 @Composable
-internal fun NeededRow(needed: TbrNeeded, badge: String = "") {
+internal fun NeededRow(needed: TbrNeeded, badge: String = "", onNeededClick: (() -> Unit)? = null) {
     EquationRow(badge = badge) {
         EquationOp(Op.OPEN)
         EquationTerm(needed.lowest, stringResource(UiStrings.chip_details_lowest), AapsTheme.generalColors.cobPrediction)
@@ -679,7 +788,14 @@ internal fun NeededRow(needed: TbrNeeded, badge: String = "") {
         EquationOp(Op.DIVIDE)
         EquationTerm(needed.isf, stringResource(CoreUiStrings.isf_short), isfTextColor())
         EquationOp(if (needed.approx) Op.APPROX else Op.EQUALS)
-        EquationTerm(needed.insulinReq, stringResource(UiStrings.chip_details_needed), AapsTheme.elementColors.insulin, result = needed.maxIobCap == null)
+        EquationTerm(
+            value = needed.insulinReq,
+            label = stringResource(UiStrings.chip_details_needed),
+            color = AapsTheme.elementColors.insulin,
+            result = needed.maxIobCap == null,
+            onClick = onNeededClick,
+            onClickLabel = stringResource(UiStrings.chip_details_needed_how)
+        )
         needed.maxIobCap?.let {
             EquationOp(Op.ARROW)
             EquationTerm(it, stringResource(UiStrings.chip_details_max_iob), AapsTheme.elementColors.insulin, result = true, limit = true)
@@ -726,8 +842,8 @@ private fun PredictionCurve.info(): PredictionInfo = when (this) {
 
 /**
  * The predicted BG chart with target, in-range shade and the marked points. No text in the chart: the lines
- * (target, low) are named above it, the marked points below it. A tap on a marked point's name opens
- * the explanation of its curve ([onInfo]).
+ * (target, low) and the marked points with their values are named above it. Below it the four prediction
+ * lines and naive; a tap on one opens its explanation ([onInfo]).
  */
 @Composable
 internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) -> Unit) {
@@ -744,6 +860,21 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
             LegendItem(stringResource(UiStrings.chip_details_target_line, chart.target), target, SwatchStyle.DASHED_LINE)
             if (chart.lowY != null) LegendItem(stringResource(UiStrings.chip_details_low_value, chart.low), lowColor, SwatchStyle.DASHED_LINE)
         }
+        // The marked points: "COB ↓ 9.6" (lowest), "IOB → 5.2" (last value), "Naive 1.6"
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+            chart.markers.forEach { marker ->
+                LegendItem(
+                    text = stringResource(
+                        if (marker.lowest) UiStrings.chip_details_marker_lowest else UiStrings.chip_details_marker_end,
+                        stringResource(curveName(marker.curve)),
+                        marker.value
+                    ),
+                    color = colors.getValue(marker.curve),
+                    style = if (marker.lowest) SwatchStyle.RING else SwatchStyle.DOT
+                )
+            }
+            if (naive != null) LegendItem(stringResource(UiStrings.chip_details_marker_naive, naive.value), infoColor(PredictionInfo.NAIVE), SwatchStyle.DIAMOND)
+        }
         // The prediction dots of the overview BG graph, its faint in-range shade and the target as a dashed line
         val lines = remember(colors) { colors.mapValues { (_, color) -> createPredictionLine(color) } }
         DetailsChart(
@@ -759,42 +890,47 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
             marks = buildList {
                 curves.values.firstOrNull { it.isNotEmpty() }?.first()?.let { add(ChartMark(it, start, size = 4.dp)) }
                 chart.markers.forEach { marker ->
-                    val lowest = marker.kind == PredictionMarkerKind.COB_LOWEST
-                    add(ChartMark(marker.point, colors.getValue(marker.curve), if (lowest) MarkStyle.RING else MarkStyle.DOT, size = if (lowest) 5.dp else 4.dp))
+                    add(ChartMark(marker.point, colors.getValue(marker.curve), if (marker.lowest) MarkStyle.RING else MarkStyle.DOT, size = if (marker.lowest) 5.dp else 4.dp))
                 }
                 naive?.let { add(ChartMark(it.point, start, MarkStyle.DIAMOND)) }
             }
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-            chart.markers.forEach { marker ->
-                val label = when (marker.kind) {
-                    PredictionMarkerKind.COB_LOWEST   -> UiStrings.chip_details_marker_cob_lowest
-                    PredictionMarkerKind.COB_EVENTUAL -> UiStrings.chip_details_marker_cob_eventual
-                    PredictionMarkerKind.IOB_END      -> UiStrings.chip_details_marker_iob_end
-                    PredictionMarkerKind.ZT_END       -> UiStrings.chip_details_marker_zt_end
-                    PredictionMarkerKind.UAM_END      -> UiStrings.chip_details_marker_uam_end
-                }
-                val info = marker.curve.info()
+        // The prediction lines, each with its explanation on a tap
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+            PredictionCurve.entries.filter { curves.getValue(it).isNotEmpty() }.forEach { curve ->
+                val info = curve.info()
+                val name = stringResource(infoTexts(info).first)
                 LegendItem(
-                    text = stringResource(label, marker.value),
-                    color = colors.getValue(marker.curve),
-                    style = if (marker.kind == PredictionMarkerKind.COB_LOWEST) SwatchStyle.RING else SwatchStyle.DOT,
+                    text = name,
+                    color = colors.getValue(curve),
+                    style = SwatchStyle.LINE,
                     onClick = { onInfo(info) },
-                    onClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(infoTexts(info).first))
+                    onClickLabel = stringResource(UiStrings.chip_details_what_is, name)
                 )
             }
-            if (naive != null) LegendItem(
-                text = stringResource(UiStrings.chip_details_marker_naive, naive.value),
-                color = infoColor(PredictionInfo.NAIVE),
-                style = SwatchStyle.DIAMOND,
-                onClick = { onInfo(PredictionInfo.NAIVE) },
-                onClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(infoTexts(PredictionInfo.NAIVE).first))
-            )
+            if (naive != null) {
+                val name = stringResource(infoTexts(PredictionInfo.NAIVE).first)
+                LegendItem(
+                    text = name,
+                    color = infoColor(PredictionInfo.NAIVE),
+                    style = SwatchStyle.DIAMOND,
+                    onClick = { onInfo(PredictionInfo.NAIVE) },
+                    onClickLabel = stringResource(UiStrings.chip_details_what_is, name)
+                )
+            }
         }
     }
 }
 
-/** `BG − IOB × ISF ≈ naive`: in the steps of the SMB path and in the naive popup. */
+/** The short name of a prediction line, e.g. "COB". */
+private fun curveName(curve: PredictionCurve): TextRef = when (curve) {
+    PredictionCurve.IOB -> CoreUiStrings.iob
+    PredictionCurve.ZT  -> UiStrings.chip_details_zt_prediction
+    PredictionCurve.COB -> CoreUiStrings.cob
+    PredictionCurve.UAM -> UiStrings.chip_details_uam_prediction
+}
+
+/** `BG − IOB × ISF ≈ naive`: in the naive popup. */
 @Composable
 private fun NaiveRow(naive: NaiveEventual) {
     EquationRow {
@@ -891,10 +1027,12 @@ private fun BasalSection(chart: BasalChart) {
                 areaFill = LineCartesianLayer.AreaFill.single(Fill(basal.copy(alpha = NEW_TEMP_AREA_ALPHA)))
             )
         }
-        val noSmbLine = remember(basal) {
+        // The rate without SMB in the colour of the "No SMB" bar, thick and long dashed: not like the dotted profile
+        val noSmbColor = MaterialTheme.colorScheme.outline
+        val noSmbLine = remember(noSmbColor) {
             LineCartesianLayer.Line(
-                fill = LineCartesianLayer.LineFill.single(Fill(basal)),
-                stroke = LineCartesianLayer.LineStroke.Dashed(thickness = 1.dp, cap = StrokeCap.Round, dashLength = 4.dp, gapLength = 3.dp)
+                fill = LineCartesianLayer.LineFill.single(Fill(noSmbColor)),
+                stroke = LineCartesianLayer.LineStroke.Dashed(thickness = 2.dp, cap = StrokeCap.Round, dashLength = 6.dp, gapLength = 4.dp)
             )
         }
         DetailsChart(
@@ -909,11 +1047,12 @@ private fun BasalSection(chart: BasalChart) {
             description = if (chart.newTempY == null) stringResource(UiStrings.chip_details_basal_last_3h) else stringResource(UiStrings.a11y_basal_chart, chart.newTempRate, chart.newTempDuration),
             vLines = listOf(ChartVLine(chart.nowX, nowColor)),
         )
+        // First line: profile, temp basal and no SMB; second line: the new temp
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
             LegendItem(stringResource(CoreUiStrings.profile), basal, SwatchStyle.DOTTED_LINE)
             LegendItem(stringResource(CoreUiStrings.temp_basal), basal, SwatchStyle.BOX)
-            if (chart.newTempY != null) LegendItem(stringResource(UiStrings.chip_details_new_temp, chart.newTempRate, chart.newTempDuration), basal, SwatchStyle.LINE)
-            if (chart.noSmbY != null) LegendItem(noSmbText, basal, SwatchStyle.DASHED_LINE)
+            if (chart.noSmbY != null) LegendItem(noSmbText, noSmbColor, SwatchStyle.DASHED_LINE)
         }
+        if (chart.newTempY != null) LegendItem(stringResource(UiStrings.chip_details_new_temp, chart.newTempRate, chart.newTempDuration), basal, SwatchStyle.LINE)
     }
 }

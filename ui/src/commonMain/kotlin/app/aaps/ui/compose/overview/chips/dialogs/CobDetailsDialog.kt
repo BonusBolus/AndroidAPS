@@ -227,7 +227,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
         }
         if (state.notYet) EquationBox { EquationNote(stringResource(UiStrings.chip_details_not_absorbing_yet)) }
         else EquationBox {
-            EquationRow(compact = true) {
+            EquationRow(dense = true) {
                 EquationOp(Op.MAX_OPEN)
                 EquationTerm(state.deviation, stringResource(UiStrings.chip_details_deviation))
                 EquationOp(Op.COMMA)

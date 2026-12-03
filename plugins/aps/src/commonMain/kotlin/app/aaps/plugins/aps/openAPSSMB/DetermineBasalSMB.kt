@@ -474,6 +474,9 @@ class DetermineBasalSMB(
         )
         details.naiveEventualBG = naive_eventualBG.finiteOrNull()
         details.threshold = threshold.finiteOrNull()
+        // Display only: what the threshold is made from
+        details.thresholdMinBg = min_bg.finiteOrNull()
+        details.lgsThreshold = profile.lgsThreshold?.toDouble()
 
         // generate predicted future BGs based on IOB, COB, and current absorption rate
 
@@ -1285,6 +1288,7 @@ class DetermineBasalSMB(
                 consoleError.add("naive_eventualBG $naive_eventualBG,${durationReq}m ${smbLowTempReq}U/h temp needed; last bolus ${round(lastBolusAge / 60.0, 1)}m ago; maxBolus: $maxBolus")
                 details.smbIntervalMinutes = smbIntervalMinutes
                 details.smbTooSoon = SmbIntervalGate.tooSoon(iob_data.lastBolusTime, smbIntervalMinutes, systemTime)
+                details.lastBolusTime = iob_data.lastBolusTime.takeIf { it > 0 }
                 if (!SmbIntervalGate.tooSoon(iob_data.lastBolusTime, smbIntervalMinutes, systemTime)) {
                     if (microBolus > 0) {
                         rT.units = microBolus

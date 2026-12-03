@@ -424,6 +424,19 @@ internal class ChipDetailsBuildersTest {
     }
 
     @Test
+    fun `COB and UAM get a lowest and an end marker, IOB and ZT only an end marker`() {
+        val r = rt(highTemp).also {
+            it.predBGs = Predictions(IOB = listOf(150, 140, 130), ZT = listOf(150, 120, 110), COB = listOf(150, 130, 160), UAM = listOf(150, 100, 120))
+        }
+        val markers = tbr().prediction(r, 0L)!!.markers
+        assertThat(markers.map { Triple(it.curve, it.lowest, it.value) }).containsExactly(
+            Triple(PredictionCurve.COB, true, "130"), Triple(PredictionCurve.COB, false, "160"),
+            Triple(PredictionCurve.IOB, false, "130"), Triple(PredictionCurve.ZT, false, "110"),
+            Triple(PredictionCurve.UAM, true, "100"), Triple(PredictionCurve.UAM, false, "120")
+        ).inOrder()
+    }
+
+    @Test
     fun `temp basal numbers in mmol-L`() {
         val s = tbr(GlucoseUnit.MMOL).build(run(rt(highTemp, rate = 2.0, duration = 30)), 1.0, null, null)
         assertThat(s.needed!!.lowest).isEqualTo("8.9")
@@ -634,9 +647,30 @@ internal class ChipDetailsBuildersTest {
         val bar = smb().guardBar(d)!!
         assertThat(bar.points.map { it.curve }).containsExactly(PredictionCurve.ZT, PredictionCurve.UAM, PredictionCurve.COB).inOrder()
         assertThat(bar.points.first { it.curve == PredictionCurve.ZT }.partOfGuard).isFalse()
-        assertThat(bar.mix).isEqualTo("Guard = 43% COB lowest + 57% UAM lowest (43% of carbs left).")
+        assertThat(bar.carbsLeft).isEqualTo("43% of carbs left")
         assertThat(bar.allowed).isTrue()
         assertThat(bar.lowFraction).isLessThan(bar.guardFraction)
+        val mix = smb().mix(d)!!
+        assertThat(mix.parts).containsExactly(PredictionCurve.COB to "120", PredictionCurve.UAM to "110").inOrder()
+        assertThat(listOf(mix.carbsShare, mix.restShare, mix.guard)).containsExactly("43%", "57%", "115").inOrder()
+        assertThat(mix.ztNote).isTrue()
+    }
+
+    @Test
+    fun `low limit is halfway from min BG to 40 and the LGS setting when higher`() {
+        val low = smb().lowSource(RtDetails(threshold = 75.0, thresholdMinBg = 100.0, lgsThreshold = 75.0))!!
+        assertThat(listOf(low.minBg, low.floor, low.fromMinBg, low.lgs, low.result)).containsExactly("100", "40", "70", "75", "75").inOrder()
+    }
+
+    @Test
+    fun `too soon after the last bolus draws the wait to the SMB time`() {
+        val last = 1_000_000L
+        val d = smbRan.copy(smbTooSoon = true, lastBolusTime = last)
+        val s = smb().build(run(smbRt(d, units = null)).copy(time = last + 60_000), emptyList(), last + 60_000)
+        val wait = s.wait!!
+        assertThat(s.notes).isEmpty()
+        // 3 min interval less the 6 s tolerance: 60 s of 174 s
+        assertThat(wait.elapsed.toDouble()).isWithin(0.01).of(60.0 / 174.0)
     }
 
     @Test

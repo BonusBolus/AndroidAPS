@@ -114,16 +114,35 @@ class TbrDetailsBuilder(
                 insulinReq = df.to2Decimal(insulinReq),
                 rate = df.to2Decimal(requested),
                 cappedAt = if (capped) df.to2Decimal(maxSafe) else null,
-                approx = df.to2Decimal(round(algorithmBasal, 2) + 2 * round(insulinReq, 2)) != df.to2Decimal(requested)
+                approx = df.to2Decimal(round(algorithmBasal, 2) + 2 * round(insulinReq, 2)) != df.to2Decimal(requested),
+                twiceNeeded = df.to2Decimal(2 * insulinReq),
+                basalFraction = fraction(algorithmBasal, 0.0, top),
+                rateFraction = fraction(requested, 0.0, top)
             ) else null
         val algorithmRate = rt?.rate
         val algorithmDuration = rt?.duration
         val smbLowTemp = if (needed != null && smbPath && algorithmRate != null && algorithmDuration != null) {
             val naive = d.naiveEventualBG
             val minIob = d.minIOBPredBG
-            if (naive != null && minIob != null && target != null)
-                TbrSmbLowTemp(source.bg(naive), source.bg(minIob), source.bg(target), df.to2Decimal(algorithmRate), rh.gs(CoreUiStrings.format_mins, algorithmDuration))
-            else null
+            if (naive != null && minIob != null && target != null) {
+                // (naive + min IOB) ÷ 2 against target: how much basal the SMB path holds back
+                val avg = (naive + minIob) / 2
+                val values = listOf(naive, minIob, avg, target)
+                val margin = ((values.max() - values.min()) * 0.1).coerceAtLeast(5.0)
+                fun at(mgdl: Double) = fraction(mgdl, values.min() - margin, values.max() + margin)
+                TbrSmbLowTemp(
+                    naive = source.bg(naive),
+                    minIob = source.bg(minIob),
+                    target = source.bg(target),
+                    rate = df.to2Decimal(algorithmRate),
+                    duration = rh.gs(CoreUiStrings.format_mins, algorithmDuration),
+                    average = source.bg(avg),
+                    naiveFraction = at(naive),
+                    minIobFraction = at(minIob),
+                    averageFraction = at(avg),
+                    targetFraction = at(target)
+                )
+            } else null
         } else null
         val guard = d?.minGuardBG?.let { g -> d.threshold?.let { th -> if (needed != null && g >= th) TbrGuard(source.bg(g), source.bg(th)) else null } }
         val lowGuard = if (d?.lowGuardZeroTemp == true && rt.rate != null) lowGuard(rt, basal) else null
@@ -298,17 +317,21 @@ class TbrDetailsBuilder(
         val (range, ticks) = niceRange(source.bgValue(values.min()), source.bgValue(values.max()), 4)
         fun y(mgdl: Double) = fraction(source.bgValue(mgdl), range.start, range.endInclusive)
         fun x(i: Int) = i / (length - 1f)
-        // Points of the curves themselves: the lowest and the last COB value, the last value of the others
+        // Points of the curves themselves: the lowest and the last value of COB and UAM (the lowest values the
+        // guard is made of), the last value of IOB and ZT
         val markers = buildList {
-            fun mark(values: List<Int>, i: Int, kind: PredictionMarkerKind, curve: PredictionCurve) =
-                add(PredictionMarker(ChartPoint(x(i), y(values[i].toDouble())), source.bg(values[i].toDouble()), kind, curve))
+            fun mark(values: List<Int>, i: Int, lowest: Boolean, curve: PredictionCurve) =
+                add(PredictionMarker(ChartPoint(x(i), y(values[i].toDouble())), source.bg(values[i].toDouble()), lowest, curve))
             pred.COB?.takeIf { it.isNotEmpty() }?.let { cob ->
-                mark(cob, cob.indices.minBy { cob[it] }, PredictionMarkerKind.COB_LOWEST, PredictionCurve.COB)
-                mark(cob, cob.lastIndex, PredictionMarkerKind.COB_EVENTUAL, PredictionCurve.COB)
+                mark(cob, cob.indices.minBy { cob[it] }, lowest = true, PredictionCurve.COB)
+                mark(cob, cob.lastIndex, lowest = false, PredictionCurve.COB)
             }
-            pred.IOB?.takeIf { it.isNotEmpty() }?.let { mark(it, it.lastIndex, PredictionMarkerKind.IOB_END, PredictionCurve.IOB) }
-            pred.ZT?.takeIf { it.isNotEmpty() }?.let { mark(it, it.lastIndex, PredictionMarkerKind.ZT_END, PredictionCurve.ZT) }
-            pred.UAM?.takeIf { it.isNotEmpty() }?.let { mark(it, it.lastIndex, PredictionMarkerKind.UAM_END, PredictionCurve.UAM) }
+            pred.IOB?.takeIf { it.isNotEmpty() }?.let { mark(it, it.lastIndex, lowest = false, PredictionCurve.IOB) }
+            pred.ZT?.takeIf { it.isNotEmpty() }?.let { mark(it, it.lastIndex, lowest = false, PredictionCurve.ZT) }
+            pred.UAM?.takeIf { it.isNotEmpty() }?.let { uam ->
+                mark(uam, uam.indices.minBy { uam[it] }, lowest = true, PredictionCurve.UAM)
+                mark(uam, uam.lastIndex, lowest = false, PredictionCurve.UAM)
+            }
         }
         val naive = d?.naiveEventualBG?.let { value ->
             val bg = rt.bg

@@ -35,12 +35,9 @@ class ChipDetailsDialogsTest {
     fun `autosens dialog shows the bars and the sum`() {
         compose.setAapsContent(AapsScreenFixture()) { AutosensDetailsDialog(ChipDetailsSamples.autosens, onDismiss = {}) }
         assertShown("Autosens 100%", "Median 8 h", "1.05")
-        // How the ratio comes from the TDD opens on a tap on "Autosens in algorithm"
-        compose.onAllNodesWithText("38.2 U").assertCountEquals(0)
-        compose.onNodeWithText("Autosens in algorithm 1.15").performClick()
-        assertShown("38.2 U", "25.6 U", "268 g", "180 g", "×1.49", "1.29", "1.15", "Carbs × 60%")
+        // How the ratio comes from the TDD is shown in the dialog itself
+        assertShown("Autosens in algorithm 1.15", "38.2 U", "25.6 U", "268 g", "180 g", "×1.49", "1.29", "1.15", "Carbs × 60%")
         compose.onNodeWithContentDescription("Autosens range from 0.70 to 1.20. Ratio in the algorithm: 1.15").assertExists()
-        compose.onAllNodesWithText("OK").onLast().performClick()
         // One description for both period charts
         compose.onAllNodesWithContentDescription("Deviations of the last 8 hours, median 0.02; of the last 24 hours, median 0.00").assertCountEquals(2)
         compose.onNodeWithContentDescription("Last 24 hours. Autosens now 1.00, algorithm ratio now 1.15").assertExists()
@@ -95,7 +92,11 @@ class ChipDetailsDialogsTest {
     @Test
     fun `temp basal dialog shows two steps on the high temp path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp, onDismiss = {}) }
-        assertShown("max 2.0 U/h", "Lowest", "0.86", "2.61", "Max")
+        assertShown("max 2.0 U/h", "Lowest", "0.86", "Basal 0.89", "2 × needed 1.72", "Not given")
+        // The sum of the rate opens on a tap on "Rate"
+        compose.onNodeWithText("Rate").performScrollTo().performClick()
+        assertShown("2.61", "Max")
+        compose.onAllNodesWithText("OK").onLast().performClick()
         compose.onAllNodesWithText("No SMB").assertCountEquals(0)
         compose.onAllNodesWithText("Min IOB").assertCountEquals(0)
         compose.onNodeWithContentDescription("Predicted BG for +4h. Lowest 9.6, eventual 16.0, target 4.8").assertExists()
@@ -104,7 +105,15 @@ class ChipDetailsDialogsTest {
     @Test
     fun `temp basal dialog shows the low temp step on the smb path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
-        assertShown("No SMB", "With SMB", "Naive", "Min IOB", "30 min", "≈", "6.7", "1 · Same 0.86 U as the SMB.", "3 · With an SMB, the loop holds basal back.")
+        assertShown("No SMB", "With SMB", "Naive 1.6", "IOB ↓ 3.2", "avg 2.4", "30 min", "With an SMB, the loop holds basal back.")
+        compose.onAllNodesWithText("The SMB is made from this same 0.86 U.").assertCountEquals(0)
+        // The note on the insulin needed opens on a tap on "Needed"
+        compose.onNodeWithText("Needed").performScrollTo().performClick()
+        assertShown("The SMB is made from this same 0.86 U.")
+        compose.onAllNodesWithText("OK").onLast().performClick()
+        // The SMB explanation opens on a tap on "With SMB"
+        compose.onNodeWithText("With SMB").performScrollTo().performClick()
+        assertShown("With SMB: SMB 0.30 U is given anyway. Max basal does not limit it.")
     }
 
     @Test
@@ -117,16 +126,18 @@ class ChipDetailsDialogsTest {
     @Test
     fun `a prediction name opens its explanation and OK closes it`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
-        compose.onNodeWithText("ZT end", substring = true).performScrollTo().performClick()
+        // The marked points are named above the chart, the lines below it with their explanation
+        assertShown("ZT → 3.0", "COB ↓ 6.2", "UAM ↓ 6.7")
+        compose.onNodeWithText("ZT line (zero temp)").performScrollTo().performClick()
         assertShown("ZT line (zero temp)", "Not part of the SMB guard. Below the low limit it pulls the UAM part down.")
         compose.onAllNodesWithText("OK").onLast().performClick()
-        compose.onAllNodesWithText("ZT line (zero temp)").assertCountEquals(0)
+        compose.onAllNodesWithText("ZT line (zero temp)").assertCountEquals(1)
     }
 
     @Test
     fun `the naive popup shows how the naive eventual BG is made`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
-        compose.onNodeWithText("naive ", substring = true).performScrollTo().performClick()
+        compose.onNodeWithText("Naive eventual BG").performScrollTo().performClick()
         assertShown("Naive eventual BG", "BG − IOB × ISF: where BG ends from the insulin on board alone.", "Includes", "Insulin on board", "Entered carbs", "6.7", "0.92", "≈")
     }
 

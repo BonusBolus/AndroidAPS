@@ -95,7 +95,8 @@ class CobDetailsBuilder(
         val end = points.last().time.toDouble()
         val minImpact = last.usedMinCarbsImpact
         // Right scale: deviation and BGI per 5 min, in the BG unit
-        val devValues = points.map { source.bgValue(it.deviation) } + points.map { source.bgValue(it.bgi) } + 0.0
+        // BGI as the overview draws it next to the deviations: −bgi, so a falling BG from insulin is above 0 (bgiCompose)
+        val devValues = points.map { source.bgValue(it.deviation) } + points.map { source.bgValue(-it.bgi) } + 0.0
         val (devRange, devTicks) = niceRange(devValues.min(), devValues.max(), 3)
         fun devY(mgdl: Double) = fraction(source.bgValue(mgdl), devRange.start, devRange.endInclusive)
         val zeroY = devY(0.0)
@@ -113,7 +114,7 @@ class CobDetailsBuilder(
                     type = deviationType(it),
                     minUsed = it.failOverToMinAbsorptionRate,
                     absorptionY = absY(it.this5MinAbsorption * 12),
-                    bgiY = devY(it.bgi)
+                    bgiY = devY(-it.bgi)
                 )
             },
             zeroY = zeroY,

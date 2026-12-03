@@ -112,6 +112,9 @@ internal object Op {
     const val LN_OPEN = "ln("
     const val PLUS_ONE_CLOSE = "+ 1 )"
     const val GREATER_EQUAL = "≥"
+    const val ROUND_OPEN = "round("
+    const val DIVIDE_60_ROUND_1 = "÷ 60 , 1 )"
+    const val HALF_TIMES_OPEN = "½ × ("
 }
 
 /** How a top line is drawn. */
@@ -168,8 +171,11 @@ data class ChartPoint(
     val y: Float
 )
 
-/** A coloured part of a bar track, from [start] to [end], both 0..1. Only used by the composables. */
-internal data class TrackSegment(val start: Float, val end: Float, val color: Color)
+/**
+ * A coloured part of a bar track, from [start] to [end], both 0..1. Only used by the composables.
+ * [outline] draws an empty dashed box instead of a fill: insulin that was needed but is not given.
+ */
+internal data class TrackSegment(val start: Float, val end: Float, val color: Color, val outline: Boolean = false)
 
 /**
  * The frame every chip detail dialog shares: the look of `SmbInfoDialog`, the top text lines, a divider
@@ -212,6 +218,17 @@ internal fun ChipDetailsDialog(
                 Text(stringResource(CoreUiStrings.ok))
             }
         }
+    )
+}
+
+/** A small popup that explains one value: [title], the [content] (equations, notes) and OK. */
+@Composable
+internal fun InfoDialog(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = title, modifier = Modifier.semantics { heading() }) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.large), content = content) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(CoreUiStrings.ok)) } }
     )
 }
 
@@ -363,7 +380,16 @@ internal fun BarTrack(
         segments.forEach { segment ->
             val start = segment.start.coerceIn(0f, 1f)
             val end = segment.end.coerceIn(0f, 1f)
-            drawRect(
+            if (segment.outline) {
+                val stroke = CHART_STROKE.toPx()
+                drawRoundRect(
+                    color = segment.color,
+                    topLeft = Offset(size.width * minOf(start, end) + stroke / 2, stroke / 2),
+                    size = Size((size.width * abs(end - start) - stroke).coerceAtLeast(0f), size.height - stroke),
+                    cornerRadius = CornerRadius(size.height / 4),
+                    style = Stroke(stroke, pathEffect = dashEffect())
+                )
+            } else drawRect(
                 color = segment.color,
                 topLeft = Offset(size.width * minOf(start, end), 0f),
                 size = Size(size.width * abs(end - start), size.height)
@@ -383,7 +409,7 @@ internal fun BarTrack(
 }
 
 /** How a legend swatch is drawn. */
-internal enum class SwatchStyle { BOX, DOT, LINE, DASHED_LINE, DOTTED_LINE, RING, DIAMOND }
+internal enum class SwatchStyle { BOX, DASHED_BOX, DOT, LINE, DASHED_LINE, DOTTED_LINE, RING, DIAMOND }
 
 /**
  * One legend entry: a small swatch in [color] and [text]. With [onClick] it is a button that explains
@@ -412,6 +438,13 @@ internal fun LegendItem(
         Canvas(modifier = Modifier.size(SWATCH_SIZE)) {
             when (style) {
                 SwatchStyle.BOX         -> drawRoundRect(color = color, cornerRadius = CornerRadius(size.width / 4))
+                SwatchStyle.DASHED_BOX  -> drawRoundRect(
+                    color = color,
+                    topLeft = Offset(0.5.dp.toPx(), 0.5.dp.toPx()),
+                    size = Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()),
+                    cornerRadius = CornerRadius(size.width / 4),
+                    style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 1.5.dp.toPx())))
+                )
                 SwatchStyle.DOT         -> drawCircle(color = color, radius = size.width / 4)
                 SwatchStyle.LINE        -> drawLine(color, Offset(0f, center.y), Offset(size.width, center.y), CHART_STROKE.toPx())
                 SwatchStyle.DASHED_LINE -> drawLine(color, Offset(0f, center.y), Offset(size.width, center.y), CHART_STROKE.toPx(), pathEffect = dashEffect())
@@ -498,10 +531,16 @@ internal fun EquationBox(content: @Composable ColumnScope.() -> Unit) {
 /** True inside a compact [EquationRow]: smaller numbers, so a long sum fits on one line. */
 private val LocalEquationCompact = compositionLocalOf { false }
 
-/** The text style of an equation value or operator, smaller in a compact row. */
+/** True inside a dense [EquationRow]: smaller still, for the longest sums. */
+private val LocalEquationDense = compositionLocalOf { false }
+
+/** The text style of an equation value or operator, smaller in a compact or dense row. */
 @Composable
-private fun equationStyle(): TextStyle =
-    if (LocalEquationCompact.current) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall
+private fun equationStyle(): TextStyle = when {
+    LocalEquationDense.current   -> MaterialTheme.typography.labelMedium
+    LocalEquationCompact.current -> MaterialTheme.typography.labelLarge
+    else                         -> MaterialTheme.typography.titleSmall
+}
 
 /**
  * One equation: values and operators. Always left to right, also in RTL languages, because
@@ -509,11 +548,11 @@ private fun equationStyle(): TextStyle =
  * full width; a row that is too wide for the dialog goes on in a second line instead of cutting values.
  */
 @Composable
-internal fun EquationRow(badge: String = "", compact: Boolean = false, content: @Composable RowScope.() -> Unit) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, LocalEquationCompact provides compact) {
+internal fun EquationRow(badge: String = "", compact: Boolean = false, dense: Boolean = false, content: @Composable RowScope.() -> Unit) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, LocalEquationCompact provides compact, LocalEquationDense provides dense) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) AapsSpacing.extraSmall else AapsSpacing.small, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(if (compact || dense) AapsSpacing.extraSmall else AapsSpacing.small, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
         ) {
             if (badge.isNotEmpty()) {
@@ -578,6 +617,8 @@ internal fun RowScope.EquationTerm(
             fontWeight = if (labelBold) FontWeight.Bold else null,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
+            // A value with a tap is underlined in its label, as the other tappable texts
+            textDecoration = if (onClick != null) TextDecoration.Underline else null,
             maxLines = 2
         )
     }
@@ -596,8 +637,7 @@ internal fun EquationOp(symbol: String) {
     Text(
         text = symbol,
         style = equationStyle(),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = AapsSpacing.small)
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 

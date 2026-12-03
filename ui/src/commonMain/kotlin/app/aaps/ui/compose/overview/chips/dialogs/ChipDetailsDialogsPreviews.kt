@@ -222,11 +222,12 @@ internal object ChipDetailsSamples {
         rangeLowY = bgY(3.9),
         rangeHighY = bgY(10.0),
         markers = listOf(
-            PredictionMarker(ChartPoint(0f, bgY(6.2)), "6.2", PredictionMarkerKind.COB_LOWEST, PredictionCurve.COB),
-            PredictionMarker(ChartPoint(1f, bgY(16.0)), "16.0", PredictionMarkerKind.COB_EVENTUAL, PredictionCurve.COB),
-            PredictionMarker(ChartPoint(1f, bgY(3.2)), "3.2", PredictionMarkerKind.IOB_END, PredictionCurve.IOB),
-            PredictionMarker(ChartPoint(1f, bgY(3.0)), "3.0", PredictionMarkerKind.ZT_END, PredictionCurve.ZT),
-            PredictionMarker(ChartPoint(1f, bgY(6.7)), "6.7", PredictionMarkerKind.UAM_END, PredictionCurve.UAM)
+            PredictionMarker(ChartPoint(0f, bgY(6.2)), "6.2", true, PredictionCurve.COB),
+            PredictionMarker(ChartPoint(1f, bgY(16.0)), "16.0", false, PredictionCurve.COB),
+            PredictionMarker(ChartPoint(1f, bgY(3.2)), "3.2", false, PredictionCurve.IOB),
+            PredictionMarker(ChartPoint(1f, bgY(3.0)), "3.0", false, PredictionCurve.ZT),
+            PredictionMarker(ChartPoint(0.625f, bgY(6.7)), "6.7", true, PredictionCurve.UAM),
+            PredictionMarker(ChartPoint(1f, bgY(6.7)), "6.7", false, PredictionCurve.UAM)
         ),
         xTicks = listOf(ScaleTick(0f, "now"), ScaleTick(0.25f, "+1h"), ScaleTick(0.5f, "+2h"), ScaleTick(0.75f, "+3h"), ScaleTick(1f, "+4h")),
         yTicks = listOf(ScaleTick(bgY(4.0), "4"), ScaleTick(bgY(10.0), "10"), ScaleTick(bgY(16.0), "16")),
@@ -272,7 +273,7 @@ internal object ChipDetailsSamples {
         maxBasal = "2.0 U/h",
         prediction = prediction,
         needed = TbrNeeded(lowest = "9.6", target = "4.8", isf = "5.6", insulinReq = "0.86", insulinReqText = "0.86 U"),
-        rate = TbrRate(basal = "0.89", insulinReq = "0.86", rate = "2.61", cappedAt = "2.0"),
+        rate = TbrRate(basal = "0.89", insulinReq = "0.86", rate = "2.61", cappedAt = "2.0", twiceNeeded = "1.72", basalFraction = 0.36f, rateFraction = 0.96f),
         guard = TbrGuard(guardBg = "6.4", low = "3.5"),
         basal = basal(newTemp = 2.0, noSmb = null)
     )
@@ -283,7 +284,10 @@ internal object ChipDetailsSamples {
         tempBasal = BarValue("0.00", 0f),
         noSmbRate = BarValue("2.0", 0.8f),
         smbGiven = "0.30 U",
-        smbLowTemp = TbrSmbLowTemp(naive = "1.6", minIob = "3.2", target = "4.8", rate = "0.00", duration = "30 min"),
+        smbLowTemp = TbrSmbLowTemp(
+            naive = "1.6", minIob = "3.2", target = "4.8", rate = "0.00", duration = "30 min",
+            average = "2.4", naiveFraction = 0.08f, minIobFraction = 0.46f, averageFraction = 0.27f, targetFraction = 0.83f
+        ),
         basal = basal(newTemp = 0.0, noSmb = 2.0)
     )
 

@@ -3,6 +3,7 @@ package app.aaps.ui.compose.overview.chips.dialogs
 import app.aaps.core.data.model.BS
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.aps.RtDetails
+import app.aaps.core.interfaces.aps.SmbIntervalGate
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.ui.UiStrings
@@ -58,8 +59,10 @@ class SmbDetailsBuilder(
         val notes = buildList {
             if (d?.smbEnabled == false) add(rh.gs(UiStrings.chip_details_smb_off))
             if (d?.smbBlockedByMaxDelta == true) add(rh.gs(UiStrings.chip_details_smb_max_delta))
-            if (d?.smbTooSoon == true) d.smbIntervalMinutes?.let { add(rh.gs(UiStrings.chip_details_smb_too_soon, it)) }
+            // With the time of the last bolus the wait is drawn instead (wait)
+            if (d?.smbTooSoon == true && d.lastBolusTime == null) d.smbIntervalMinutes?.let { add(rh.gs(UiStrings.chip_details_smb_too_soon, it)) }
         }
+        val wait = if (d?.smbTooSoon == true) wait(d, run.time) else null
         // The guard is checked only when the settings allowed SMB in this run; otherwise it is shown as not checked
         val guard = d?.minGuardBG?.let { g ->
             d.threshold?.let { th -> SmbGuard(source.bg(g), source.bg(th), allowed = g >= th, checked = d.smbEnabled == true) }
@@ -70,15 +73,20 @@ class SmbDetailsBuilder(
         val maxIob = d?.maxIob
         val iobRoom = if (iob != null && maxIob != null && maxIob > 0.0) {
             val smb = given ?: 0.0
-            val top = max(maxIob, iob + smb) * BAR_HEADROOM
+            // The insulin needed before the max IOB limit: the dashed box from the end of IOB
+            val needed = (d.insulinReqUncapped ?: rt.insulinReq)?.takeIf { it > 0.0 }
+            val base = max(iob, 0.0)
+            val top = maxOf(maxIob, base + smb, base + (needed ?: 0.0)) * BAR_HEADROOM
             SmbIobRoom(
-                iobEnd = fraction(max(iob, 0.0), 0.0, top),
-                smbEnd = fraction(max(iob, 0.0) + smb, 0.0, top),
+                iobEnd = fraction(base, 0.0, top),
+                smbEnd = fraction(base + smb, 0.0, top),
+                neededEnd = needed?.let { fraction(base + it, 0.0, top) },
                 maxIob = fraction(maxIob, 0.0, top),
                 room = rh.gs(UiStrings.chip_details_room, source.insulinUnits(maxIob - iob)),
                 description = rh.gs(UiStrings.a11y_smb_iob_room, source.insulinUnits(iob), source.insulinUnits(smb), source.insulinUnits(maxIob)),
                 iob = rh.gs(UiStrings.chip_details_iob_part, source.insulinUnits(iob)),
                 smb = if (given != null) rh.gs(UiStrings.chip_details_smb_part, source.insulinUnits(given)) else "",
+                needed = needed?.let { rh.gs(UiStrings.chip_details_needed_part, source.insulinUnits(it)) }.orEmpty(),
                 max = rh.gs(UiStrings.chip_details_max, source.insulinUnits(maxIob))
             )
         } else null
@@ -92,7 +100,10 @@ class SmbDetailsBuilder(
             prediction = rt?.let { tbrDetailsBuilder.prediction(it, run.time) },
             guard = guard,
             guardBar = d?.let { guardBar(it) },
+            mix = d?.let { mix(it) },
+            lowSource = d?.let { lowSource(it) },
             notes = notes,
+            wait = wait,
             needed = if (rt != null && smbRan) tbrDetailsBuilder.needed(rt) else null,
             chain = chain,
             iobRoom = iobRoom,
@@ -127,7 +138,6 @@ class SmbDetailsBuilder(
             maxSmb = df.to2Decimal(maxBolus),
             limited = df.to2Decimal(limited),
             cut = half > maxBolus,
-            cutAmount = if (half > maxBolus) df.to2Decimal(half - maxBolus) else "",
             steps = steps.toString(),
             step = df.to2Decimal(step),
             smb = df.to2Decimal(smb),
@@ -166,6 +176,9 @@ class SmbDetailsBuilder(
 
         private const val BAR_HEADROOM = 1.1
 
+        /** The 40 mg/dL of `min_bg − 0.5 × (min_bg − 40)` in `DetermineBasalSMB`. */
+        private const val THRESHOLD_FLOOR_MGDL = 40.0
+
         /** Width of one SMB column of the last hour, as a share of the hour (about 1 min). */
         private const val COLUMN_WIDTH = 0.016f
     }
@@ -192,14 +205,6 @@ class SmbDetailsBuilder(
         val margin = ((hi - lo) * 0.1).coerceAtLeast(5.0)
         fun at(mgdl: Double) = fraction(mgdl, lo - margin, hi + margin)
         val fractionCob = d.guardCarbsFraction
-        fun percent(v: Double) = rh.gs(CoreUiStrings.units_format_percent, (v * 100).roundToInt())
-        val mix = when {
-            usesCob && usesUam && fractionCob != null ->
-                rh.gs(UiStrings.chip_details_guard_mix, percent(fractionCob), percent(1 - fractionCob), percent(fractionCob))
-            usesCob                                    -> rh.gs(UiStrings.chip_details_guard_is_cob)
-            usesUam                                    -> rh.gs(UiStrings.chip_details_guard_is_uam)
-            else                                       -> rh.gs(UiStrings.chip_details_guard_is_iob)
-        }
         return SmbGuardBar(
             points = points.map { GuardBarMark(at(it.mgdl), source.bg(it.mgdl), it.curve, it.partOfGuard) },
             lowFraction = at(low),
@@ -207,8 +212,63 @@ class SmbDetailsBuilder(
             guardFraction = at(guard),
             guard = source.bg(guard),
             allowed = guard >= low,
-            mix = mix,
-            ztNote = if (d.minZTGuardBG != null) rh.gs(UiStrings.chip_details_zt_not_guard) else ""
+            carbsLeft = fractionCob?.let { rh.gs(UiStrings.chip_details_carbs_left, percent(it)) }.orEmpty()
+        )
+    }
+
+    private fun percent(v: Double) = source.rh.gs(CoreUiStrings.units_format_percent, (v * 100).roundToInt())
+
+    /** What minGuardBG is made of, as `DetermineBasalSMB` blends it. Null when the run did not store it. */
+    internal fun mix(d: RtDetails): SmbGuardMix? {
+        val guard = d.minGuardBG ?: return null
+        val usesCob = d.guardUsesCob ?: return null
+        val usesUam = d.guardUsesUam ?: return null
+        val cob = d.minCOBGuardBG?.takeIf { usesCob }
+        val uam = d.minUAMGuardBG?.takeIf { usesUam }
+        val share = d.guardCarbsFraction?.takeIf { cob != null && uam != null }
+        val parts = when {
+            cob != null || uam != null -> listOfNotNull(cob?.let { PredictionCurve.COB to source.bg(it) }, uam?.let { PredictionCurve.UAM to source.bg(it) })
+            else                       -> listOfNotNull(d.minIOBGuardBG?.let { PredictionCurve.IOB to source.bg(it) })
+        }
+        if (parts.isEmpty() || (parts.size == 2 && share == null)) return null
+        return SmbGuardMix(
+            parts = parts,
+            carbsShare = share?.let { percent(it) },
+            restShare = share?.let { percent(1 - it) },
+            guard = source.bg(guard),
+            iobOnly = cob == null && uam == null,
+            ztNote = d.minZTGuardBG != null
+        )
+    }
+
+    /** `min BG − 0.5 × ( min BG − 40 )`, then the LGS setting when it is higher. Null when the run did not store it. */
+    internal fun lowSource(d: RtDetails): SmbLowSource? {
+        val low = d.threshold ?: return null
+        val minBg = d.thresholdMinBg ?: return null
+        return SmbLowSource(
+            minBg = source.bg(minBg),
+            floor = source.bg(THRESHOLD_FLOOR_MGDL),
+            fromMinBg = source.bg(minBg - 0.5 * (minBg - THRESHOLD_FLOOR_MGDL)),
+            lgs = d.lgsThreshold?.let { source.bg(it) },
+            result = source.bg(low)
+        )
+    }
+
+    /**
+     * Too soon after the last bolus: the SMB may go from `last bolus + interval − tolerance` on
+     * ([SmbIntervalGate.tooSoon]). Null without the time of the last bolus.
+     */
+    private fun wait(d: RtDetails, runTime: Long): SmbWait? {
+        val last = d.lastBolusTime ?: return null
+        val interval = d.smbIntervalMinutes ?: return null
+        val from = last + T.mins(interval.toLong()).msecs() - SmbIntervalGate.TOLERANCE_MS
+        if (from <= last) return null
+        val rh = source.rh
+        return SmbWait(
+            title = rh.gs(UiStrings.chip_details_smb_too_soon, interval),
+            elapsed = fraction(runTime.toDouble(), last.toDouble(), from.toDouble()),
+            lastBolus = rh.gs(UiStrings.chip_details_last_bolus_at, source.dateUtil.timeString(last)),
+            smbFrom = rh.gs(UiStrings.chip_details_smb_from, source.dateUtil.timeString(from))
         )
     }
 

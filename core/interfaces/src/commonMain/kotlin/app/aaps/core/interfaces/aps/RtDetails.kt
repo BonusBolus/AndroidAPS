@@ -55,6 +55,10 @@ data class RtDetails(
     var sens: Double? = null,
     /** The low BG threshold the guard is compared with. */
     var threshold: Double? = null,
+    /** min_bg the threshold was made from: min_bg − 0.5 × (min_bg − 40), after the autosens change of the target. */
+    var thresholdMinBg: Double? = null,
+    /** The LGS threshold setting when one is set; it is used when it is higher than the value from min_bg. */
+    var lgsThreshold: Double? = null,
     /** The sens insulinReq was divided by (future_sens with dynamic ISF). */
     var insulinReqSens: Double? = null,
     /** insulinReq before the max IOB limit. */
@@ -116,7 +120,9 @@ data class RtDetails(
     var microBolus: Double? = null,
     /** The SMB interval in minutes, and whether the last bolus was too recent. */
     var smbIntervalMinutes: Int? = null,
-    var smbTooSoon: Boolean? = null
+    var smbTooSoon: Boolean? = null,
+    /** Time of the last bolus the SMB interval counts from, in ms. Null when there was none (time 0). */
+    var lastBolusTime: Long? = null
 )
 
 /** Which part of determine_basal set the temp basal. Null in [RtDetails] for every other part. */
