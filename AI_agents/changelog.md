@@ -16,3 +16,11 @@
 - Automation careportal action: a "Show in treatment bar" switch (on by default). Off: the note is not drawn
   on the treatment belt, but it is still saved and still sent to Nightscout. Kept on this phone only, in the
   new local `therapy_event_looks` setting (by event time, cleaned after 90 days); no database change.
+- Custom look on the treatment belt. A scene (last editor step) and the automation actions "Careportal
+  event" and "Notification" (new "Look" section) choose a colour ("Automatic" = the type colour, a swatch,
+  or a custom colour), an opacity for the bar, and, for automation, an icon (scenes use their own icon).
+  The event the scene or rule writes is drawn in that look. "Notification" also gets the "Show in
+  treatment bar" switch. The look is kept in `therapy_event_looks`, not in the database.
+- Nightscout: an event with a look is uploaded with an extra `aapsLook` object (colour, opacity, icon,
+  scene or rule id and name), for an own analysis app. Nightscout keeps it and does not show it; events
+  without a look are sent as before.
