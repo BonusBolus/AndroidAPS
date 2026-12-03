@@ -151,7 +151,7 @@ internal class OverviewDataCacheRunningModeTest {
     }
 
     @Test
-    fun `therapy events carry their look by timestamp, and a hidden one is left out`() = runBlocking<Unit> {
+    fun `therapy events carry their look by timestamp, a hidden one too`() = runBlocking<Unit> {
         val pump: PumpWithConcentration = mock()
         whenever(pump.pumpDescription).thenReturn(PumpDescription())
         whenever(activePlugin.activePump).thenReturn(pump)
@@ -169,7 +169,8 @@ internal class OverviewDataCacheRunningModeTest {
         sut.updateTimeRange(TimeRange(fromTime = NOW - 3_600_000, toTime = NOW, endTime = NOW))
 
         val events = withTimeout(5_000) { sut.treatmentGraphFlow.first { it.therapyEvents.isNotEmpty() } }.therapyEvents
-        assertThat(events.map { it.timestamp to it.look }).containsExactly(NOW - 3_000 to null, NOW - 2_000 to red).inOrder()
+        // A hidden event stays in the data, so a finger stick at the same moment can never go missing: only the belt leaves it out
+        assertThat(events.map { it.timestamp to it.look }).containsExactly(NOW - 3_000 to null, NOW - 2_000 to red, NOW - 1_000 to TherapyEventLook(hidden = true)).inOrder()
         // Read once for all events of a refresh, not once per event
         verify(therapyEventLooks, times(1)).all()
     }

@@ -20,8 +20,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** How long a look is kept: the belt shows only the last days, and Nightscout keeps its own copy. */
-private val LOOK_KEEP_MS = T.days(90).msecs()
+/**
+ * How long a look is kept: the belt shows the last days, and Nightscout keeps its own copy. Not longer,
+ * because a rule that fires every few minutes would make the setting large.
+ */
+private val LOOK_KEEP_MS = T.days(30).msecs()
 
 /**
  * The looks as JSON in [StringNonKey.TherapyEventLooks]: an object from the event timestamp to its
@@ -37,11 +40,18 @@ class TherapyEventLooksImpl(
 
     private val writeLock = Mutex()
 
+    /** The last JSON read and its looks: the overview and the upload ask often, and it changes rarely. */
+    private var cache: Pair<String, Map<Long, TherapyEventLook>>? = null
+
     override suspend fun put(timestamp: Long, look: TherapyEventLook) = writeLock.withLock {
         preferences.put(StringNonKey.TherapyEventLooks, withLook(preferences.get(StringNonKey.TherapyEventLooks), timestamp, look, dateUtil.now()))
     }
 
-    override fun all(): Map<Long, TherapyEventLook> = looksIn(preferences.get(StringNonKey.TherapyEventLooks))
+    override fun all(): Map<Long, TherapyEventLook> {
+        val json = preferences.get(StringNonKey.TherapyEventLooks)
+        cache?.let { (cachedJson, looks) -> if (cachedJson == json) return looks }
+        return looksIn(json).also { cache = json to it }
+    }
 }
 
 /** The looks in [json], or none when it cannot be read: a broken look must never stop the belt. */
@@ -50,14 +60,16 @@ private fun looksOf(json: String): JsonObject = runCatching { Json.parseToJsonEl
 /** [json] with [look] for the event at [timestamp], and without looks older than [LOOK_KEEP_MS] before [now]. */
 internal fun withLook(json: String, timestamp: Long, look: TherapyEventLook, now: Long): String {
     val kept = looksOf(json).filterKeys { (it.toLongOrNull() ?: 0L) >= now - LOOK_KEEP_MS }
+    // Who gave the look only matters for a look that goes to Nightscout; hidden alone stays small
+    val visual = look.isVisual
     val entry = buildJsonObject {
         if (look.hidden) put("hidden", true)
         look.color?.let { put("color", it) }
         if (look.opacity != 100) put("opacity", look.opacity)
         look.icon?.let { put("icon", it) }
-        look.source?.let { put("source", it) }
-        look.id?.let { put("id", it) }
-        look.name?.let { put("name", it) }
+        if (visual) look.source?.let { put("source", it) }
+        if (visual) look.id?.let { put("id", it) }
+        if (visual) look.name?.let { put("name", it) }
     }
     return JsonObject(kept + (timestamp.toString() to entry)).toString()
 }

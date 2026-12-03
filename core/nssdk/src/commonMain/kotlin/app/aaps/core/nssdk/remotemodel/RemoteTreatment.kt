@@ -1,6 +1,7 @@
 package app.aaps.core.nssdk.remotemodel
 
 import app.aaps.core.nssdk.localmodel.treatment.EventType
+import kotlinx.serialization.json.JsonElement
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
@@ -105,7 +106,9 @@ internal data class RemoteTreatment(
     @SerialName("timeshift") val timeshift: Long? = null,                   // integer "Profile Switch"
     @SerialName("percentage") val percentage: Int? = null,                 // integer "Profile Switch"
     @SerialName("isBasalInsulin") val isBasalInsulin: Boolean? = null,     // boolean "Bolus"
-    @SerialName("aapsLook") val aapsLook: RemoteLook? = null               // object, own field of AAPS: how it drew a therapy event. Not read by Nightscout
+    // Own object of AAPS: how it drew a therapy event, see aapsLookOf. Raw JSON, because AAPS only writes it: a
+    // malformed value from another tool must never make a treatment fail to download
+    @SerialName("aapsLook") val aapsLook: JsonElement? = null
 ) {
 
     /**

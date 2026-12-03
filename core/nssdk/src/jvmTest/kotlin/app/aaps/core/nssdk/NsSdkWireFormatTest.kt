@@ -2,7 +2,8 @@ package app.aaps.core.nssdk
 
 import app.aaps.core.nssdk.localmodel.treatment.EventType
 import app.aaps.core.nssdk.remotemodel.LastModified
-import app.aaps.core.nssdk.remotemodel.RemoteLook
+import app.aaps.core.nssdk.localmodel.treatment.NSTherapyEvent
+import app.aaps.core.nssdk.remotemodel.aapsLookOf
 import app.aaps.core.nssdk.remotemodel.RemoteTreatment
 import com.google.common.truth.Truth.assertThat
 import kotlinx.serialization.json.Json
@@ -33,13 +34,22 @@ class NsSdkWireFormatTest {
     /** An own object of AAPS. Only there when AAPS has a look, and then with only the fields that are set. */
     @Test
     fun `aapsLook is one object with only its set fields, and absent without a look`() {
-        val withLook = encoded(RemoteTreatment(eventType = EventType.NOTE, date = 1, aapsLook = RemoteLook(color = "#2E7D32", opacity = 45, icon = "bike", source = "scene")))
+        val withLook = encoded(RemoteTreatment(eventType = EventType.NOTE, date = 1, aapsLook = aapsLookOf(NSTherapyEvent.Look(color = "#2E7D32", opacity = 45, icon = "bike", source = "scene"))))
         val look = withLook.getValue("aapsLook").jsonObject
         assertThat(look.keys).containsExactly("color", "opacity", "icon", "source")
         assertThat(look.getValue("color").jsonPrimitive.content).isEqualTo("#2E7D32")
         assertThat(look.getValue("opacity").jsonPrimitive.content).isEqualTo("45")
 
         assertThat(encoded(RemoteTreatment(eventType = EventType.NOTE, date = 1)).keys).doesNotContain("aapsLook")
+    }
+
+    /** AAPS only writes aapsLook. Whatever another tool put there, the treatment itself still reads. */
+    @Test
+    fun `a malformed aapsLook never stops a treatment from reading`() {
+        for (look in listOf("\"x\"", "[1,2]", "{\"opacity\":45.5}", "null")) {
+            val parsed = nsSdkJson.decodeFromString(RemoteTreatment.serializer(), """{"eventType":"Note","date":1,"aapsLook":$look}""")
+            assertThat(parsed.date).isEqualTo(1L)
+        }
     }
 
     // ---------------------------------------------------------------- field names
