@@ -25,6 +25,8 @@ import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationManager
+import app.aaps.core.interfaces.overview.TherapyEventLook
+import app.aaps.core.interfaces.overview.TherapyEventLooks
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.profile.ProfileRepository
@@ -44,6 +46,7 @@ import app.aaps.implementation.profile.ProfileSwitchSilentGate
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import kotlinx.coroutines.CancellationException
 
 /**
  * Executes scene activation and deactivation.
@@ -69,7 +72,8 @@ class SceneExecutor(
     private val profileSwitchSilentGate: ProfileSwitchSilentGate,
     private val notificationManager: NotificationManager,
     private val sceneExpiryScheduler: SceneExpiryScheduler,
-    private val sceneChainResolver: SceneChainResolver
+    private val sceneChainResolver: SceneChainResolver,
+    private val therapyEventLooks: TherapyEventLooks
 ) {
 
     /**
@@ -232,7 +236,7 @@ class SceneExecutor(
         // Execute each action
         val actionResults = mutableListOf<SceneExecutionResult.ActionResult>()
         for (action in scene.actions) {
-            val result = executeAction(action, durationMinutes, now)
+            val result = executeAction(scene, action, durationMinutes, now)
             actionResults.add(result)
         }
 
@@ -402,6 +406,7 @@ class SceneExecutor(
     }
 
     private suspend fun executeAction(
+        scene: Scene,
         action: SceneAction,
         sceneDurationMinutes: Int,
         now: Long
@@ -507,6 +512,21 @@ class SceneExecutor(
                         enteredBy = "AAPS",
                         glucoseUnit = GlucoseUnit.MGDL
                     )
+                    // Before the event is written, so the belt and the upload never see it without its look.
+                    // A failed look only costs the scene colour: the event is still written.
+                    try {
+                        therapyEventLooks.put(
+                            te.timestamp,
+                            TherapyEventLook(
+                                color = scene.color, opacity = scene.opacity, icon = scene.icon,
+                                source = TherapyEventLook.SOURCE_SCENE, id = scene.id, name = scene.name
+                            )
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        aapsLogger.error(LTag.UI, "Could not store the look of the scene careportal event", e)
+                    }
                     val result = persistenceLayer.insertPumpTherapyEventIfNewByTimestamp(
                         therapyEvent = te,
                         action = Action.CAREPORTAL,

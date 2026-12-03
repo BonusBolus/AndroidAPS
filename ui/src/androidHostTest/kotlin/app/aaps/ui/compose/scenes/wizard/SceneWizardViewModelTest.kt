@@ -10,6 +10,7 @@ import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.Translator
 import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.core.ui.compose.LOOK_OPACITY_DEFAULT
 import app.aaps.shared.tests.generatedTextResolver
 import app.aaps.ui.compose.scenes.SceneTemplate
 import com.google.common.truth.Truth.assertThat
@@ -24,6 +25,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mock
 import org.mockito.MockitoAnnotations
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -197,5 +200,39 @@ internal class SceneWizardViewModelTest {
 
         assertThat(edit.progress(edit.state.value)).isEqualTo(SceneWizardViewModel.Progress(step = 0, total = 8))
         assertThat(edit.progressOn(SceneWizardViewModel.STEP_NAME_ICON)).isEqualTo(SceneWizardViewModel.Progress(step = 7, total = 8))
+    }
+
+    @Test
+    fun `a new scene starts with Automatic colour and the default opacity and saves what was picked`() {
+        assertThat(sut.state.value.color).isNull()
+        assertThat(sut.state.value.opacity).isEqualTo(LOOK_OPACITY_DEFAULT)
+
+        sut.setName("Walk")
+        sut.setColor("#112233")
+        sut.setOpacity(60)
+        assertThat(sut.save()).isTrue()
+
+        val saved = argumentCaptor<Scene>()
+        verify(sceneRepository).saveScene(saved.capture())
+        assertThat(saved.firstValue.color).isEqualTo("#112233")
+        assertThat(saved.firstValue.opacity).isEqualTo(60)
+    }
+
+    @Test
+    fun `editing an old scene keeps its colour and opacity`() {
+        whenever(sceneRepository.getScene("s1")).thenReturn(Scene(id = "s1", name = "Bike", color = "#ABCDEF"))
+        val edit = SceneWizardViewModel(
+            SavedStateHandle(mapOf("sceneId" to "s1")), sceneRepository, profileRepository, profileUtil,
+            preferences, translator, dateUtil, generatedTextResolver()
+        )
+        assertThat(edit.state.value.color).isEqualTo("#ABCDEF")
+        assertThat(edit.state.value.opacity).isEqualTo(100)
+
+        assertThat(edit.save()).isTrue()
+
+        val saved = argumentCaptor<Scene>()
+        verify(sceneRepository).saveScene(saved.capture())
+        assertThat(saved.firstValue.color).isEqualTo("#ABCDEF")
+        assertThat(saved.firstValue.opacity).isEqualTo(100)
     }
 }

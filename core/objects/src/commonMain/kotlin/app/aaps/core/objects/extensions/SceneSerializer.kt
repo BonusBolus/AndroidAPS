@@ -45,6 +45,8 @@ fun List<Scene>.toJson(): String =
                     put("id", scene.id)
                     put("name", scene.name)
                     put("icon", scene.icon)
+                    scene.color?.let { put("color", it) }
+                    put("opacity", scene.opacity)
                     put("defaultDurationMinutes", scene.defaultDurationMinutes)
                     put("isDeletable", scene.isDeletable)
                     put("isEnabled", scene.isEnabled)
@@ -78,6 +80,9 @@ fun String.toScenes(): List<Scene> {
                         id = obj.lenientStringOrNull("id") ?: error("scene without id"),
                         name = obj.lenientStringOrNull("name") ?: error("scene without name"),
                         icon = obj.lenientString("icon", "star"),
+                        // A broken colour falls back to Automatic, it never drops the scene.
+                        color = obj.lenientStringOrNull("color")?.takeIf { COLOR_PATTERN.matches(it) },
+                        opacity = obj.lenientInt("opacity", 100).coerceIn(10, 100),
                         defaultDurationMinutes = obj.lenientInt("defaultDurationMinutes", 60),
                         isDeletable = obj.lenientBoolean("isDeletable", true),
                         isEnabled = obj.lenientBoolean("isEnabled", true),
@@ -92,6 +97,9 @@ fun String.toScenes(): List<Scene> {
         emptyList()
     }
 }
+
+/** `#RRGGBB`, the only colour form a scene stores. */
+private val COLOR_PATTERN = Regex("#[0-9A-Fa-f]{6}")
 
 // --- SceneAction serialization ---
 
