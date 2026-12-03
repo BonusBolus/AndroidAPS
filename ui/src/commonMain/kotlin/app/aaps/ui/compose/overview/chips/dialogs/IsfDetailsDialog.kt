@@ -169,14 +169,26 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
                 }
             }
             if (average != null) {
+                var showAverage by remember { mutableStateOf(false) }
                 EquationBox {
                     EquationRow {
                         EquationTerm(average.sum, stringResource(UiStrings.chip_details_sum_24h))
                         EquationOp(Op.DIVIDE)
                         EquationTerm(average.count, stringResource(UiStrings.chip_details_values))
                         EquationOp(if (average.approx) Op.APPROX else Op.EQUALS)
-                        EquationTerm(average.averageIsf, stringResource(UiStrings.chip_details_average_isf), isfText, result = true, labelBold = true)
+                        // A tap tells what the values are and where the average ISF is used
+                        EquationTerm(
+                            value = average.averageIsf,
+                            label = stringResource(UiStrings.chip_details_average_isf),
+                            color = isfText,
+                            result = true,
+                            labelBold = true,
+                            onClick = { showAverage = true },
+                            onClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(UiStrings.chip_details_average_isf))
+                        )
                     }
+                }
+                if (showAverage) InfoDialog(stringResource(UiStrings.chip_details_average_isf), onDismiss = { showAverage = false }) {
                     EquationNote(stringResource(UiStrings.chip_details_isf_average_note))
                 }
             }

@@ -70,6 +70,45 @@ data class RtDetails(
     var requestedRate: Double? = null,
     var tempBasalPath: TempBasalPath? = null,
 
+    // What the temp basal checks before the high temp: min(delta, short avg delta), the expected delta and max_bg
+    // (after the autosens change of the target), in mg/dL. With them a dialog can show the rate without SMB.
+    var minDelta: Double? = null,
+    var expectedDelta: Double? = null,
+    var maxBg: Double? = null,
+    /** True when eventual BG < min BG, but BG rises faster than expected: the profile basal is set. */
+    var basalRising: Boolean? = null,
+    /** True when that rise is there, but naive eventual BG is below 40 mg/dL: a 30 min zero temp is set. */
+    var naiveBelow40: Boolean? = null,
+    /** True when SMB is off and min delta < expected delta: the profile basal is set. */
+    var basalDeltaBelowExpected: Boolean? = null,
+    /** True when SMB is off and min(eventual BG, minPredBG) < max BG: the profile basal is set. */
+    var basalInRange: Boolean? = null,
+    /** True when IOB > max IOB: the profile basal is set. */
+    var basalIobAboveMax: Boolean? = null,
+
+    // The parts of minPredBG. Their lowest values count only from [predLowFromMinutes] (IOB, COB) and
+    // [uamLowFromMinutes] (UAM) on. Null when that prediction was not made (its lowest value stayed 999).
+    var minCOBPredBG: Double? = null,
+    var minUAMPredBG: Double? = null,
+    /** minUAMPredBG pulled toward minZTGuardBG when the zero temp line is low. */
+    var minZTUAMPredBG: Double? = null,
+    /** carbs left × minCOBPredBG + rest × minZTUAMPredBG. Null when that branch was not used. */
+    var blendedMinPredBG: Double? = null,
+    /** True when carbs were entered in the absorption time (meal_data.carbs is not 0). */
+    var carbsEntered: Boolean? = null,
+    /** COB ÷ carbs, 0..1. */
+    var carbsFraction: Double? = null,
+    /** minPredBG before it is held to avgPredBG. */
+    var minPredBGMix: Double? = null,
+    /** The average of the eventual values that minPredBG may not be above. */
+    var avgPredBG: Double? = null,
+    /** The highest value of the COB line, set only when it made minPredBG lower. */
+    var maxCOBPredBG: Double? = null,
+    /** From this many minutes on the lowest IOB and COB values count for minPredBG. */
+    var predLowFromMinutes: Int? = null,
+    /** From this many minutes on the lowest UAM value counts for minPredBG. */
+    var uamLowFromMinutes: Int? = null,
+
     // The parts of minGuardBG. Null when that prediction was not made (its lowest value stayed 999).
     /** Lowest BG of the COB, UAM, IOB and ZT predictions, without the wait of minPredBG. */
     var minCOBGuardBG: Double? = null,

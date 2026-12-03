@@ -91,19 +91,40 @@ class TargetDetailsBuilder(
 
     internal fun history(results: List<APSResult>, now: Long): TargetHistory? {
         val start = now - T.hours(24).msecs()
-        val algorithm = results.filter { it.targetBG > 0.0 }.map { it.date to it.targetBG }
+        val sorted = results.sortedBy { it.date }
+        val algorithm = sorted.filter { it.targetBG > 0.0 }.map { it.date to it.targetBG }
         if (algorithm.size < 2) return null
-        val profile = results.mapNotNull { r -> (r.rawData() as? RT)?.details?.profileTargetBG?.let { r.date to it } }
-        val values = algorithm.map { it.second } + profile.map { it.second } + FLOOR_MGDL
+        val profile = sorted.mapNotNull { r -> (r.rawData() as? RT)?.details?.profileTargetBG?.let { r.date to it } }
+        // The range is made from the two targets only; the floor line is left out when it is outside it
+        val values = algorithm.map { it.second } + profile.map { it.second }
         val (range, ticks) = niceRange(source.bgValue(values.min()), source.bgValue(values.max()), 3)
         val lo = range.start
         val hi = range.endInclusive
         val df = source.decimalFormatter
-        fun points(list: List<Pair<Long, Double>>) = list.map { (t, v) -> ChartPoint(fraction(t.toDouble(), start.toDouble(), now.toDouble()), fraction(source.bgValue(v), lo, hi)) }
+        val floor = source.bgValue(FLOOR_MGDL)
+        /**
+         * A step line: each value holds until the next one. A gap of more than [MAX_GAP_MS] (no loop run)
+         * starts a new part, so the line does not run across it.
+         */
+        fun steps(list: List<Pair<Long, Double>>): List<List<ChartPoint>> {
+            fun point(t: Long, v: Double) = ChartPoint(fraction(t.toDouble(), start.toDouble(), now.toDouble()), fraction(source.bgValue(v), lo, hi))
+            val parts = mutableListOf<MutableList<ChartPoint>>()
+            var last: Pair<Long, Double>? = null
+            list.forEach { (t, v) ->
+                val before = last
+                if (before == null || t - before.first > MAX_GAP_MS) parts.add(mutableListOf(point(t, v)))
+                else {
+                    if (v != before.second) parts.last().add(point(t, before.second))
+                    parts.last().add(point(t, v))
+                }
+                last = t to v
+            }
+            return parts
+        }
         return TargetHistory(
-            profile = points(profile),
-            algorithm = points(algorithm),
-            floorY = fraction(source.bgValue(FLOOR_MGDL), lo, hi),
+            profile = steps(profile),
+            algorithm = steps(algorithm),
+            floorY = if (floor in lo..hi) fraction(floor, lo, hi) else null,
             xTicks = source.timeTicks(start, now, now, 12),
             yTicks = source.valueTicks(ticks, lo, hi) { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }
         )
@@ -115,5 +136,8 @@ class TargetDetailsBuilder(
         const val FIXED_MGDL = 60.0
         const val FLOOR_MGDL = 80.0
         private const val MARGIN_MGDL = 10.0
+
+        /** A gap between two loop runs of more than this breaks the line. */
+        private const val MAX_GAP_MS = 10 * 60 * 1000L
     }
 }

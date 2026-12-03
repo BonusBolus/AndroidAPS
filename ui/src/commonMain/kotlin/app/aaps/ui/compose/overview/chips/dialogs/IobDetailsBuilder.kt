@@ -52,14 +52,15 @@ class IobDetailsBuilder(
      */
     internal fun nowBar(bolus: Double, basal: Double): IobNowBar {
         val total = bolus + basal
-        val values = listOf(0.0, bolus, total)
+        val values = listOf(0.0, bolus, basal, total)
         val span = (values.max() - values.min()).let { if (it <= 0.0) 1.0 else it }
         val low = values.min() - span * MARGIN
         val high = values.max() + span * MARGIN
         return IobNowBar(
             zero = fraction(0.0, low, high),
             bolusEnd = fraction(bolus, low, high),
-            basalEnd = fraction(total, low, high),
+            // Basal IOB on its own bar from 0: a negative basal IOB goes to the left of 0
+            basalEnd = fraction(basal, low, high),
             total = fraction(total, low, high)
         )
     }

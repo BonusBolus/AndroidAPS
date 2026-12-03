@@ -160,8 +160,8 @@ internal object ChipDetailsSamples {
             fixed = "3.3",
             ratio = "1.49",
             history = TargetHistory(
-                profile = listOf(ChartPoint(0f, 0.8f), ChartPoint(1f, 0.8f)),
-                algorithm = (0..12).map { ChartPoint(it / 12f, 0.55f - 0.15f * it / 12) },
+                profile = listOf(listOf(ChartPoint(0f, 0.8f), ChartPoint(1f, 0.8f))),
+                algorithm = listOf((0..12).map { ChartPoint(it / 12f, 0.55f - 0.15f * it / 12) }),
                 floorY = 0.2f,
                 xTicks = listOf(ScaleTick(0f, "−24h"), ScaleTick(0.5f, "−12h"), ScaleTick(1f, "now")),
                 yTicks = listOf(ScaleTick(0f, "4"), ScaleTick(0.5f, "5"), ScaleTick(1f, "6"))
@@ -222,13 +222,15 @@ internal object ChipDetailsSamples {
         rangeLowY = bgY(3.9),
         rangeHighY = bgY(10.0),
         markers = listOf(
-            PredictionMarker(ChartPoint(0f, bgY(6.2)), "6.2", true, PredictionCurve.COB),
-            PredictionMarker(ChartPoint(1f, bgY(16.0)), "16.0", false, PredictionCurve.COB),
-            PredictionMarker(ChartPoint(1f, bgY(3.2)), "3.2", false, PredictionCurve.IOB),
-            PredictionMarker(ChartPoint(1f, bgY(3.0)), "3.0", false, PredictionCurve.ZT),
-            PredictionMarker(ChartPoint(0.625f, bgY(6.7)), "6.7", true, PredictionCurve.UAM),
-            PredictionMarker(ChartPoint(1f, bgY(6.7)), "6.7", false, PredictionCurve.UAM)
+            PredictionMarker(ChartPoint(0f, bgY(6.2)), "6.2", MarkerKind.LOWEST, PredictionCurve.COB, second = PredictionCurve.UAM, name = "COB/UAM: lowest of the whole line"),
+            PredictionMarker(ChartPoint(1f, bgY(16.0)), "16.0", MarkerKind.EVENTUAL, PredictionCurve.COB, name = "COB: eventual"),
+            PredictionMarker(ChartPoint(4f / 7, bgY(13.8)), "13.8", MarkerKind.LOWEST_AFTER_START, PredictionCurve.COB, name = "COB: lowest after 90 min"),
+            PredictionMarker(ChartPoint(1f, bgY(3.2)), "3.2", MarkerKind.EVENTUAL, PredictionCurve.IOB, name = "IOB: eventual"),
+            PredictionMarker(ChartPoint(1f, bgY(3.0)), "3.0", MarkerKind.EVENTUAL, PredictionCurve.ZT, name = "ZT: eventual"),
+            PredictionMarker(ChartPoint(1f, bgY(6.7)), "6.7", MarkerKind.EVENTUAL, PredictionCurve.UAM, name = "UAM: eventual")
         ),
+        starts = listOf(PredictionStart(4f / 7, "IOB/COB ↓", "From 90 min on, the lowest IOB/COB value counts for Pred ↓."), PredictionStart(2f / 7, "UAM ↓", "From 60 min on, the lowest UAM value counts for Pred ↓.")),
+        targetInfo = "Target 4.8: the middle of min BG 4.4 and max BG 5.2, your target range.",
         xTicks = listOf(ScaleTick(0f, "now"), ScaleTick(0.25f, "+1h"), ScaleTick(0.5f, "+2h"), ScaleTick(0.75f, "+3h"), ScaleTick(1f, "+4h")),
         yTicks = listOf(ScaleTick(bgY(4.0), "4"), ScaleTick(bgY(10.0), "10"), ScaleTick(bgY(16.0), "16")),
         target = "4.8",
@@ -268,7 +270,11 @@ internal object ChipDetailsSamples {
         lines = listOf(DialogLine("Profile basal: 0.60 U/h"), DialogLine("Basal in algorithm: 0.89 U/h"), DialogLine("Temp basal: 2.0 U/h · 30 min", emphasis = LineEmphasis.VALUE)),
         profileBasal = BarValue("0.60", 0.24f),
         algorithmBasal = BarValue("0.89", 0.36f),
-        tempBasal = BarValue("2.0", 0.8f),
+        smbLine = "SMB: SMB off",
+        noSmb = TbrOption(BarValue("2.0", 0.8f), active = true, info = listOf("Basal + 2 × needed, up to max basal.")),
+        withSmb = TbrOption(info = listOf("SMB off")),
+        state = StateBoxState("High temp", "More insulin is needed.", StateTone.ACTIVE),
+        withSmbNote = "SMB is off for this run (settings or conditions).",
         maxBasalFraction = 0.8f,
         maxBasal = "2.0 U/h",
         prediction = prediction,
@@ -281,8 +287,12 @@ internal object ChipDetailsSamples {
     /** SMB path: the SMB is given and the loop sets a zero temp. */
     val tbrSmb = tbrHighTemp.copy(
         lines = listOf(DialogLine("Profile basal: 0.60 U/h"), DialogLine("Basal in algorithm: 0.89 U/h"), DialogLine("Temp basal: 0.00 U/h · 30 min", emphasis = LineEmphasis.VALUE)),
-        tempBasal = BarValue("0.00", 0f),
-        noSmbRate = BarValue("2.0", 0.8f),
+        smbLine = "SMB: SMB allowed · given 0.30 U",
+        smbTone = StateTone.GOOD,
+        noSmb = TbrOption(BarValue("2.0", 0.8f), info = listOf("Basal + 2 × needed, up to max basal.")),
+        withSmb = TbrOption(BarValue("0.00", 0f), active = true, info = listOf("With SMB: SMB 0.30 U is given anyway.")),
+        state = StateBoxState("Zero temp", "With the SMB, basal is held back.", StateTone.ACTIVE),
+        withSmbNote = "",
         smbGiven = "0.30 U",
         smbLowTemp = TbrSmbLowTemp(
             naive = "1.6", minIob = "3.2", target = "4.8", rate = "0.00", duration = "30 min",
@@ -294,9 +304,12 @@ internal object ChipDetailsSamples {
     /** Any other path: only the reason. */
     val tbrOtherPath = tbrHighTemp.copy(
         lines = listOf(DialogLine("Profile basal: 0.60 U/h"), DialogLine("Temp basal: 0.00 U/h", emphasis = LineEmphasis.VALUE)),
-        tempBasal = BarValue("0.00", 0f),
+        noSmb = TbrOption(BarValue("0.00", 0f), active = true),
+        state = StateBoxState("Zero temp", "BG or the guard is below the low limit.", StateTone.BAD),
+        guard = TbrGuard(guardBg = "3.6", low = "3.9", allowed = false),
         needed = null,
         rate = null,
+        noSmbNote = "BG or the guard is below the low limit.",
         reason = "minGuardBG 3.6 < 3.9"
     )
 

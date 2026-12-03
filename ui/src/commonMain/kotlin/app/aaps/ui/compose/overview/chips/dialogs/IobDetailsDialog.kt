@@ -57,7 +57,7 @@ data class IobDetailsUiState(
 
 /**
  * The three bars of now on one scale, all 0..1 of the bar width: bolus from [zero] to [bolusEnd], basal from
- * [bolusEnd] to [basalEnd] (to the left when basal IOB is negative), and IOB from [zero] to [total].
+ * [zero] to [basalEnd] (to the left when basal IOB is negative), and IOB from [zero] to [total].
  */
 @Immutable
 data class IobNowBar(val zero: Float, val bolusEnd: Float, val basalEnd: Float, val total: Float)
@@ -99,7 +99,7 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
             // Steps of the sum on one scale: bolus from 0, basal on from there (left when negative), IOB from 0
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small), modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = nowDescription }) {
                 BarRow(bolusLabel, state.bolus, listOf(TrackSegment(now.zero, now.bolusEnd, bolusColor)), markerFraction = now.zero, markerColor = zeroColor)
-                BarRow(basalLabel, state.basal, listOf(TrackSegment(now.bolusEnd, now.basalEnd, basalColor)), markerFraction = now.zero, markerColor = zeroColor)
+                BarRow(basalLabel, state.basal, listOf(TrackSegment(now.zero, now.basalEnd, basalColor)), markerFraction = now.zero, markerColor = zeroColor)
                 BarRow(stringResource(CoreUiStrings.iob), state.total, listOf(TrackSegment(now.zero, now.total, totalColor)), markerFraction = now.zero, markerColor = zeroColor, valueBold = true)
             }
             LegendRow(note = stringResource(UiStrings.chip_details_zero_mark)) {}

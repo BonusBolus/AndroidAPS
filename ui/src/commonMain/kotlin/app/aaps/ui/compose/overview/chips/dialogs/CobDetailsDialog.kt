@@ -29,15 +29,17 @@ import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.overview.graphs.COB_FAILOVER_DOT_ALPHA
 import app.aaps.ui.compose.overview.graphs.createColumnLine
 import app.aaps.ui.compose.overview.graphs.deviationColor
-import app.aaps.ui.compose.overview.graphs.rememberCobFailoverDotsLine
 import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.compose.common.Fill
 
 /** Absorbed carbs are drawn as a lighter shade of the COB colour. */
 private const val ABSORBED_ALPHA = 0.45f
 
-/** Carbs of an extended entry that are still to come: the lightest shade. */
-private const val FUTURE_ALPHA = 0.2f
+/** Alpha of the min carb impact line in the absorption chart: very faint. */
+private const val MIN_LINE_ALPHA = 0.5f
+
+/** Radius of a dot where the min carb impact was used. */
+private val FAILOVER_DOT_RADIUS = 3.dp
 
 /** What the COB dialog shows. All values are display-ready. */
 @Immutable
@@ -114,7 +116,12 @@ data class CobChart(
     /** Deviation labels in the BG unit per 5 min, e.g. "0", "1". On the right. */
     val deviationTicks: List<ScaleTick>,
     /** Carb absorption labels in g/h, e.g. "0", "10", "20". On the left. */
-    val absorptionTicks: List<ScaleTick> = emptyList()
+    val absorptionTicks: List<ScaleTick> = emptyList(),
+    /** Height of the lowest absorption the calculation uses (min carb impact), on the left scale. Null when not known. */
+    val minAbsorptionY: Float? = null,
+    /** COB over the same time, 0..1 of its own small chart, and its labels in g. */
+    val cob: List<ChartPoint> = emptyList(),
+    val cobTicks: List<ScaleTick> = emptyList()
 )
 
 /** One 5-min point of the COB chart. */
@@ -139,7 +146,6 @@ data class CobPoint(
 fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
     val cob = AapsTheme.elementColors.cob
     val absorbed = cob.copy(alpha = ABSORBED_ALPHA)
-    val toCome = cob.copy(alpha = FUTURE_ALPHA)
     val failover = AapsTheme.generalColors.cobPrediction.copy(alpha = COB_FAILOVER_DOT_ALPHA)
     val gramsPerHour = stringResource(UiStrings.chip_details_grams_per_hour)
     val badgeColor = MaterialTheme.colorScheme.outlineVariant
@@ -149,7 +155,6 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
 
     // The overview styles: deviations as columns standing on 0 in their type colour, the failover dots of the COB graph
     val types = remember(chart) { chart.points.map { it.type }.distinct() }
-    val failoverDots = rememberCobFailoverDotsLine()
     val absorptionLine = remember(cob) { LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(cob)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 2.dp)) }
     val seriesColors = rememberSeriesColors()
     val bgiLine = remember(seriesColors) { createSeriesLine(SeriesType.BGI, seriesColors) }
@@ -165,7 +170,8 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                     segments = listOf(
                         TrackSegment(0f, meal.absorbed, absorbed),
                         TrackSegment(meal.absorbed, meal.absorbed + meal.remaining, cob),
-                        TrackSegment(meal.absorbed + meal.remaining, meal.absorbed + meal.remaining + meal.future, toCome)
+                        // Extended carbs still to come: striped, they move into COB as time goes on
+                        TrackSegment(meal.absorbed + meal.remaining, meal.absorbed + meal.remaining + meal.future, cob, style = SegmentStyle.STRIPED)
                     ),
                     numbered = true
                 )
@@ -173,7 +179,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
             LegendRow(note = stringResource(UiStrings.chip_details_oldest_first)) {
                 LegendItem(stringResource(UiStrings.chip_details_absorbed), absorbed)
                 LegendItem(stringResource(CoreUiStrings.cob), cob)
-                if (state.meals.any { it.future > 0f }) LegendItem(stringResource(UiStrings.chip_details_to_come), toCome)
+                if (state.meals.any { it.future > 0f }) LegendItem(stringResource(UiStrings.chip_details_to_come), cob, SwatchStyle.STRIPED)
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
@@ -184,10 +190,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
             )
             DetailsChart(
                 // Left scale: the carb absorption, with the dots where the minimum was used
-                series = listOf(
-                    ChartSeries(chart.points.map { ChartPoint(it.x, it.absorptionY) }, absorptionLine),
-                    ChartSeries(chart.points.filter { it.minUsed }.map { ChartPoint(it.x, it.absorptionY) }, failoverDots)
-                ),
+                series = listOf(ChartSeries(chart.points.map { ChartPoint(it.x, it.absorptionY) }, absorptionLine)),
                 // Right scale: the deviations, and the BGI when switched on
                 endSeries = buildList {
                     types.forEach { type ->
@@ -201,7 +204,11 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 startLabelColor = cob,
                 description = stringResource(UiStrings.a11y_cob_deviations, state.minDeviation),
                 zeroY = chart.zeroY,
-                vLines = chart.mealX.mapIndexed { i, x -> ChartVLine(x, badgeColor, (i + 1).toString()) }
+                vLines = chart.mealX.mapIndexed { i, x -> ChartVLine(x, badgeColor, (i + 1).toString()) },
+                // The lowest absorption, very faint
+                hLines = listOfNotNull(chart.minAbsorptionY?.let { ChartHLine(it, failover.copy(alpha = MIN_LINE_ALPHA)) }),
+                // The dots where the minimum was used, on top of the deviation columns
+                marks = chart.points.filter { it.minUsed }.map { ChartMark(ChartPoint(it.x, it.absorptionY), failover, size = FAILOVER_DOT_RADIUS) }
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
                 FilterChip(
@@ -218,11 +225,36 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
             }
             state.slowShare?.let { BarRow(stringResource(UiStrings.chip_details_slow_absorption), it, failover) }
         }
+        // COB over the same time, under the deviations
+        if (chart.cob.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+                SectionHeader(stringResource(CoreUiStrings.cob), cob, unit = stringResource(CoreUiStrings.shortgramm))
+                val cobLine = remember(cob) {
+                    LineCartesianLayer.Line(
+                        fill = LineCartesianLayer.LineFill.single(Fill(cob)),
+                        stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 2.dp),
+                        areaFill = LineCartesianLayer.AreaFill.single(Fill(cob.copy(alpha = ABSORBED_ALPHA)))
+                    )
+                }
+                DetailsChart(
+                    series = listOf(ChartSeries(chart.cob, cobLine)),
+                    xTicks = chart.xTicks,
+                    yTicks = chart.cobTicks,
+                    description = stringResource(CoreUiStrings.cob),
+                    vLines = chart.mealX.map { ChartVLine(it, badgeColor) },
+                    height = DETAILS_CHART_HEIGHT / 2
+                )
+            }
+        }
         if (state.hours.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
                 SectionHeader(stringResource(UiStrings.chip_details_absorption_per_hour), cob, unit = gramsPerHour)
-                state.hours.forEach { hour -> BarRow(hour.label, hour.bar, cob, hour.minFraction, failover) }
-                LegendRow { LegendItem(stringResource(UiStrings.chip_details_min_absorption), failover, SwatchStyle.DASHED_LINE) }
+                // One min carb impact line through all hours
+                val minLine = state.hours.mapNotNull { it.minFraction }.maxOrNull()
+                StackedBarRows(minLine, failover) {
+                    state.hours.forEach { hour -> BarRow(hour.label, hour.bar, cob) }
+                }
+                if (minLine != null) LegendRow { LegendItem(stringResource(UiStrings.chip_details_min_carb_impact), failover, SwatchStyle.DASHED_LINE) }
             }
         }
         if (state.notYet) EquationBox { EquationNote(stringResource(UiStrings.chip_details_not_absorbing_yet)) }
@@ -231,7 +263,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 EquationOp(Op.MAX_OPEN)
                 EquationTerm(state.deviation, stringResource(UiStrings.chip_details_deviation))
                 EquationOp(Op.COMMA)
-                EquationTerm(state.minDeviation, stringResource(UiStrings.chip_details_min_used), cob)
+                EquationTerm(state.minDeviation, stringResource(UiStrings.chip_details_min_carb_impact), cob)
                 EquationOp(Op.CLOSE)
                 EquationOp(Op.TIMES)
                 EquationTerm(state.ic, stringResource(CoreUiStrings.ic_short), AapsTheme.elementColors.carbs)

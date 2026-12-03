@@ -1,6 +1,7 @@
 package app.aaps.ui.compose.overview.chips.dialogs
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
@@ -11,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -41,6 +43,7 @@ import com.patrykandpatrick.vico.compose.cartesian.data.CartesianLayerRangeProvi
 import com.patrykandpatrick.vico.compose.cartesian.data.CartesianValueFormatter
 import com.patrykandpatrick.vico.compose.cartesian.data.lineModel
 import com.patrykandpatrick.vico.compose.cartesian.decoration.Decoration
+import com.patrykandpatrick.vico.compose.cartesian.layer.CartesianLayerPadding
 import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
 import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
@@ -65,6 +68,22 @@ private const val SCALE = 1000.0
 /** Radius of the number badge of a numbered [ChartVLine]: the size of `NumberBadge`. */
 private val BADGE_RADIUS = 9.dp
 
+/** Room at the left and right of the plot, so the first and last time label are not cut off. */
+private val EDGE_PADDING_START = 8.dp
+private val EDGE_PADDING_END = 14.dp
+
+/** A tap this near to a tap target opens it. */
+private val TAP_RADIUS = 20.dp
+
+/**
+ * Where the tappable parts of a chart were drawn, in the canvas of the chart. Filled while drawing, read
+ * by the tap handler. The same canvas as the tap, because the tap handler is the last modifier.
+ */
+internal class ChartTapTargets {
+
+    val items = mutableListOf<Pair<Offset, Int>>()
+}
+
 /** One series of a dialog chart: its points (fractions of the plot) and an overview line style. */
 @Immutable
 internal data class ChartSeries(val points: List<ChartPoint>, val line: LineCartesianLayer.Line)
@@ -73,20 +92,38 @@ internal data class ChartSeries(val points: List<ChartPoint>, val line: LineCart
 @Immutable
 internal data class ChartShade(val from: Float, val to: Float, val color: Color)
 
-/** A horizontal line at a height (fraction), under the series. */
+/**
+ * A horizontal line at a height (fraction), under the series. A [label] is drawn at the right end of the
+ * line in its colour; with [tapId] a tap on it calls the chart's `onTap`.
+ */
 @Immutable
-internal data class ChartHLine(val y: Float, val color: Color, val dashed: Boolean = true)
+internal data class ChartHLine(val y: Float, val color: Color, val dashed: Boolean = true, val label: String = "", val tapId: Int? = null)
 
-/** A vertical line at a position (fraction), e.g. now or a meal start. */
+/**
+ * A vertical line at a position (fraction), e.g. now or a meal start. [number] draws a badge at its top,
+ * [label] a short text at its top. With [tapId] a tap on the label calls the chart's `onTap`.
+ */
 @Immutable
-internal data class ChartVLine(val x: Float, val color: Color, val number: String = "")
+internal data class ChartVLine(val x: Float, val color: Color, val number: String = "", val label: String = "", val tapId: Int? = null)
 
 /** How a marked point is drawn. */
-internal enum class MarkStyle { DOT, RING, DIAMOND }
+internal enum class MarkStyle { DOT, RING, DIAMOND, CROSS }
 
-/** A marked point with an optional [text] above it (or [below]). */
+/**
+ * A marked point with an optional [text] above it (or [below]). With [second] two lines have this point:
+ * a dot is half in each colour, a ring is dashed in both. With [tapId] a tap on it calls the chart's `onTap`.
+ */
 @Immutable
-internal data class ChartMark(val point: ChartPoint, val color: Color, val style: MarkStyle = MarkStyle.DOT, val text: String = "", val below: Boolean = false, val size: Dp = 5.dp)
+internal data class ChartMark(
+    val point: ChartPoint,
+    val color: Color,
+    val style: MarkStyle = MarkStyle.DOT,
+    val text: String = "",
+    val below: Boolean = false,
+    val size: Dp = 5.dp,
+    val second: Color? = null,
+    val tapId: Int? = null
+)
 
 /**
  * A chart of a chip detail dialog, drawn with Vico as the overview graphs: the same axis style (labels
@@ -117,7 +154,8 @@ internal fun DetailsChart(
     endSeries: List<ChartSeries> = emptyList(),
     endTicks: List<ScaleTick> = emptyList(),
     startLabelColor: Color = Color.Unspecified,
-    endLabelColor: Color = Color.Unspecified
+    endLabelColor: Color = Color.Unspecified,
+    onTap: ((Int) -> Unit)? = null
 ) {
     // Vico needs at least one point per series
     val drawn = series.filter { it.points.isNotEmpty() }
@@ -142,8 +180,10 @@ internal fun DetailsChart(
     val gridColor = AapsTheme.generalColors.graphGrid
     val surface = MaterialTheme.colorScheme.surfaceContainerLow
     val panelShape = MaterialTheme.shapes.small
-    val decoration = remember(shades, hLines, vLines, marks, zero, valueStyle, surface) {
-        DetailsDecoration(shades, hLines, vLines, marks, zero, TextComponent(textStyle = valueStyle), surface)
+    val smallStyle = MaterialTheme.typography.labelSmall.copy(color = labelColor)
+    val targets = remember { ChartTapTargets() }
+    val decoration = remember(shades, hLines, vLines, marks, zero, valueStyle, smallStyle, surface) {
+        DetailsDecoration(shades, hLines, vLines, marks, zero, TextComponent(textStyle = valueStyle), smallStyle, surface, targets)
     }
     val yValues = remember(yTicks, zero) { yTicks.map { y(it.fraction) } }
     val xValues = remember(xTicks) { xTicks.map { it.fraction * SCALE } }
@@ -194,6 +234,7 @@ internal fun DetailsChart(
                     guideline = rememberGridLine()
                 ),
                 decorations = listOf(decoration),
+                layerPadding = { CartesianLayerPadding(unscalableStart = EDGE_PADDING_START, unscalableEnd = EDGE_PADDING_END) },
                 getXStep = { _, _, _ -> 1.0 }
             ),
             modelProducer = modelProducer,
@@ -206,6 +247,17 @@ internal fun DetailsChart(
                 .padding(AapsSpacing.small)
                 .height(height)
                 .semantics { contentDescription = description }
+                .then(
+                    if (onTap == null) Modifier
+                    else Modifier.pointerInput(onTap) {
+                        detectTapGestures { tap ->
+                            targets.items
+                                .minByOrNull { (at, _) -> (at - tap).getDistance() }
+                                ?.takeIf { (at, _) -> (at - tap).getDistance() <= TAP_RADIUS.toPx() }
+                                ?.let { onTap(it.second) }
+                        }
+                    }
+                )
         )
     }
 }
@@ -249,8 +301,15 @@ private data class DetailsDecoration(
     val marks: List<ChartMark>,
     val zero: Double,
     val text: TextComponent,
-    val surface: Color
+    val smallStyle: TextStyle,
+    val surface: Color,
+    val targets: ChartTapTargets
 ) : Decoration {
+
+    /** Small labels in the colour of their line. */
+    private val small = mutableMapOf<Color, TextComponent>()
+
+    private fun smallText(color: Color): TextComponent = small.getOrPut(color) { TextComponent(textStyle = smallStyle.copy(color = color.takeOrElse { smallStyle.color })) }
 
     private fun CartesianDrawingContext.canvasX(fraction: Float): Float =
         layerBounds.left + layerDimensions.startPadding +
@@ -264,6 +323,7 @@ private data class DetailsDecoration(
     }
 
     override fun drawUnderLayers(context: CartesianDrawingContext) {
+        targets.items.clear()
         with(context) {
             if (ranges.xStep == 0.0) return
             val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.pixels, 3.dp.pixels))
@@ -295,11 +355,28 @@ private data class DetailsDecoration(
                 marks.forEach { mark ->
                     val at = Offset(canvasX(mark.point.x), canvasY(mark.point.y))
                     val r = mark.size.pixels
+                    val second = mark.second
+                    mark.tapId?.let { targets.items.add(at to it) }
                     when (mark.style) {
-                        MarkStyle.DOT     -> drawCircle(mark.color, r, at)
+                        MarkStyle.DOT     -> if (second == null) drawCircle(mark.color, r, at)
+                        else {
+                            // Two lines at this point: the left half in one colour, the right half in the other
+                            drawArc(mark.color, 90f, 180f, true, Offset(at.x - r, at.y - r), Size(2 * r, 2 * r))
+                            drawArc(second, 270f, 180f, true, Offset(at.x - r, at.y - r), Size(2 * r, 2 * r))
+                        }
                         MarkStyle.RING    -> {
                             drawCircle(surface, r, at)
-                            drawCircle(mark.color, r, at, style = Stroke(2.dp.pixels))
+                            if (second == null) drawCircle(mark.color, r, at, style = Stroke(2.dp.pixels))
+                            else {
+                                // Dashed in both colours: the second fills the gaps of the first
+                                val dash = 3.dp.pixels
+                                drawCircle(mark.color, r, at, style = Stroke(2.dp.pixels, pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash))))
+                                drawCircle(second, r, at, style = Stroke(2.dp.pixels, pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash), dash)))
+                            }
+                        }
+                        MarkStyle.CROSS   -> {
+                            drawLine(mark.color, Offset(at.x - r, at.y - r), Offset(at.x + r, at.y + r), 2.dp.pixels, StrokeCap.Round)
+                            drawLine(second ?: mark.color, Offset(at.x - r, at.y + r), Offset(at.x + r, at.y - r), 2.dp.pixels, StrokeCap.Round)
                         }
                         MarkStyle.DIAMOND -> drawPath(
                             Path().apply {
@@ -316,6 +393,24 @@ private data class DetailsDecoration(
             }
             vLines.filter { it.number.isNotEmpty() }.forEach { line ->
                 text.draw(context, line.number, canvasX(line.x), layerBounds.top + BADGE_RADIUS.pixels)
+            }
+            // A short label at the top of a line, right of it
+            vLines.filter { it.label.isNotEmpty() }.forEach { line ->
+                val x = canvasX(line.x) + 2.dp.pixels
+                val label = smallText(line.color)
+                val width = label.getWidth(context, line.label)
+                val left = x.coerceAtMost((layerBounds.right - width).coerceAtLeast(layerBounds.left))
+                label.draw(context, line.label, left, layerBounds.top, horizontalPosition = Position.Horizontal.End, verticalPosition = Position.Vertical.Bottom)
+                line.tapId?.let { targets.items.add(Offset(left + width / 2, layerBounds.top + 6.dp.pixels) to it) }
+            }
+            // The label of a horizontal line at its right end, just above the line
+            hLines.filter { it.label.isNotEmpty() }.forEach { line ->
+                val label = smallText(line.color)
+                val width = label.getWidth(context, line.label)
+                val y = canvasY(line.y)
+                val left = layerBounds.right - width
+                label.draw(context, line.label, left, y - 1.dp.pixels, horizontalPosition = Position.Horizontal.End, verticalPosition = Position.Vertical.Top)
+                line.tapId?.let { targets.items.add(Offset(left + width / 2, y - 6.dp.pixels) to it) }
             }
             marks.filter { it.text.isNotEmpty() }.forEach { mark ->
                 val x = canvasX(mark.point.x)

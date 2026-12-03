@@ -92,12 +92,11 @@ class ChipDetailsDialogsTest {
     @Test
     fun `temp basal dialog shows two steps on the high temp path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp, onDismiss = {}) }
-        assertShown("max 2.0 U/h", "Lowest", "0.86", "Basal 0.89", "2 × needed 1.72", "Not given")
+        assertShown("max 2.0 U/h", "Pred ↓", "0.86", "Basal 0.89", "2 × needed 1.72", "Not given", "No SMB", "With SMB")
         // The sum of the rate opens on a tap on "Rate"
         compose.onNodeWithText("Rate").performScrollTo().performClick()
         assertShown("2.61", "Max")
         compose.onAllNodesWithText("OK").onLast().performClick()
-        compose.onAllNodesWithText("No SMB").assertCountEquals(0)
         compose.onAllNodesWithText("Min IOB").assertCountEquals(0)
         compose.onNodeWithContentDescription("Predicted BG for +4h. Lowest 9.6, eventual 16.0, target 4.8").assertExists()
     }
@@ -106,14 +105,9 @@ class ChipDetailsDialogsTest {
     fun `temp basal dialog shows the low temp step on the smb path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
         assertShown("No SMB", "With SMB", "Naive 1.6", "IOB ↓ 3.2", "avg 2.4", "30 min", "With an SMB, the loop holds basal back.")
-        compose.onAllNodesWithText("The SMB is made from this same 0.86 U.").assertCountEquals(0)
-        // The note on the insulin needed opens on a tap on "Needed"
-        compose.onNodeWithText("Needed").performScrollTo().performClick()
-        assertShown("The SMB is made from this same 0.86 U.")
-        compose.onAllNodesWithText("OK").onLast().performClick()
-        // The SMB explanation opens on a tap on "With SMB"
-        compose.onNodeWithText("With SMB").performScrollTo().performClick()
-        assertShown("With SMB: SMB 0.30 U is given anyway. Max basal does not limit it.")
+        // The option bar explains itself on a tap on "With SMB"; the bar label comes before the section title
+        compose.onAllNodesWithText("With SMB").onFirst().performScrollTo().performClick()
+        assertShown("With SMB: SMB 0.30 U is given anyway.")
     }
 
     @Test
@@ -126,18 +120,22 @@ class ChipDetailsDialogsTest {
     @Test
     fun `a prediction name opens its explanation and OK closes it`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
-        // The marked points are named above the chart, the lines below it with their explanation
-        assertShown("ZT → 3.0", "COB ↓ 6.2", "UAM ↓ 6.7")
-        compose.onNodeWithText("ZT line (zero temp)").performScrollTo().performClick()
+        // The three marker symbols above the chart, the lines below it, each with an explanation
+        assertShown("eventual", "lowest", "lowest after start")
+        compose.onNodeWithText("lowest after start").performScrollTo().performClick()
+        compose.onNodeWithText("The lowest value after the start time", substring = true).assertExists()
+        compose.onAllNodesWithText("OK").onLast().performClick()
+        compose.onNodeWithText("ZT").performScrollTo().performClick()
         assertShown("ZT line (zero temp)", "Not part of the SMB guard. Below the low limit it pulls the UAM part down.")
         compose.onAllNodesWithText("OK").onLast().performClick()
-        compose.onAllNodesWithText("ZT line (zero temp)").assertCountEquals(1)
+        compose.onAllNodesWithText("ZT line (zero temp)").assertCountEquals(0)
     }
 
     @Test
     fun `the naive popup shows how the naive eventual BG is made`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
-        compose.onNodeWithText("Naive eventual BG").performScrollTo().performClick()
+        // The legend name under the chart comes before the label of the With SMB bar
+        compose.onAllNodesWithText("Naive").onFirst().performScrollTo().performClick()
         assertShown("Naive eventual BG", "BG − IOB × ISF: where BG ends from the insulin on board alone.", "Includes", "Insulin on board", "Entered carbs", "6.7", "0.92", "≈")
     }
 
@@ -179,8 +177,8 @@ class ChipDetailsDialogsTest {
     }
 
     @Test
-    fun `temp basal dialog says why parts are hidden`() {
-        compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp.copy(barNotes = listOf("No SMB in this run")), onDismiss = {}) }
-        assertShown("No SMB in this run")
+    fun `temp basal dialog shows the smb line and the state box`() {
+        compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp, onDismiss = {}) }
+        assertShown("SMB: SMB off", "High temp", "More insulin is needed.")
     }
 }

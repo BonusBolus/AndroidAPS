@@ -77,10 +77,10 @@ data class TargetAdjustment(
 /** Targets of the last 24 h, oldest first. Fractions of the plot. */
 @Immutable
 data class TargetHistory(
-    val profile: List<ChartPoint>,
-    val algorithm: List<ChartPoint>,
-    /** Height of the lowest possible target, 0..1. */
-    val floorY: Float,
+    val profile: List<List<ChartPoint>>,
+    val algorithm: List<List<ChartPoint>>,
+    /** Height of the lowest possible target, 0..1. Null when it is outside the range of the chart. */
+    val floorY: Float?,
     /** Time labels, e.g. "−24h", "−12h", "now". */
     val xTicks: List<ScaleTick>,
     /** BG labels, e.g. "4", "5", "6". */
@@ -157,20 +157,18 @@ private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
             val beforeColor = target.copy(alpha = PROFILE_ALPHA)
             val beforeLine = remember(beforeColor) { LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(beforeColor)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.dp)) }
             DetailsChart(
-                series = listOf(
-                    ChartSeries(history.profile, beforeLine),
-                    ChartSeries(history.algorithm, createSeriesLine(SeriesType.ALGO_TARGET, colors))
-                ),
+                series = history.profile.map { ChartSeries(it, beforeLine) } +
+                    history.algorithm.map { ChartSeries(it, createSeriesLine(SeriesType.ALGO_TARGET, colors)) },
                 xTicks = history.xTicks,
                 yTicks = history.yTicks,
                 description = stringResource(UiStrings.a11y_target_history, adjustment.profileTarget, adjustment.algorithmTarget, adjustment.floorTarget),
-                hLines = listOf(ChartHLine(history.floorY, floor)),
-                marks = listOfNotNull(history.algorithm.lastOrNull()?.let { ChartMark(it, algorithmColor, text = adjustment.algorithmTarget, below = true) })
+                hLines = listOfNotNull(history.floorY?.let { ChartHLine(it, floor) }),
+                marks = listOfNotNull(history.algorithm.lastOrNull()?.lastOrNull()?.let { ChartMark(it, algorithmColor, text = adjustment.algorithmTarget, below = true) })
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
                 LegendItem(stringResource(UiStrings.chip_details_profile_target), beforeColor, SwatchStyle.LINE)
                 LegendItem(stringResource(UiStrings.chip_details_algorithm_target), algorithmColor, SwatchStyle.DASHED_LINE)
-                LegendItem(floorLabel, floor, SwatchStyle.DASHED_LINE)
+                if (history.floorY != null) LegendItem(floorLabel, floor, SwatchStyle.DASHED_LINE)
             }
         }
     }

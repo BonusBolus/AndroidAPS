@@ -28,6 +28,7 @@ import app.aaps.ui.compose.overview.chips.dialogs.DialogLineText
 import app.aaps.ui.compose.overview.chips.dialogs.SoftDivider
 import app.aaps.ui.compose.overview.chips.dialogs.SmbDetailsSection
 import app.aaps.ui.compose.overview.chips.dialogs.SmbDetailsUiState
+import app.aaps.ui.compose.overview.chips.dialogs.SmbWaitBar
 
 /**
  * What limits SMB, with the "Enable SMB" switch of the settings below it when it can be changed here.
@@ -66,11 +67,6 @@ fun SmbInfoDialog(
                             textAlign = TextAlign.Center
                         )
                     }
-                    // A quiet line between the SMB settings text and this loop run
-                    details?.lines?.takeIf { it.isNotEmpty() }?.let { lines ->
-                        SoftDivider(Modifier.padding(vertical = AapsSpacing.small))
-                        lines.forEach { DialogLineText(it) }
-                    }
                 }
                 if (info.canChangeUseSmb) {
                     // The preference rows read their theme from here; the overview does not provide it.
@@ -82,7 +78,15 @@ fun SmbInfoDialog(
                         )
                     }
                 }
-                details?.let { SmbDetailsSection(it) }
+                details?.let {
+                    // A quiet line, then this loop run: its time, the SMB outcome and the SMB interval
+                    SoftDivider(Modifier.padding(vertical = AapsSpacing.small))
+                    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        it.lines.forEach { line -> DialogLineText(line) }
+                    }
+                    SmbWaitBar(it.wait)
+                    SmbDetailsSection(it)
+                }
             }
         },
         confirmButton = {

@@ -46,8 +46,9 @@ class CobDetailsBuilder(
         val isfIsAverage = IsfForCarbs.load(persistenceLayer, now, now).averageMgdl(now) != null
         // The entries the active carbs come from, and the parts of extended carbs that are still to come
         // (the "(…)" of the COB chip, `IobCobCalculatorPlugin.getCobInfo`), so one extended entry is one bar
+        // From earlier than the first active part: an extended entry whose first parts are absorbed starts before it
         val firstActive = table.lastOrNull()?.activeCarbsList?.minOfOrNull { it.time } ?: now
-        val entries = persistenceLayer.getCarbsFromTimeNotExpanded(firstActive, true)
+        val entries = persistenceLayer.getCarbsFromTimeNotExpanded(firstActive - T.hours(MAX_EXTENDED_HOURS).msecs(), true)
         val future = persistenceLayer.getCarbsFromTimeExpanded(now + 1, true)
         return build(table, cobText, ic, now, isfIsAverage, entries, future)
     }
@@ -82,7 +83,17 @@ class CobDetailsBuilder(
                 else add(DialogLine(rh.gs(UiStrings.chip_details_absorption_now, df.to0Decimal(rateNow))))
                 // The lowest absorption the calculation uses, as a BG rise per 5 min
                 val minImpact = rh.gs(CoreUiStrings.value_with_unit, source.deviation(last.usedMinCarbsImpact), rh.gs(UiStrings.chip_details_per_5_min, source.bgUnit))
-                add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_min_carb_impact), minImpact)))
+                // A tap shows the lowest absorption it gives: setting × 12 × IC ÷ ISF in g/h
+                val info = ic?.takeIf { last.sens > 0.0 }?.let {
+                    rh.gs(
+                        UiStrings.chip_details_min_carb_impact_info,
+                        source.deviation(last.usedMinCarbsImpact),
+                        df.to1Decimal(it),
+                        source.bg(last.sens),
+                        df.to0Decimal(last.usedMinCarbsImpact * 12 * it / last.sens)
+                    )
+                }.orEmpty()
+                add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_min_carb_impact), minImpact), info = info))
             }
             if (source.isClient) add(DialogLine(rh.gs(UiStrings.chip_details_client_cob)))
         }
@@ -102,7 +113,10 @@ class CobDetailsBuilder(
         val zeroY = devY(0.0)
         // Left scale: carb absorption in g/h, from the same 0 height up to the top
         val rates = points.map { it.this5MinAbsorption * 12 }
-        val (absRange, absTicks) = niceRange(0.0, rates.max().coerceAtLeast(1.0), 3)
+        // The lowest absorption the calculation uses, in g/h: min carb impact × 12 × IC ÷ ISF
+        val minRate = if (last.sens > 0.0) minImpact * 12 * ic / last.sens else null
+        val (absRange, absTicks) = niceRange(0.0, maxOf(rates.max(), minRate ?: 0.0).coerceAtLeast(1.0), 3)
+        val (cobRange, cobTicks) = niceRange(0.0, points.maxOf { it.cob }.coerceAtLeast(1.0), 2)
         fun absY(rate: Double) = zeroY + (1f - zeroY) * fraction(rate, 0.0, absRange.endInclusive)
         val largest = meals.maxOf { it.carbs + it.future }.takeIf { it > 0.0 } ?: 1.0
         val format: (Double) -> String = { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }
@@ -121,7 +135,10 @@ class CobDetailsBuilder(
             mealX = meals.map { fraction(it.time.toDouble(), start, end) },
             xTicks = source.timeTicks(points.first().time, points.last().time, if (stale) now else points.last().time, 1),
             deviationTicks = source.valueTicks(devTicks, devRange.start, devRange.endInclusive, format),
-            absorptionTicks = absTicks.filter { it >= 0.0 }.map { ScaleTick(absY(it), df.to0Decimal(it)) }
+            absorptionTicks = absTicks.filter { it >= 0.0 }.map { ScaleTick(absY(it), df.to0Decimal(it)) },
+            minAbsorptionY = minRate?.let { absY(it) },
+            cob = points.map { ChartPoint(fraction(it.time.toDouble(), start, end), fraction(it.cob, 0.0, cobRange.endInclusive)) },
+            cobTicks = source.valueTicks(cobTicks, 0.0, cobRange.endInclusive) { df.to0Decimal(it) }
         )
         val slowCount = points.count { it.failOverToMinAbsorptionRate }
         val slowShare = slowCount.toDouble() / points.size
@@ -227,6 +244,9 @@ class CobDetailsBuilder(
 
         /** The absorption bars show at most this many hours. */
         private const val MAX_HOURS = 8
+
+        /** An extended carb entry can start this many hours before its first active part. */
+        private const val MAX_EXTENDED_HOURS = 12L
     }
 
     /** No active meal: only the lines. */

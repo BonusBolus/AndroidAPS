@@ -441,6 +441,10 @@ class DetermineBasalSMB(
         }
 
         val expectedDelta = calculate_expected_delta(target_bg, eventualBG, bgi)
+        // Display only: what the temp basal checks below
+        details.minDelta = minDelta.finiteOrNull()
+        details.expectedDelta = expectedDelta.finiteOrNull()
+        details.maxBg = max_bg.finiteOrNull()
 
         // min_bg of 90 -> threshold of 65, 100 -> 70 110 -> 75, and 130 -> 85
         var threshold = min_bg - 0.5 * (min_bg - 40)
@@ -711,6 +715,7 @@ class DetermineBasalSMB(
             // add 30m to allow for insulin delivery (SMBs or temps)
             val insulinPeakTime = 90
             val insulinPeak5m = (insulinPeakTime / 60.0) * 12.0
+            details.predLowFromMinutes = insulinPeakTime // display only
             //console.error(insulinPeakTime, insulinPeak5m, profile.insulinPeakTime, profile.curve);
 
             // wait 90m before setting minIOBPredBG
@@ -895,6 +900,7 @@ class DetermineBasalSMB(
             } else if (minCOBPredBG < 999) {
                 // calculate blendedMinPredBG based on how many carbs remain as COB
                 val blendedMinPredBG = fractionCarbsLeft * minCOBPredBG + (1 - fractionCarbsLeft) * minZTUAMPredBG
+                details.blendedMinPredBG = blendedMinPredBG.finiteOrNull() // display only
                 // if blendedMinPredBG > minCOBPredBG, use that instead
                 minPredBG = round(max(minIOBPredBG, max(minCOBPredBG, blendedMinPredBG)), 0)
                 // if carbs have been entered, but have expired, use minUAMPredBG
@@ -907,6 +913,15 @@ class DetermineBasalSMB(
         } else if (enableUAM) {
             minPredBG = round(max(minIOBPredBG, minZTUAMPredBG), 0)
         }
+        // Display only: the parts of minPredBG, as the branches above use them
+        details.carbsEntered = meal_data.carbs != 0.0
+        details.carbsFraction = fractionCarbsLeft.finiteOrNull()
+        details.minCOBPredBG = minCOBPredBG.takeIf { it < 999 }?.finiteOrNull()
+        details.minUAMPredBG = minUAMPredBG.takeIf { it < 999 }?.finiteOrNull()
+        details.minZTUAMPredBG = minZTUAMPredBG.takeIf { minUAMPredBG < 999 }?.finiteOrNull()
+        details.minPredBGMix = minPredBG.finiteOrNull()
+        details.avgPredBG = avgPredBG.finiteOrNull()
+        details.uamLowFromMinutes = 12 * 5 // the UAM wait above: UAMpredBGs.size > 12, 5 min each
         // make sure minPredBG isn't higher than avgPredBG
         minPredBG = min(minPredBG, avgPredBG)
         // Final defensive guard: minPredBG can still be NaN if minZTUAMPredBG/minGuardBG/avgPredBG
@@ -925,6 +940,8 @@ class DetermineBasalSMB(
         // But if the COB line falls off a cliff, don't trust UAM too much:
         // use maxCOBPredBG if it's been set and lower than minPredBG
         if (maxCOBPredBG > bg) {
+            // Display only: kept when it made minPredBG lower
+            if (maxCOBPredBG < minPredBG) details.maxCOBPredBG = maxCOBPredBG.finiteOrNull()
             minPredBG = min(minPredBG, maxCOBPredBG)
         }
         details.minPredBG = minPredBG.finiteOrNull()
@@ -1052,8 +1069,10 @@ class DetermineBasalSMB(
             rT.reason.append("Eventual BG ${convert_bg(eventualBG)} < ${convert_bg(min_bg)}")
             // if 5m or 30m avg BG is rising faster than expected delta
             if (minDelta > expectedDelta && minDelta > 0 && carbsReq == 0) {
+                details.basalRising = true // display only
                 // if naive_eventualBG < 40, set a 30m zero temp (oref0-pump-loop will let any longer SMB zero temp run)
                 if (naive_eventualBG < 40) {
+                    details.naiveBelow40 = true // display only
                     rT.reason.append(", naive_eventualBG < 40. ")
                     return setTempBasal(0.0, 30, profile, rT, currenttemp)
                 }
@@ -1141,6 +1160,7 @@ class DetermineBasalSMB(
         if (minDelta < expectedDelta) {
             // if in SMB mode, don't cancel SMB zero temp
             if (!(microBolusAllowed && enableSMB)) {
+                details.basalDeltaBelowExpected = true // display only
                 if (glucose_status.delta < minDelta) {
                     rT.reason.append(
                         "Eventual BG ${convert_bg(eventualBG)} > ${convert_bg(min_bg)} but Delta ${convert_bg(tick.toDouble())} < Exp. Delta ${
@@ -1163,6 +1183,7 @@ class DetermineBasalSMB(
         if (min(eventualBG, minPredBG) < max_bg) {
             // if in SMB mode, don't cancel SMB zero temp
             if (!(microBolusAllowed && enableSMB)) {
+                details.basalInRange = true // display only
                 rT.reason.append("${convert_bg(eventualBG)}-${convert_bg(minPredBG)} in range: no temp required")
                 if (currenttemp.duration > 15 && (round_basal(basal) == round_basal(currenttemp.rate))) {
                     rT.reason.append(", temp ${currenttemp.rate} ~ req ${round(basal, 2).withoutZeros()}U/hr. ")
@@ -1180,6 +1201,7 @@ class DetermineBasalSMB(
             rT.reason.append("Eventual BG " + convert_bg(eventualBG) + " >= " + convert_bg(max_bg) + ", ")
         }
         if (iob_data.iob > max_iob) {
+            details.basalIobAboveMax = true // display only
             rT.reason.append("IOB ${round(iob_data.iob, 2)} > max_iob $max_iob")
             if (currenttemp.duration > 15 && (round_basal(basal) == round_basal(currenttemp.rate))) {
                 rT.reason.append(", temp ${currenttemp.rate} ~ req ${round(basal, 2).withoutZeros()}U/hr. ")

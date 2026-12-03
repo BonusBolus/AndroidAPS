@@ -48,9 +48,11 @@ class AutosensDetailsBuilder(
         val algorithmRatio = rt?.sensitivityRatio?.takeIf { it > 0.0 }
         val ratioSource = currentRatioSource()
         val lines = buildList {
-            last?.let { add(DialogLine(source.rh.gs(CoreUiStrings.autosens_long, it.autosensResult.ratio * 100))) }
+            // Where the algorithm ratio comes from: in a popup on the autosens line
+            val note = sourceNote(ratioSource)
+            last?.let { add(DialogLine(source.rh.gs(CoreUiStrings.autosens_long, it.autosensResult.ratio * 100), info = note.orEmpty())) }
             algorithmRatio?.let { add(DialogLine(source.rh.gs(CoreUiStrings.algorithm_long, it * 100), LineEmphasis.VALUE)) }
-            sourceNote(ratioSource)?.let { add(DialogLine(it)) }
+            if (last == null) note?.let { add(DialogLine(it)) }
             if (source.isClient) add(DialogLine(source.rh.gs(UiStrings.chip_details_client_autosens)))
             if (isEmpty()) add(source.noDataLine())
         }

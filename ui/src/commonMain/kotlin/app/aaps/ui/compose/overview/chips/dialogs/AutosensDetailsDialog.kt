@@ -265,11 +265,11 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                 DeviationChart(calc)
                 EquationBox {
                     val isfLabel = stringResource(if (calc.isfIsAverage) UiStrings.chip_details_avg_isf else UiStrings.chip_details_profile_isf_short)
-                    PeriodRow("1", calc.period8h, stringResource(UiStrings.chip_details_median_8h), stringResource(UiStrings.chip_details_8h), isfLabel) { showMaxBasal = true }
-                    PeriodRow("2", calc.period24h, stringResource(UiStrings.chip_details_median_24h), stringResource(UiStrings.chip_details_24h), isfLabel) { showMaxBasal = true }
+                    PeriodRow(calc.period8h, stringResource(UiStrings.chip_details_median_8h), stringResource(UiStrings.chip_details_8h), isfLabel) { showMaxBasal = true }
+                    PeriodRow(calc.period24h, stringResource(UiStrings.chip_details_median_24h), stringResource(UiStrings.chip_details_24h), isfLabel) { showMaxBasal = true }
                     val limits = calc.limits
                     if (limits != null) LimitsBar(limits, calc.approx)
-                    else EquationRow(badge = "3") {
+                    else EquationRow {
                         EquationOp(Op.MIN_OPEN)
                         EquationTerm(calc.period8h.ratio, stringResource(UiStrings.chip_details_8h), autosens)
                         EquationOp(Op.COMMA)
@@ -310,9 +310,12 @@ private fun LimitsBar(limits: AutosensLimits, approx: Boolean) {
     val tick = MaterialTheme.colorScheme.onSurfaceVariant
     val surface = MaterialTheme.colorScheme.surfaceContainerHigh
     val resultLabel = if (approx) stringResource(UiStrings.chip_details_approx_value, limits.resultLabel) else limits.resultLabel
+    var showLimits by remember { mutableStateOf(false) }
+    var showResult by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-        SectionHeader(stringResource(UiStrings.chip_details_min_8h_24h), MaterialTheme.colorScheme.onSurfaceVariant)
         ScaleCanvas(
+            // A tap on a limit value names the limits
+            onTickTap = { i -> if (i != 1) showLimits = true },
             ticks = listOf(ScaleTick(limits.bandStart, limits.minLabel), ScaleTick(limits.one, limits.oneLabel), ScaleTick(limits.bandEnd, limits.maxLabel)),
             description = stringResource(UiStrings.a11y_autosens_limits, limits.ratio8hLabel, limits.ratio24hLabel, limits.minLabel, limits.maxLabel, limits.resultLabel)
         ) { rect, _ ->
@@ -332,9 +335,22 @@ private fun LimitsBar(limits: AutosensLimits, approx: Boolean) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
             LegendItem(stringResource(UiStrings.chip_details_name_value, stringResource(UiStrings.chip_details_8h), limits.ratio8hLabel), marker, SwatchStyle.RING)
             LegendItem(stringResource(UiStrings.chip_details_name_value, stringResource(UiStrings.chip_details_24h), limits.ratio24hLabel), marker, SwatchStyle.DOT)
-            LegendItem(stringResource(UiStrings.chip_details_name_value, stringResource(UiStrings.chip_details_autosens), resultLabel), marker, SwatchStyle.LINE, fontWeight = FontWeight.SemiBold)
-            LegendItem(stringResource(UiStrings.chip_details_autosens_limits, limits.minLabel, limits.maxLabel), band)
+            // A tap on autosens tells how it is made
+            LegendItem(
+                text = stringResource(UiStrings.chip_details_name_value, stringResource(UiStrings.chip_details_autosens), resultLabel),
+                color = marker,
+                style = SwatchStyle.LINE,
+                fontWeight = FontWeight.SemiBold,
+                onClick = { showResult = true },
+                onClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(UiStrings.chip_details_autosens))
+            )
         }
+    }
+    if (showLimits) InfoDialog(stringResource(UiStrings.chip_details_limits), onDismiss = { showLimits = false }) {
+        EquationNote(stringResource(UiStrings.chip_details_autosens_limits, limits.minLabel, limits.maxLabel))
+    }
+    if (showResult) InfoDialog(stringResource(UiStrings.chip_details_autosens), onDismiss = { showResult = false }) {
+        EquationNote(stringResource(UiStrings.chip_details_min_8h_24h))
     }
 }
 
@@ -346,6 +362,19 @@ private fun TddPart(tdd: AutosensTdd) {
     val autosens = AapsTheme.elementColors.autosens
     val last24h = stringResource(UiStrings.chip_details_last_24h)
     val avg7d = stringResource(UiStrings.chip_details_7d_avg)
+    var showDamping by remember { mutableStateOf(false) }
+    // ( carbs ratio − 1 ) × 0.6 + 1: the carbs change the ratio less than the insulin does
+    if (showDamping) InfoDialog(stringResource(UiStrings.chip_details_carbs_damped_how), onDismiss = { showDamping = false }) {
+        EquationBox {
+            EquationRow(compact = true) {
+                EquationOp(Op.OPEN)
+                EquationTerm(tdd.carbsRatio, stringResource(InterfacesStrings.carbs), carbs)
+                EquationOp(Op.CARBS_DAMPING)
+                EquationOp(Op.EQUALS)
+                EquationTerm(tdd.carbsFactor, stringResource(UiStrings.chip_details_carbs_damped), carbs, result = true)
+            }
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
         SectionHeader(stringResource(CoreUiStrings.insulin_label), insulin, value = stringResource(UiStrings.chip_details_ratio, tdd.insulinRatio))
         BarRow(last24h, tdd.insulinLast24h, insulin)
@@ -364,7 +393,7 @@ private fun TddPart(tdd: AutosensTdd) {
         EquationRow {
             EquationTerm(tdd.insulinRatio, stringResource(CoreUiStrings.insulin_label), insulin)
             EquationOp(Op.DIVIDE)
-            EquationTerm(tdd.carbsFactor, stringResource(UiStrings.chip_details_carbs_damped), carbs)
+            EquationTerm(tdd.carbsFactor, stringResource(UiStrings.chip_details_carbs_damped), carbs, onClick = { showDamping = true }, onClickLabel = stringResource(UiStrings.chip_details_carbs_damped_how))
             EquationOp(if (tdd.approx) Op.APPROX else Op.EQUALS)
             EquationTerm(tdd.algorithmRatio, stringResource(UiStrings.chip_details_algorithm), autosens, result = true)
         }
@@ -402,8 +431,8 @@ private fun HistoryPart(history: RatioHistory) {
 
 /** One period row: `1 + median × 12 ÷ ISF ÷ max basal = ratio`. A tap on max basal tells where it comes from. */
 @Composable
-private fun PeriodRow(badge: String, period: AutosensPeriod, medianLabel: String, ratioLabel: String, isfLabel: String, onMaxBasalClick: () -> Unit) {
-    EquationRow(badge = badge, dense = true) {
+private fun PeriodRow(period: AutosensPeriod, medianLabel: String, ratioLabel: String, isfLabel: String, onMaxBasalClick: () -> Unit) {
+    EquationRow(dense = true) {
         EquationOp(Op.ONE_PLUS)
         EquationTerm(period.median, medianLabel)
         EquationOp(Op.TIMES_12)
@@ -498,7 +527,8 @@ private fun DeviationDots(strips: DeviationStrips, description: String) {
 @Composable
 private fun RatioScaleBar(scale: RatioScale, result: String) {
     val track = MaterialTheme.colorScheme.outlineVariant
-    val band = AapsTheme.generalColors.graphBgInRange
+    // The same light autosens colour as the autosens limits band
+    val band = AapsTheme.elementColors.autosens.copy(alpha = BAND_ALPHA)
     val tick = MaterialTheme.colorScheme.onSurfaceVariant
     val marker = AapsTheme.elementColors.autosens
     ScaleCanvas(

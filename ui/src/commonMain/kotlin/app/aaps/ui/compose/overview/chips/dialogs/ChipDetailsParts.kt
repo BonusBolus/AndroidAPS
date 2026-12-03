@@ -8,6 +8,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -88,6 +96,14 @@ private const val TABULAR_FIGURES = "tnum"
 /** How far the ISF text colour is mixed toward the text colour. */
 private const val ISF_TEXT_MIX = 0.4f
 
+/** Fill of a [SegmentStyle.LIGHT] part and of a [SegmentStyle.CUT] part. */
+private const val LIGHT_FILL_ALPHA = 0.3f
+private const val CUT_FILL_ALPHA = 0.1f
+
+/** Fill and border of a [SegmentStyle.BLOCKED] bar: a faint red glow. */
+private const val BLOCKED_FILL_ALPHA = 0.08f
+private const val BLOCKED_BORDER_ALPHA = 0.5f
+
 /** Maths operators of the equation rows. Symbols and maths function names, so nothing to translate. */
 internal object Op {
 
@@ -115,6 +131,7 @@ internal object Op {
     const val ROUND_OPEN = "round("
     const val DIVIDE_60_ROUND_1 = "÷ 60 , 1 )"
     const val HALF_TIMES_OPEN = "½ × ("
+    const val CARBS_DAMPING = "− 1 ) × 0.6 + 1"
 }
 
 /** How a top line is drawn. */
@@ -139,7 +156,9 @@ data class DialogLine(
     /** The whole line, already formatted with its unit, e.g. "Profile ISF: 6.0 mmol/L". */
     val text: String,
     /** How strong the line is drawn. */
-    val emphasis: LineEmphasis = LineEmphasis.NONE
+    val emphasis: LineEmphasis = LineEmphasis.NONE,
+    /** A short explanation, shown in a popup when the line is tapped. Empty: the line is not tappable. */
+    val info: String = ""
 )
 
 /** The value of one horizontal bar. */
@@ -172,10 +191,39 @@ data class ChartPoint(
 )
 
 /**
- * A coloured part of a bar track, from [start] to [end], both 0..1. Only used by the composables.
- * [outline] draws an empty dashed box instead of a fill: insulin that was needed but is not given.
+ * How a part of a bar is drawn. The same look means the same thing in every dialog:
+ * [SOLID] what is there or given, [LIGHT] what is needed, [CUT] the part a limit cut off, [BLOCKED] a
+ * bar that is empty because the result was blocked.
  */
-internal data class TrackSegment(val start: Float, val end: Float, val color: Color, val outline: Boolean = false)
+internal enum class SegmentStyle {
+
+    /** A full fill: IOB, the SMB or the rate given. */
+    SOLID,
+
+    /** A light fill with a border: what is needed. */
+    LIGHT,
+
+    /** A dashed border with a very light fill and square ends: the part a limit cut off. */
+    CUT,
+
+    /** An empty bar with a faint red glow: blocked. */
+    BLOCKED,
+
+    /** Light diagonal stripes: still to come (extended carbs). */
+    STRIPED
+}
+
+/**
+ * A coloured part of a bar track, from [start] to [end], both 0..1. Only used by the composables.
+ * [outline] is the short form of [SegmentStyle.CUT]: insulin that was needed but is not given.
+ */
+internal data class TrackSegment(
+    val start: Float,
+    val end: Float,
+    val color: Color,
+    val outline: Boolean = false,
+    val style: SegmentStyle = if (outline) SegmentStyle.CUT else SegmentStyle.SOLID
+)
 
 /**
  * The frame every chip detail dialog shares: the look of `SmbInfoDialog`, the top text lines, a divider
@@ -232,11 +280,18 @@ internal fun InfoDialog(title: String, onDismiss: () -> Unit, content: @Composab
     )
 }
 
-/** One top line of a detail dialog, centred, drawn as strong as its [DialogLine.emphasis]. */
+/**
+ * One top line of a detail dialog, centred, drawn as strong as its [DialogLine.emphasis]. A line with an
+ * [DialogLine.info] is underlined and opens it in a popup.
+ */
 @Composable
 internal fun DialogLineText(line: DialogLine) {
+    var open by remember { mutableStateOf(false) }
+    val hasInfo = line.info.isNotEmpty()
     Text(
         text = line.text,
+        textDecoration = if (hasInfo) TextDecoration.Underline else null,
+        modifier = if (hasInfo) Modifier.clickable(role = Role.Button, onClick = { open = true }) else Modifier,
         style = MaterialTheme.typography.bodyMedium,
         fontWeight = when (line.emphasis) {
             LineEmphasis.NONE                         -> null
@@ -247,6 +302,7 @@ internal fun DialogLineText(line: DialogLine) {
         color = if (line.emphasis == LineEmphasis.NONE) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
         textAlign = TextAlign.Center
     )
+    if (open) InfoDialog(line.text, onDismiss = { open = false }) { EquationNote(line.info) }
 }
 
 /** The heading of a bar group or chart: [title] at the start, then [value] (bold) or [unit] (small) at the end. */
@@ -380,20 +436,31 @@ internal fun BarTrack(
         segments.forEach { segment ->
             val start = segment.start.coerceIn(0f, 1f)
             val end = segment.end.coerceIn(0f, 1f)
-            if (segment.outline) {
-                val stroke = CHART_STROKE.toPx()
-                drawRoundRect(
-                    color = segment.color,
-                    topLeft = Offset(size.width * minOf(start, end) + stroke / 2, stroke / 2),
-                    size = Size((size.width * abs(end - start) - stroke).coerceAtLeast(0f), size.height - stroke),
-                    cornerRadius = CornerRadius(size.height / 4),
-                    style = Stroke(stroke, pathEffect = dashEffect())
-                )
-            } else drawRect(
-                color = segment.color,
-                topLeft = Offset(size.width * minOf(start, end), 0f),
-                size = Size(size.width * abs(end - start), size.height)
-            )
+            val left = size.width * minOf(start, end)
+            val width = size.width * abs(end - start)
+            val stroke = CHART_STROKE.toPx()
+            // The border inside the part, so it is not cut by the edge of the track
+            val inner = Offset(left + stroke / 2, stroke / 2)
+            val innerSize = Size((width - stroke).coerceAtLeast(0f), size.height - stroke)
+            when (segment.style) {
+                SegmentStyle.SOLID   -> drawRect(segment.color, Offset(left, 0f), Size(width, size.height))
+                SegmentStyle.LIGHT   -> {
+                    drawRect(segment.color.copy(alpha = segment.color.alpha * LIGHT_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
+                    drawRect(segment.color, inner, innerSize, style = Stroke(stroke / 2))
+                }
+                SegmentStyle.CUT     -> {
+                    drawRect(segment.color.copy(alpha = segment.color.alpha * CUT_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
+                    drawRect(segment.color, inner, innerSize, style = Stroke(stroke, pathEffect = dashEffect()))
+                }
+                SegmentStyle.STRIPED -> {
+                    drawRect(segment.color.copy(alpha = segment.color.alpha * CUT_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
+                    clipRect(left, 0f, left + width, size.height) { drawStripes(segment.color) }
+                }
+                SegmentStyle.BLOCKED -> {
+                    drawRect(segment.color.copy(alpha = BLOCKED_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
+                    drawRoundRect(segment.color.copy(alpha = BLOCKED_BORDER_ALPHA), inner, innerSize, CornerRadius(size.height / 2), style = Stroke(stroke))
+                }
+            }
         }
         (listOfNotNull(markerFraction?.let { BarMarker(it, markerColor) }) + moreMarkers).forEach { marker ->
             val x = size.width * marker.fraction.coerceIn(0f, 1f)
@@ -408,8 +475,35 @@ internal fun BarTrack(
     }
 }
 
+/**
+ * Bar rows under each other with one [limitFraction] line through all of their bars (max SMB, max basal,
+ * min carb impact), so the limit reads as one line. The rows are [BarRow]s without their own marker;
+ * [hasShare] when they have a share column.
+ */
+@Composable
+internal fun StackedBarRows(limitFraction: Float?, limitColor: Color, hasShare: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val spacing = AapsSpacing.medium
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawWithContent {
+                drawContent()
+                val limit = limitFraction ?: return@drawWithContent
+                // The same split as a BarRow: label | bar | value (| share), with the spacing between them
+                val gaps = if (hasShare) 3 else 2
+                val weights = LABEL_WEIGHT + BAR_WEIGHT + VALUE_WEIGHT + if (hasShare) SHARE_WEIGHT else 0f
+                val unit = (size.width - spacing.toPx() * gaps) / weights
+                val ltr = unit * LABEL_WEIGHT + spacing.toPx() + unit * BAR_WEIGHT * limit.coerceIn(0f, 1f)
+                val x = if (layoutDirection == LayoutDirection.Rtl) size.width - ltr else ltr
+                drawLine(limitColor, Offset(x, 0f), Offset(x, size.height), CHART_STROKE.toPx(), pathEffect = dashEffect())
+            },
+        verticalArrangement = Arrangement.spacedBy(spacing),
+        content = content
+    )
+}
+
 /** How a legend swatch is drawn. */
-internal enum class SwatchStyle { BOX, DASHED_BOX, DOT, LINE, DASHED_LINE, DOTTED_LINE, RING, DIAMOND }
+internal enum class SwatchStyle { BOX, LIGHT_BOX, DASHED_BOX, STRIPED, DOT, LINE, DASHED_LINE, DOTTED_LINE, RING, DIAMOND, CROSS }
 
 /**
  * One legend entry: a small swatch in [color] and [text]. With [onClick] it is a button that explains
@@ -438,13 +532,27 @@ internal fun LegendItem(
         Canvas(modifier = Modifier.size(SWATCH_SIZE)) {
             when (style) {
                 SwatchStyle.BOX         -> drawRoundRect(color = color, cornerRadius = CornerRadius(size.width / 4))
-                SwatchStyle.DASHED_BOX  -> drawRoundRect(
-                    color = color,
-                    topLeft = Offset(0.5.dp.toPx(), 0.5.dp.toPx()),
-                    size = Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()),
-                    cornerRadius = CornerRadius(size.width / 4),
-                    style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 1.5.dp.toPx())))
-                )
+                SwatchStyle.LIGHT_BOX   -> {
+                    drawRect(color.copy(alpha = color.alpha * LIGHT_FILL_ALPHA))
+                    drawRect(color, Offset(0.5.dp.toPx(), 0.5.dp.toPx()), Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()), style = Stroke(1.dp.toPx()))
+                }
+                SwatchStyle.STRIPED     -> {
+                    drawRect(color.copy(alpha = color.alpha * CUT_FILL_ALPHA))
+                    clipRect { drawStripes(color) }
+                }
+                SwatchStyle.CROSS       -> {
+                    drawLine(color, Offset(1.dp.toPx(), 1.dp.toPx()), Offset(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
+                    drawLine(color, Offset(1.dp.toPx(), size.height - 1.dp.toPx()), Offset(size.width - 1.dp.toPx(), 1.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
+                }
+                SwatchStyle.DASHED_BOX  -> {
+                    drawRect(color.copy(alpha = color.alpha * CUT_FILL_ALPHA))
+                    drawRect(
+                        color = color,
+                        topLeft = Offset(0.5.dp.toPx(), 0.5.dp.toPx()),
+                        size = Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()),
+                        style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 1.5.dp.toPx())))
+                    )
+                }
                 SwatchStyle.DOT         -> drawCircle(color = color, radius = size.width / 4)
                 SwatchStyle.LINE        -> drawLine(color, Offset(0f, center.y), Offset(size.width, center.y), CHART_STROKE.toPx())
                 SwatchStyle.DASHED_LINE -> drawLine(color, Offset(0f, center.y), Offset(size.width, center.y), CHART_STROKE.toPx(), pathEffect = dashEffect())
@@ -711,17 +819,26 @@ internal fun ScaleCanvas(
     ticks: List<ScaleTick>,
     description: String,
     roomBelow: Boolean = false,
+    onTickTap: ((Int) -> Unit)? = null,
     draw: DrawScope.(track: Rect, text: ChartText) -> Unit
 ) {
     val measurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
     val valueStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
     val chartText = ChartText(measurer, valueStyle)
+    // Where the tick labels were drawn, for a tap on one
+    val tickXs = remember(ticks.size) { MutableList(ticks.size) { 0f } }
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
             .height(CHART_HEIGHT * if (roomBelow) 0.95f else 0.6f)
             .semantics { contentDescription = description }
+            .then(
+                if (onTickTap == null) Modifier
+                else Modifier.pointerInput(onTickTap) {
+                    detectTapGestures { tap -> tickXs.indices.minByOrNull { abs(tickXs[it] - tap.x) }?.let { onTickTap(it) } }
+                }
+            )
     ) {
         val gap = AapsSpacing.small.toPx()
         val labels = ticks.map { measurer.measure(it.label, labelStyle) }
@@ -733,10 +850,24 @@ internal fun ScaleCanvas(
             val layout = labels[i]
             val x = (track.xAt(tick.fraction) - layout.size.width / 2f).coerceIn(0f, size.width - layout.size.width)
             drawText(layout, topLeft = Offset(x, size.height - labelHeight))
+            if (i < tickXs.size) tickXs[i] = x + layout.size.width / 2f
         }
         draw(track, chartText)
     }
 }
+
+/** Diagonal stripes over the whole draw area, every [STRIPE_GAP]; clip it first. */
+private fun DrawScope.drawStripes(color: Color) {
+    val gap = STRIPE_GAP.toPx()
+    var x = -size.height
+    while (x < size.width) {
+        drawLine(color, Offset(x, size.height), Offset(x + size.height, 0f), 1.dp.toPx())
+        x += gap
+    }
+}
+
+/** The space between two stripes of [SegmentStyle.STRIPED]. */
+private val STRIPE_GAP = 4.dp
 
 internal fun Rect.xAt(fraction: Float): Float = left + width * fraction.coerceIn(0f, 1f)
 internal fun DrawScope.dashEffect(): PathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
