@@ -67,4 +67,7 @@ object AapsSpacing {
 
     // One colour swatch of the look picker (scenes, automation): a round button, large enough to tap
     val lookSwatchSize = 40.dp
+
+    // The colour wheel of the look picker's custom colour: large enough to aim a finger at a colour
+    val lookWheelSize = 200.dp
 }
