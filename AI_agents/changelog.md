@@ -30,7 +30,7 @@
   duration now shows as an icon. The unused `careportal` colour is removed.
 - Automation careportal action: a "Show in treatment bar" switch (on by default). Off: the note is not drawn
   on the treatment belt, but it is still saved and still sent to Nightscout. Kept on this phone only, in the
-  new local `therapy_event_looks` setting (by event time, cleaned after 90 days); no database change.
+  new local `therapy_event_looks` setting (by event time, cleaned after 30 days); no database change.
 - Overview screen: hide the top controls until the content is scrolled back to the top; keep bottom controls visible.
 - Overview screen: hide the top controls after 3 seconds of inactivity and keep them hidden when returning from another screen.
 - Overview screen: show the top search controls when pulling down while already at the top.
@@ -248,3 +248,8 @@ PR #5553 (Der-Schubi).
 - Nightscout: an event with a look is uploaded with an extra `aapsLook` object (colour, opacity, icon,
   scene or rule id and name), for an own analysis app. Nightscout keeps it and does not show it; events
   without a look are sent as before.
+- Look picker: "Custom colour" is a colour wheel (tap or drag, the colour shows at once) with a brightness
+  slider, instead of the hue, saturation and brightness sliders.
+- Treatment belt: two rows. A bar (a scene) that starts within 60 min of the bar before goes one row lower,
+  so the end icon of one scene and the start icon of the next no longer overlap. An icon at a moment goes to
+  the other row than the bar that runs at that time: above a low bar, below a high one.

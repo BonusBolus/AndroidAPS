@@ -87,8 +87,8 @@ private val COB_FAILOVER_KEY = ExtraStore.Key<List<ClosedFloatingPointRange<Doub
 /** The events of a model that have one moment, no duration, for [BeltIcons]. */
 private val BELT_ICONS_KEY = ExtraStore.Key<List<BeltIconItem>>()
 
-/** One event with one moment on the belt: where it is and how it is drawn, see [beltIcon] and [beltColor]. */
-private data class BeltIconItem(val x: Double, val icon: ImageVector, val color: Color)
+/** One event with one moment on the belt: where it is, in which row ([y], see [beltIconRow]) and how it is drawn, see [beltIcon] and [beltColor]. */
+private data class BeltIconItem(val x: Double, val y: Double, val icon: ImageVector, val color: Color)
 
 /** How a duration bar is drawn: its end icon in full [color], its line in [lineColor], see [beltBarLineColor]. */
 private data class BeltBarStyle(val icon: ImageVector, val color: Color, val lineColor: Color)
@@ -113,16 +113,17 @@ private val BELT_ICON_COUNT_FONT_SIZE = 10.sp
  * press and hold as on every graph, or tap. The pill is drawn over the belt and goes away by itself.
  *
  * Architecture:
- * - Fixed Y range (0.0 to 1.0) — all events plotted at Y=0.5
+ * - Fixed Y range (0.0 to 1.0), with two rows for events: [BELT_ROW_HIGH] and [BELT_ROW_LOW]
  * - Running mode segments: 2-point area-fill series per segment (Y=1.0, full height)
- * - Therapy events with one moment: icons drawn by [BeltIcons], which joins icons that would overlap
- * - Duration events: 2-point line series per event
+ * - Therapy events with one moment: icons drawn by [BeltIcons], which joins icons that would overlap,
+ *   in the row away from a bar that runs at their time, see [beltIconRow]
+ * - Duration events: 2-point line series per event, high, or low when close to the bar before, see [beltBarRows]
  * - No axis labels (clean belt appearance)
  * - Same 3 pillars as other graphs: fixed X range, getXStep = { _, _, _ -> 1.0 }, normalizer line
  *
  * Dynamic series order (must match lines list):
  *   1. Running mode segments (0..N, each = 2-point at Y=1.0 with area fill)
- *   2. Duration bars (0..M, each = 2-point at Y=1.0, top), each in the colour and icon of its event
+ *   2. Duration bars (0..M, each = 2-point at the Y of its row), each in the colour and icon of its event
  *   3. Normalizer (always last)
  */
 @Composable
@@ -227,15 +228,8 @@ fun TreatmentBeltGraphCompose(
         // No gap-filling needed here.
         val modeSegmentSeries = rawModeSegments
 
-        // Events with one moment, drawn by BeltIcons
-        val iconEvents = therapyEvents
-            .filter { !it.isBeltBar() }
-            .map { BeltIconItem(timestampToX(it.timestamp, minTimestamp), it.beltIcon(), it.beltColor(elementColors)) }
-            .filter { it.x in minX..maxX }
-            .sortedBy { it.x }
-
         // Duration events — each gets its own 2-point series, with the style of its event
-        val durationBarSeries = therapyEvents
+        val durationBars = therapyEvents
             .filter { it.isBeltBar() }
             .mapNotNull { event ->
                 val startX = timestampToX(event.timestamp, minTimestamp)
@@ -244,8 +238,22 @@ fun TreatmentBeltGraphCompose(
                 val cStart = startX.coerceIn(minX, maxX)
                 val cEnd = endX.coerceIn(minX, maxX)
                 if (cEnd - cStart < 0.5) return@mapNotNull null
-                Triple(cStart, cEnd, BeltBarStyle(event.beltIcon(), event.beltColor(elementColors), event.beltBarLineColor(elementColors)))
+                (cStart..cEnd) to BeltBarStyle(event.beltIcon(), event.beltColor(elementColors), event.beltBarLineColor(elementColors))
             }
+            .sortedBy { it.first.start }
+        val barRanges = durationBars.map { it.first }
+        val barRows = beltBarRows(barRanges)
+        val durationBarSeries = durationBars.mapIndexed { i, (range, style) -> Triple(range, barRows[i], style) }
+
+        // Events with one moment, drawn by BeltIcons
+        val iconEvents = therapyEvents
+            .filter { !it.isBeltBar() }
+            .map { event ->
+                val x = timestampToX(event.timestamp, minTimestamp)
+                BeltIconItem(x, beltIconRow(x, barRanges, barRows), event.beltIcon(), event.beltColor(elementColors))
+            }
+            .filter { it.x in minX..maxX }
+            .sortedBy { it.x }
 
         // Stretches where carbs absorption fell back to the minimum rate
         val failoverStretches = cobFailoverStretches(cobData.failOverPoints.map { it.timestamp }, minTimestamp)
@@ -257,9 +265,9 @@ fun TreatmentBeltGraphCompose(
                     series(x = listOf(start, end), y = listOf(1.0, 1.0))
                 }
 
-                // 2. Duration events — one series per event (top of graph)
-                for ((start, end, _) in durationBarSeries) {
-                    series(x = listOf(start, end), y = listOf(1.0, 1.0))
+                // 2. Duration events — one series per event, in its row
+                for ((range, row, _) in durationBarSeries) {
+                    series(x = listOf(range.start, range.endInclusive), y = listOf(row, row))
                 }
 
                 // 3. Normalizer (always last)
@@ -428,6 +436,40 @@ internal fun TherapyEventGraphPoint.isOnBelt(): Boolean =
  */
 internal fun TherapyEventGraphPoint.isBeltBar(): Boolean =
     duration > 0 && (eventType == TherapyEventType.EXERCISE || eventType == TherapyEventType.GENERAL_WITH_DURATION)
+
+/** The upper row of the belt (y of the chart): a bar here has its end icons at the top. */
+internal const val BELT_ROW_HIGH = 1.0
+
+/** The lower row of the belt, in the middle, where an icon with one moment is drawn when no bar is in its way. */
+internal const val BELT_ROW_LOW = 0.5
+
+/**
+ * How near (x, minutes) a bar may start to the end of the bar before it and still stay in the same row.
+ * Nearer, it takes the other row, so the end icon of the one and the start icon of the next do not meet.
+ * shortcut: a fixed time, not the icon width at the current zoom; zoomed far out, icons of bars just over 60 min apart can still touch.
+ */
+private const val BELT_BAR_CLOSE_X = 60.0
+
+/**
+ * The row of each of the [bars] (x ranges, sorted by start): [BELT_ROW_HIGH], or the other row of the
+ * bar before when it starts within [BELT_BAR_CLOSE_X] of that bar's end, or while it still runs. Only
+ * one scene runs at a time, so a scene that follows another one goes one row lower.
+ */
+internal fun beltBarRows(bars: List<ClosedFloatingPointRange<Double>>): List<Double> {
+    val rows = mutableListOf<Double>()
+    for ((i, bar) in bars.withIndex()) {
+        val close = i > 0 && bar.start - bars[i - 1].endInclusive < BELT_BAR_CLOSE_X
+        rows += if (close && rows[i - 1] == BELT_ROW_HIGH) BELT_ROW_LOW else BELT_ROW_HIGH
+    }
+    return rows
+}
+
+/**
+ * The row of an icon at [x]: the other row than a bar that runs at that time, so above a low bar and
+ * below a high one. Without a bar, [BELT_ROW_LOW], where the icons always were.
+ */
+internal fun beltIconRow(x: Double, bars: List<ClosedFloatingPointRange<Double>>, barRows: List<Double>): Double =
+    if (bars.indices.any { x in bars[it] && barRows[it] == BELT_ROW_LOW }) BELT_ROW_HIGH else BELT_ROW_LOW
 
 /** The belt's icon for an event, also used in the inspect pill. */
 internal fun TE.Type.beltIcon(): ImageVector = when (this) {
@@ -633,19 +675,25 @@ private class BeltIcons(
             if (events.isEmpty()) return
             val pxPerX = (layerDimensions.xSpacing / ranges.xStep).toFloat()
             val size = BELT_ICON_SIZE.pixels
-            val half = size / 2
-            val centerY = (layerBounds.top + layerBounds.bottom) / 2
-            for ((index, count) in beltIconGroups(events.map { it.x }, pxPerX, size)) {
-                val item = events[index]
-                val x = item.x
-                val px = layerBounds.left + layerDimensions.startPadding + pxPerX * (x - ranges.minX).toFloat() - scroll
-                // Only an icon fully inside the belt, so neither it nor its number reaches over the axis column
-                if (px - half < layerBounds.left || px + half > layerBounds.right) continue
-                icon(item)?.draw(context, px - half, centerY - half, px + half, centerY + half)
-                if (count > 1) {
-                    val color = beltCountColor((index until index + count).map { events[it].color }, mixedCountColor)
-                    countText(color).draw(context, count.toString(), px + half, centerY - half, horizontalPosition = Position.Horizontal.End)
-                }
+            // Each row on its own: an icon in the other row never overlaps, so it never joins
+            for (rowEvents in events.groupBy { it.y }.values) drawRow(rowEvents, pxPerX, size)
+        }
+    }
+
+    private fun CartesianDrawingContext.drawRow(events: List<BeltIconItem>, pxPerX: Float, size: Float) {
+        val half = size / 2
+        // The same y as a bar series at this row value
+        val centerY = layerBounds.bottom - (layerBounds.bottom - layerBounds.top) * events.first().y.toFloat()
+        for ((index, count) in beltIconGroups(events.map { it.x }, pxPerX, size)) {
+            val item = events[index]
+            val x = item.x
+            val px = layerBounds.left + layerDimensions.startPadding + pxPerX * (x - ranges.minX).toFloat() - scroll
+            // Only an icon fully inside the belt, so neither it nor its number reaches over the axis column
+            if (px - half < layerBounds.left || px + half > layerBounds.right) continue
+            icon(item)?.draw(this, px - half, centerY - half, px + half, centerY + half)
+            if (count > 1) {
+                val color = beltCountColor((index until index + count).map { events[it].color }, mixedCountColor)
+                countText(color).draw(this, count.toString(), px + half, centerY - half, horizontalPosition = Position.Horizontal.End)
             }
         }
     }
