@@ -2,6 +2,7 @@ package app.aaps.ui.compose.overview.chips.dialogs
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -37,9 +38,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.aaps.ui.compose.overview.graphs.createPredictionLine
-
-/** Alpha of the shade for the 7-day average bars and the autosens line of the 24 h chart. */
-private const val SHADE_ALPHA = 0.6f
 
 /** Alpha of the autosens min..max band in the 24 h chart. */
 private const val BAND_ALPHA = 0.12f
@@ -99,6 +97,8 @@ data class AutosensCalc(
     val isfIsAverage: Boolean = true,
     /** "Too little data: 60% of the ratio used", or empty. */
     val dataNote: String = "",
+    /** The number of deviation values when there are too few for the full ratio (fewer than 48), else null. */
+    val dataValues: Int? = null,
     /** `min( 8 h , 24 h )` held to the limits, on one bar. Null in old previews. */
     val limits: AutosensLimits? = null
 )
@@ -280,7 +280,7 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                         EquationOp(if (calc.approx) Op.APPROX else Op.EQUALS)
                         EquationTerm(calc.autosensRatio, stringResource(UiStrings.chip_details_autosens), autosens, result = true)
                     }
-                    if (calc.dataNote.isNotEmpty()) EquationNote(calc.dataNote)
+                    if (calc.dataNote.isNotEmpty()) DataShare(calc.dataNote, calc.dataValues)
                 }
             }
             // 3. Both over the last 24 h.
@@ -378,7 +378,7 @@ private fun TddPart(tdd: AutosensTdd) {
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
         SectionHeader(stringResource(CoreUiStrings.insulin_label), insulin, value = stringResource(UiStrings.chip_details_ratio, tdd.insulinRatio))
         BarRow(last24h, tdd.insulinLast24h, insulin)
-        BarRow(avg7d, tdd.insulin7dAvg, insulin.copy(alpha = SHADE_ALPHA))
+        BarRow(avg7d, tdd.insulin7dAvg, insulin)
     }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
         SectionHeader(
@@ -387,7 +387,7 @@ private fun TddPart(tdd: AutosensTdd) {
             value = if (tdd.carbsRatio.isEmpty()) "" else stringResource(UiStrings.chip_details_ratio, tdd.carbsRatio)
         )
         BarRow(last24h, tdd.carbsLast24h, carbs)
-        BarRow(avg7d, tdd.carbs7dAvg, carbs.copy(alpha = SHADE_ALPHA))
+        BarRow(avg7d, tdd.carbs7dAvg, carbs)
     }
     EquationBox {
         EquationRow {
@@ -442,7 +442,6 @@ private fun PeriodRow(period: AutosensPeriod, medianLabel: String, ratioLabel: S
         EquationTerm(
             value = period.maxBasal,
             label = stringResource(UiStrings.chip_details_max_basal),
-            color = AapsTheme.elementColors.tempBasal,
             onClick = onMaxBasalClick,
             onClickLabel = stringResource(UiStrings.chip_details_max_basal_how)
         )
@@ -465,11 +464,16 @@ private fun DeviationChart(state: AutosensCalc) {
     // Columns (sorted) or the dots of each period on one line: the same values, two views
     var dots by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+        var showInfo by remember { mutableStateOf(false) }
         SectionHeader(
             stringResource(UiStrings.chip_details_deviations),
             MaterialTheme.colorScheme.onSurfaceVariant,
-            unit = stringResource(UiStrings.chip_details_per_5_min, state.bgUnit)
+            unit = stringResource(UiStrings.chip_details_per_5_min, state.bgUnit),
+            onClick = { showInfo = true }
         )
+        if (showInfo) InfoDialog(stringResource(UiStrings.chip_details_deviations), onDismiss = { showInfo = false }) {
+            Text(stringResource(UiStrings.chip_details_deviations_info), style = MaterialTheme.typography.bodyMedium)
+        }
         if (dots && strips.xTicks.isNotEmpty()) DeviationDots(strips, description)
         else listOf(
             Triple(UiStrings.chip_details_median_8h, strips.period8h, state.period8h.median),
@@ -497,6 +501,31 @@ private fun DeviationChart(state: AutosensCalc) {
                 modifier = Modifier.weight(1f)
             )
         }
+    }
+}
+
+/** Deviation values for the full ratio (4 h of 5 min values) and the values below which no ratio is used (1 h). */
+private const val FULL_VALUES_BAR = 48f
+private const val NO_RATIO_VALUES = 12f
+
+/**
+ * Too little data: a bar of the deviation values there are against the 48 the full ratio needs, with a mark at 12
+ * (below it no ratio is used), and the note on what that does.
+ */
+@Composable
+private fun DataShare(note: String, values: Int?) {
+    val autosens = AapsTheme.elementColors.autosens
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+        values?.let {
+            BarRow(
+                label = stringResource(UiStrings.chip_details_values_label),
+                value = stringResource(UiStrings.chip_details_values_of, it, FULL_VALUES_BAR.toInt()),
+                segments = listOf(TrackSegment(0f, it / FULL_VALUES_BAR, autosens)),
+                moreMarkers = listOf(BarMarker(NO_RATIO_VALUES / FULL_VALUES_BAR, limitColor()))
+            )
+        }
+        EquationNote(note)
+        EquationNote(stringResource(UiStrings.chip_details_too_little_data_info))
     }
 }
 

@@ -104,7 +104,9 @@ class ChipDetailsDialogsTest {
     @Test
     fun `temp basal dialog shows the low temp step on the smb path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
-        assertShown("Without SMB", "With SMB", "Naive 1.6", "IOB ↓ 3.2", "avg 2.4", "30 min", "The SMB gives insulin now, so the loop holds basal back for a while.")
+        assertShown("Without SMB", "With SMB", "30 min", "The SMB gives insulin now, so the loop holds basal back for a while.")
+        // Step 1 is drawn on one BG line: its labels are in the screen reader text
+        listOf("Naive 1.6", "IOB ↓ 3.2", "avg 2.4").forEach { compose.onNodeWithContentDescription(it, substring = true).assertExists() }
         // The option bar explains itself on a tap on "With SMB"; the bar label comes before the section title
         compose.onAllNodesWithText("With SMB").onFirst().performScrollTo().performClick()
         assertShown("With SMB: SMB 0.30 U is given anyway.")
@@ -121,8 +123,8 @@ class ChipDetailsDialogsTest {
     fun `a prediction name opens its explanation and OK closes it`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
         // The three marker symbols above the chart, the lines below it, each with an explanation
-        assertShown("eventual", "lowest", "lowest after start")
-        compose.onNodeWithText("lowest after start").performScrollTo().performClick()
+        assertShown("eventual", "lowest", "after start")
+        compose.onNodeWithText("after start").performScrollTo().performClick()
         compose.onNodeWithText("The lowest value after the start time", substring = true).assertExists()
         compose.onAllNodesWithText("OK").onLast().performClick()
         compose.onNodeWithText("ZT").performScrollTo().performClick()

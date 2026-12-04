@@ -9,7 +9,18 @@ import androidx.compose.ui.unit.dp
 import app.aaps.core.interfaces.overview.graph.SeriesType
 import app.aaps.ui.compose.overview.graphs.createSeriesLine
 import app.aaps.ui.compose.overview.graphs.rememberSeriesColors
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +48,25 @@ private const val ABSORBED_ALPHA = 0.45f
 
 /** Alpha of the min carb impact line in the absorption chart: very faint. */
 private const val MIN_LINE_ALPHA = 0.5f
+
+/** Key of the min carb impact popup of the top line. */
+internal const val MCI_INFO = "mci"
+
+/** Height of the absorption chart: the default, and what the slider allows, in dp. */
+private const val ABS_CHART_DEFAULT = 200f
+private const val ABS_CHART_MIN = 120f
+private const val ABS_CHART_MAX = 360f
+
+/** Where the BGI toggle sits in the chart: right of the left scale, above the time labels. */
+private val BGI_TOGGLE_START = 30.dp
+private val BGI_TOGGLE_BOTTOM = 26.dp
+
+/** Alpha of the BGI toggle when it is on. */
+private const val BGI_ON_ALPHA = 0.3f
+
+/** `MCI × 12 × IC ÷ ISF = g/h`: the lowest absorption the COB calculation uses. Plain numbers. */
+@Immutable
+data class CobMci(val mci: String, val ic: String, val isf: String, val gramsPerHour: String)
 
 /** Radius of a dot where the min carb impact was used. */
 private val FAILOVER_DOT_RADIUS = 3.dp
@@ -75,7 +105,9 @@ data class CobDetailsUiState(
     /** The ISF is the average ISF; false: there is no average (dynamic ISF off), it is the profile ISF. */
     val isfIsAverage: Boolean = true,
     /** The newest 5 min absorbed nothing yet (carbs just entered): no sum, only a note. */
-    val notYet: Boolean = false
+    val notYet: Boolean = false,
+    /** The min carb impact popup of the top line. Null when not known. */
+    val mci: CobMci? = null
 )
 
 /**
@@ -152,6 +184,11 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
     val chart = state.chart
     // Off by default: the BGI line, on the deviation scale
     var showBgi by rememberSaveable { mutableStateOf(false) }
+    var showAbsDev by remember { mutableStateOf(false) }
+    // The height of the absorption chart, only while the dialog is open
+    var absHeight by rememberSaveable { mutableFloatStateOf(ABS_CHART_DEFAULT) }
+    val mciLabel = stringResource(UiStrings.chip_details_mci)
+    val chartHeightLabel = stringResource(UiStrings.chip_details_chart_height)
 
     // The overview styles: deviations as columns standing on 0 in their type colour, the failover dots of the COB graph
     val types = remember(chart) { chart.points.map { it.type }.distinct() }
@@ -160,7 +197,12 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
     val bgiLine = remember(seriesColors) { createSeriesLine(SeriesType.BGI, seriesColors) }
 
     // Without an active meal there is nothing to draw: only the lines.
-    ChipDetailsDialog(title = stringResource(CoreUiStrings.cob), lines = state.lines, onDismiss = onDismiss, content = if (state.meals.isEmpty()) null else ({
+    ChipDetailsDialog(
+        title = stringResource(CoreUiStrings.cob),
+        lines = state.lines,
+        onDismiss = onDismiss,
+        lineInfo = { key -> if (key == MCI_INFO) state.mci?.let { MciEquation(it, failover) } },
+        content = if (state.meals.isEmpty()) null else ({
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
             SectionHeader(stringResource(InterfacesStrings.carbs), cob, value = state.cob)
             state.meals.forEachIndexed { i, meal ->
@@ -184,10 +226,12 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
         }
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
             SectionHeader(
-                stringResource(UiStrings.chip_details_absorption_and_deviations),
+                stringResource(UiStrings.chip_details_abs_dev),
                 MaterialTheme.colorScheme.onSurfaceVariant,
-                unit = stringResource(UiStrings.chip_details_axes_units, gramsPerHour, stringResource(UiStrings.chip_details_per_5_min, state.bgUnit))
+                unit = stringResource(UiStrings.chip_details_axes_units, gramsPerHour, stringResource(UiStrings.chip_details_per_5_min, state.bgUnit)),
+                onClick = { showAbsDev = true }
             )
+            Box {
             DetailsChart(
                 // Left scale: the carb absorption, with the dots where the minimum was used
                 series = listOf(ChartSeries(chart.points.map { ChartPoint(it.x, it.absorptionY) }, absorptionLine)),
@@ -208,19 +252,36 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 // The lowest absorption, very faint
                 hLines = listOfNotNull(chart.minAbsorptionY?.let { ChartHLine(it, failover.copy(alpha = MIN_LINE_ALPHA)) }),
                 // The dots where the minimum was used, on top of the deviation columns
-                marks = chart.points.filter { it.minUsed }.map { ChartMark(ChartPoint(it.x, it.absorptionY), failover, size = FAILOVER_DOT_RADIUS) }
+                marks = chart.points.filter { it.minUsed }.map { ChartMark(ChartPoint(it.x, it.absorptionY), failover, size = FAILOVER_DOT_RADIUS) },
+                height = absHeight.dp,
+                // The absorption line runs over the deviation columns, as the BGI line
+                endUnder = true
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-                FilterChip(
-                    selected = showBgi,
-                    onClick = { showBgi = !showBgi },
-                    label = { Text(stringResource(UiStrings.chip_details_bgi)) }
+                // A small BGI switch in the bottom left of the chart
+                val bgiColor = seriesColors.colorFor(SeriesType.BGI)
+                Text(
+                    text = stringResource(UiStrings.chip_details_bgi),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (showBgi) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = BGI_TOGGLE_START, bottom = BGI_TOGGLE_BOTTOM)
+                        .clip(MaterialTheme.shapes.small)
+                        .background(if (showBgi) bgiColor.copy(alpha = BGI_ON_ALPHA) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .toggleable(value = showBgi, role = Role.Switch, onValueChange = { showBgi = it })
+                        .padding(horizontal = AapsSpacing.medium, vertical = AapsSpacing.small)
                 )
-                LegendItem(stringResource(UiStrings.chip_details_min_used_dots), failover, SwatchStyle.DOT)
             }
+            Slider(
+                value = absHeight,
+                onValueChange = { absHeight = it },
+                valueRange = ABS_CHART_MIN..ABS_CHART_MAX,
+                modifier = Modifier.semantics { contentDescription = chartHeightLabel }
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
-                LegendItem(stringResource(UiStrings.chip_details_carb_absorption), cob, SwatchStyle.LINE)
-                LegendItem(stringResource(UiStrings.chip_details_deviation), MaterialTheme.colorScheme.onSurfaceVariant)
+                LegendItem(stringResource(UiStrings.chip_details_abs_short), cob, SwatchStyle.LINE, onClick = { showAbsDev = true })
+                LegendItem(stringResource(UiStrings.chip_details_dev_short), MaterialTheme.colorScheme.onSurfaceVariant, onClick = { showAbsDev = true })
+                LegendItem(stringResource(UiStrings.chip_details_min_used_dots), failover, SwatchStyle.DOT)
                 if (showBgi) LegendItem(stringResource(UiStrings.chip_details_bgi_legend), seriesColors.colorFor(SeriesType.BGI), SwatchStyle.LINE)
             }
             state.slowShare?.let { BarRow(stringResource(UiStrings.chip_details_slow_absorption), it, failover) }
@@ -249,21 +310,20 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
         if (state.hours.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
                 SectionHeader(stringResource(UiStrings.chip_details_absorption_per_hour), cob, unit = gramsPerHour)
-                // One min carb impact line through all hours
+                // One min carb impact line through all hours, in a neutral colour so it stands out from the bars, named under it
                 val minLine = state.hours.mapNotNull { it.minFraction }.maxOrNull()
-                StackedBarRows(minLine, failover) {
+                StackedBarRows(minLine, MaterialTheme.colorScheme.onSurface, limitLabel = mciLabel) {
                     state.hours.forEach { hour -> BarRow(hour.label, hour.bar, cob) }
                 }
-                if (minLine != null) LegendRow { LegendItem(stringResource(UiStrings.chip_details_min_carb_impact), failover, SwatchStyle.DASHED_LINE) }
             }
         }
         if (state.notYet) EquationBox { EquationNote(stringResource(UiStrings.chip_details_not_absorbing_yet)) }
         else EquationBox {
             EquationRow(dense = true) {
                 EquationOp(Op.MAX_OPEN)
-                EquationTerm(state.deviation, stringResource(UiStrings.chip_details_deviation))
+                EquationTerm(state.deviation, stringResource(UiStrings.chip_details_dev_short))
                 EquationOp(Op.COMMA)
-                EquationTerm(state.minDeviation, stringResource(UiStrings.chip_details_min_carb_impact), cob)
+                EquationTerm(state.minDeviation, mciLabel, failover)
                 EquationOp(Op.CLOSE)
                 EquationOp(Op.TIMES)
                 EquationTerm(state.ic, stringResource(CoreUiStrings.ic_short), AapsTheme.elementColors.carbs)
@@ -281,4 +341,26 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
             }
         }
     }))
+    if (showAbsDev) InfoDialog(stringResource(UiStrings.chip_details_absorption_and_deviations), onDismiss = { showAbsDev = false }) {
+        Text(stringResource(UiStrings.chip_details_abs_dev_info), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** `MCI × 12 × IC ÷ ISF = g/h`, each value in its colour: the popup of the min carb impact line. */
+@Composable
+private fun MciEquation(mci: CobMci, mciColor: Color) {
+    val cob = AapsTheme.elementColors.cob
+    EquationBox {
+        EquationRow(compact = true) {
+            EquationTerm(mci.mci, stringResource(UiStrings.chip_details_mci), mciColor)
+            EquationOp(Op.TIMES_12)
+            EquationOp(Op.TIMES)
+            EquationTerm(mci.ic, stringResource(CoreUiStrings.ic_short), AapsTheme.elementColors.carbs)
+            EquationOp(Op.DIVIDE)
+            EquationTerm(mci.isf, stringResource(CoreUiStrings.isf_short), isfTextColor())
+            EquationOp(Op.EQUALS)
+            EquationTerm(mci.gramsPerHour, stringResource(UiStrings.chip_details_grams_per_hour), cob, result = true)
+        }
+        EquationNote(stringResource(UiStrings.chip_details_mci_note))
+    }
 }

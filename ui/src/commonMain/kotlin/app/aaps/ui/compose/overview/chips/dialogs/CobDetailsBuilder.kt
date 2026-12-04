@@ -74,6 +74,7 @@ class CobDetailsBuilder(
         val rateNow = (last?.this5MinAbsorption ?: 0.0) * 12
         // Old data: say when it is from instead of "now"
         val stale = last != null && now - last.time > STALE_MS
+        var mci: CobMci? = null
         val lines = buildList {
             add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(InterfacesStrings.carbs), rh.gs(InterfacesStrings.format_carbs, meals.sumOf { it.carbs }.roundToInt()))))
             add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.cob), cobText), LineEmphasis.VALUE))
@@ -85,26 +86,20 @@ class CobDetailsBuilder(
                 // carbs were absorbing (COB before > 0): 0 is "not used", not the setting.
                 if (last.usedMinCarbsImpact > 0.0) {
                     val minImpact = rh.gs(CoreUiStrings.value_with_unit, source.deviation(last.usedMinCarbsImpact), rh.gs(UiStrings.chip_details_per_5_min, source.bgUnit))
-                    // A tap shows the lowest absorption it gives: setting × 12 × IC ÷ ISF in g/h
-                    val info = ic?.takeIf { last.sens > 0.0 }?.let {
-                        rh.gs(
-                            UiStrings.chip_details_min_carb_impact_info,
-                            source.deviation(last.usedMinCarbsImpact),
-                            df.to1Decimal(it),
-                            source.bg(last.sens),
-                            df.to0Decimal(last.usedMinCarbsImpact * 12 * it / last.sens)
-                        )
-                    }.orEmpty()
-                    add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_min_carb_impact), minImpact), info = info))
+                    // A tap shows the lowest absorption it gives: setting × 12 × IC ÷ ISF in g/h, each value in its colour
+                    mci = ic?.takeIf { last.sens > 0.0 }?.let {
+                        CobMci(source.deviation(last.usedMinCarbsImpact), df.to1Decimal(it), source.bg(last.sens), df.to0Decimal(last.usedMinCarbsImpact * 12 * it / last.sens))
+                    }
+                    add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_min_carb_impact), minImpact), infoKey = if (mci != null) MCI_INFO else ""))
                 }
             }
             if (source.isClient) add(DialogLine(rh.gs(UiStrings.chip_details_client_cob)))
         }
-        if (last == null || meals.isEmpty() || ic == null) return empty(lines, cobText)
+        if (last == null || meals.isEmpty() || ic == null) return empty(lines, cobText, mci)
 
         val first = meals.first().time
         val points = table.filter { it.time >= first }
-        if (points.size < 2) return empty(lines, cobText)
+        if (points.size < 2) return empty(lines, cobText, mci)
         val start = points.first().time.toDouble()
         val end = points.last().time.toDouble()
         val minImpact = last.usedMinCarbsImpact
@@ -172,6 +167,7 @@ class CobDetailsBuilder(
             rate = rate,
             approx = df.to1Decimal(shownPer5) != per5min || df.to0Decimal(round(last.this5MinAbsorption, 1) * 12) != rate,
             isfIsAverage = isfIsAverage,
+            mci = mci,
             // Carbs just entered: the newest 5 min absorbed nothing, the sum would show what was not absorbed
             notYet = last.this5MinAbsorption <= 0.0
         )
@@ -253,8 +249,9 @@ class CobDetailsBuilder(
     }
 
     /** No active meal: only the lines. */
-    private fun empty(lines: List<DialogLine>, cobText: String) = CobDetailsUiState(
+    private fun empty(lines: List<DialogLine>, cobText: String, mci: CobMci?) = CobDetailsUiState(
         lines = lines,
+        mci = mci,
         cob = cobText,
         meals = emptyList(),
         bgUnit = source.bgUnit,

@@ -70,7 +70,10 @@ import androidx.compose.ui.unit.dp
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.stringResource
+import androidx.compose.ui.layout.Layout
+import app.aaps.ui.compose.overview.graphs.SECOND_TIER_ALPHA
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 // Sizes of the drawn parts. The theme has no values for bars and charts.
 private val BAR_HEIGHT = 12.dp
@@ -124,6 +127,7 @@ internal object Op {
     const val TIMES_2 = "× 2"
     const val TIMES_2_OPEN = "2 × ("
     const val TIMES_12 = "×12"
+    const val SIXTY_TIMES = "60 ×"
     const val APPROX = "≈"
     const val LN_OPEN = "ln("
     const val PLUS_ONE_CLOSE = "+ 1 )"
@@ -158,7 +162,11 @@ data class DialogLine(
     /** How strong the line is drawn. */
     val emphasis: LineEmphasis = LineEmphasis.NONE,
     /** A short explanation, shown in a popup when the line is tapped. Empty: the line is not tappable. */
-    val info: String = ""
+    val info: String = "",
+    /** Colours the line, e.g. red for "No SMB in this run". Null: the normal text colour. */
+    val tone: StateTone? = null,
+    /** A popup the dialog draws itself (with coloured values), instead of [info]. Empty: none. */
+    val infoKey: String = ""
 )
 
 /** The value of one horizontal bar. */
@@ -232,6 +240,23 @@ internal data class TrackSegment(
 @Composable
 internal fun limitColor(): Color = MaterialTheme.colorScheme.onSurfaceVariant
 
+/*
+ * The three insulin colours. Blue means insulin: IOB is always blue (it is in the body); an SMB or a basal is blue
+ * only when it is really given, otherwise grey or red. SMB and basal are the colours of the overview BG graph.
+ */
+
+/** IOB: its own indigo, so it is not taken for a bolus. */
+@Composable
+internal fun iobColor(): Color = AapsTheme.generalColors.iobDetail
+
+/** An SMB or bolus that is given: the bolus triangles of the overview graph. */
+@Composable
+internal fun smbColor(): Color = AapsTheme.elementColors.insulin
+
+/** A basal that is given, as a fill: the basal area of the overview graph. As text use [smbColor]: this is too light to read. */
+@Composable
+internal fun basalColor(): Color = AapsTheme.elementColors.insulin.copy(alpha = SECOND_TIER_ALPHA)
+
 /**
  * The frame every chip detail dialog shares: the look of `SmbInfoDialog`, the top text lines, a divider
  * and then [content]. With no [content] only the lines are shown.
@@ -241,6 +266,7 @@ internal fun ChipDetailsDialog(
     title: String,
     lines: List<DialogLine>,
     onDismiss: () -> Unit,
+    lineInfo: (@Composable ColumnScope.(key: String) -> Unit)? = null,
     content: (@Composable ColumnScope.() -> Unit)? = null
 ) {
     AlertDialog(
@@ -260,7 +286,7 @@ internal fun ChipDetailsDialog(
                 verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraLarge)
             ) {
                 Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    lines.forEach { DialogLineText(it) }
+                    lines.forEach { DialogLineText(it, lineInfo) }
                 }
                 if (content != null) {
                     HorizontalDivider()
@@ -292,9 +318,10 @@ internal fun InfoDialog(title: String, onDismiss: () -> Unit, content: @Composab
  * [DialogLine.info] is underlined and opens it in a popup.
  */
 @Composable
-internal fun DialogLineText(line: DialogLine) {
+internal fun DialogLineText(line: DialogLine, lineInfo: (@Composable ColumnScope.(key: String) -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
-    val hasInfo = line.info.isNotEmpty()
+    val custom = lineInfo.takeIf { line.infoKey.isNotEmpty() }
+    val hasInfo = line.info.isNotEmpty() || custom != null
     Text(
         text = line.text,
         textDecoration = if (hasInfo) TextDecoration.Underline else null,
@@ -306,23 +333,30 @@ internal fun DialogLineText(line: DialogLine) {
             LineEmphasis.AVERAGE                      -> FontWeight.Bold
         },
         fontStyle = if (line.emphasis == LineEmphasis.VARIABLE) FontStyle.Italic else null,
-        color = if (line.emphasis == LineEmphasis.NONE) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        color = line.tone?.let { toneColor(it) }
+            ?: if (line.emphasis == LineEmphasis.NONE) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
         textAlign = TextAlign.Center
     )
-    if (open) InfoDialog(line.text, onDismiss = { open = false }) { EquationNote(line.info) }
+    if (open) InfoDialog(line.text, onDismiss = { open = false }) {
+        if (custom != null) custom(line.infoKey) else EquationNote(line.info)
+    }
 }
 
 /** The heading of a bar group or chart: [title] at the start, then [value] (bold) or [unit] (small) at the end. */
 @Composable
-internal fun SectionHeader(title: String, color: Color, value: String = "", unit: String = "") {
+internal fun SectionHeader(title: String, color: Color, value: String = "", unit: String = "", onClick: (() -> Unit)? = null) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = color,
-            modifier = Modifier.weight(1f)
-        )
+        // A title with a tap explains the section: underlined, as the other tappable texts
+        Box(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = color,
+                textDecoration = if (onClick != null) TextDecoration.Underline else null,
+                modifier = if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
+            )
+        }
         if (value.isNotEmpty()) {
             Text(text = value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = color)
         }
@@ -346,7 +380,9 @@ internal fun BarRow(
     numbered: Boolean = false,
     markerFraction: Float? = null,
     markerColor: Color = Color.Unspecified,
+    moreMarkers: List<BarMarker> = emptyList(),
     valueBold: Boolean = false,
+    valueColor: Color = Color.Unspecified,
     onLabelClick: (() -> Unit)? = null,
     onLabelClickLabel: String? = null
 ) {
@@ -371,12 +407,13 @@ internal fun BarRow(
             segments = segments,
             markerFraction = markerFraction,
             markerColor = markerColor,
+            moreMarkers = moreMarkers,
             modifier = Modifier.weight(BAR_WEIGHT)
         )
         Text(
             text = value,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = valueColor.takeOrElse { MaterialTheme.colorScheme.onSurface },
             fontWeight = if (valueBold) FontWeight.Bold else null,
             textAlign = TextAlign.End,
             maxLines = 1,
@@ -482,13 +519,59 @@ internal fun BarTrack(
     }
 }
 
+/** Where [fraction] of the bar is in a bar row of [width] px: label | bar | value (| share), with the spacing between. */
+private fun barX(width: Float, fraction: Float, spacing: Float, hasShare: Boolean, rtl: Boolean): Float {
+    val gaps = if (hasShare) 3 else 2
+    val weights = LABEL_WEIGHT + BAR_WEIGHT + VALUE_WEIGHT + if (hasShare) SHARE_WEIGHT else 0f
+    val unit = (width - spacing * gaps) / weights
+    val ltr = unit * LABEL_WEIGHT + spacing + unit * BAR_WEIGHT * fraction.coerceIn(0f, 1f)
+    return if (rtl) width - ltr else ltr
+}
+
 /**
  * Bar rows under each other with one [limitFraction] line through all of their bars (max SMB, max basal,
  * min carb impact), so the limit reads as one line. The rows are [BarRow]s without their own marker;
- * [hasShare] when they have a share column.
+ * [hasShare] when they have a share column. [limitLabel] is written under the line, centred on it; with
+ * [onLimitClick] it is underlined and opens an explanation.
  */
 @Composable
-internal fun StackedBarRows(limitFraction: Float?, limitColor: Color, hasShare: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun StackedBarRows(
+    limitFraction: Float?,
+    limitColor: Color,
+    hasShare: Boolean = false,
+    limitLabel: String = "",
+    onLimitClick: (() -> Unit)? = null,
+    onLimitClickLabel: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val spacing = AapsSpacing.medium
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraSmall)) {
+        LimitBarRows(limitFraction, limitColor, hasShare, content)
+        if (limitFraction != null && limitLabel.isNotEmpty()) {
+            val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+            Layout(
+                content = {
+                    Text(
+                        text = limitLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = limitColor,
+                        textDecoration = if (onLimitClick != null) TextDecoration.Underline else null,
+                        modifier = if (onLimitClick != null) Modifier.clickable(role = Role.Button, onClickLabel = onLimitClickLabel, onClick = onLimitClick) else Modifier
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { measurables, constraints ->
+                val label = measurables.first().measure(constraints.copy(minWidth = 0))
+                val width = constraints.maxWidth
+                val x = barX(width.toFloat(), limitFraction, spacing.toPx(), hasShare, rtl)
+                layout(width, label.height) { label.place((x - label.width / 2f).roundToInt().coerceIn(0, (width - label.width).coerceAtLeast(0)), 0) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LimitBarRows(limitFraction: Float?, limitColor: Color, hasShare: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val spacing = AapsSpacing.medium
     Column(
         modifier = Modifier
@@ -496,12 +579,7 @@ internal fun StackedBarRows(limitFraction: Float?, limitColor: Color, hasShare: 
             .drawWithContent {
                 drawContent()
                 val limit = limitFraction ?: return@drawWithContent
-                // The same split as a BarRow: label | bar | value (| share), with the spacing between them
-                val gaps = if (hasShare) 3 else 2
-                val weights = LABEL_WEIGHT + BAR_WEIGHT + VALUE_WEIGHT + if (hasShare) SHARE_WEIGHT else 0f
-                val unit = (size.width - spacing.toPx() * gaps) / weights
-                val ltr = unit * LABEL_WEIGHT + spacing.toPx() + unit * BAR_WEIGHT * limit.coerceIn(0f, 1f)
-                val x = if (layoutDirection == LayoutDirection.Rtl) size.width - ltr else ltr
+                val x = barX(size.width, limit, spacing.toPx(), hasShare, layoutDirection == LayoutDirection.Rtl)
                 drawLine(limitColor, Offset(x, 0f), Offset(x, size.height), CHART_STROKE.toPx(), pathEffect = dashEffect())
             },
         verticalArrangement = Arrangement.spacedBy(spacing),

@@ -23,7 +23,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -71,6 +76,15 @@ private val BADGE_RADIUS = 9.dp
 /** Room at the left and right of the plot, so the first and last time label are not cut off. */
 private val EDGE_PADDING_START = 8.dp
 private val EDGE_PADDING_END = 14.dp
+
+/** Height of the band above the plot for the labels of the vertical lines, with [DetailsChart] labelsOutside. */
+private val LABEL_BAND = 16.dp
+
+/** About the room the time labels take under the plot. */
+private val TIME_AXIS_ROOM = 24.dp
+
+/** Gap between the plot and a label outside it. */
+private val OUTSIDE_GAP = 3.dp
 
 /** A tap this near to a tap target opens it. */
 private val TAP_RADIUS = 20.dp
@@ -155,6 +169,8 @@ internal fun DetailsChart(
     endTicks: List<ScaleTick> = emptyList(),
     startLabelColor: Color = Color.Unspecified,
     endLabelColor: Color = Color.Unspecified,
+    labelsOutside: Boolean = false,
+    endUnder: Boolean = false,
     onTap: ((Int) -> Unit)? = null
 ) {
     // Vico needs at least one point per series
@@ -172,7 +188,10 @@ internal fun DetailsChart(
             if (endDrawn.isNotEmpty()) lineModel { endDrawn.forEach { s -> series(x = s.points.map { it.x * SCALE }, y = s.points.map { y(it.y) }) } }
         }
     }
-    val rangeProvider = remember(zero) { CartesianLayerRangeProvider.fixed(minX = 0.0, maxX = SCALE, minY = -zero, maxY = SCALE - zero) }
+    // With labelsOutside: a band above the plot for the labels of the vertical lines, and room at the right for
+    // the labels of the horizontal lines, so no label covers the lines of the plot
+    val topBand = if (labelsOutside && vLines.any { it.label.isNotEmpty() }) (LABEL_BAND / (height - TIME_AXIS_ROOM)).toDouble() else 0.0
+    val rangeProvider = remember(zero, topBand) { CartesianLayerRangeProvider.fixed(minX = 0.0, maxX = SCALE, minY = -zero, maxY = SCALE * (1 + topBand) - zero) }
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     val startColor = startLabelColor.takeOrElse { labelColor }
     val endColor = endLabelColor.takeOrElse { labelColor }
@@ -182,8 +201,13 @@ internal fun DetailsChart(
     val panelShape = MaterialTheme.shapes.small
     val smallStyle = MaterialTheme.typography.labelSmall.copy(color = labelColor)
     val targets = remember { ChartTapTargets() }
-    val decoration = remember(shades, hLines, vLines, marks, zero, valueStyle, smallStyle, surface) {
-        DetailsDecoration(shades, hLines, vLines, marks, zero, TextComponent(textStyle = valueStyle), smallStyle, surface, targets)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val endRoom = if (!labelsOutside) EDGE_PADDING_END else hLines.filter { it.label.isNotEmpty() }
+        .maxOfOrNull { with(density) { measurer.measure(it.label, smallStyle).size.width.toDp() } + OUTSIDE_GAP * 2 }
+        ?.coerceAtLeast(EDGE_PADDING_END) ?: EDGE_PADDING_END
+    val decoration = remember(shades, hLines, vLines, marks, zero, valueStyle, smallStyle, surface, labelsOutside) {
+        DetailsDecoration(shades, hLines, vLines, marks, zero, TextComponent(textStyle = valueStyle), smallStyle, surface, targets, measurer, labelsOutside)
     }
     val yValues = remember(yTicks, zero) { yTicks.map { y(it.fraction) } }
     val xValues = remember(xTicks) { xTicks.map { it.fraction * SCALE } }
@@ -214,7 +238,8 @@ internal fun DetailsChart(
     LeftToRight {
         CartesianChartHost(
             chart = rememberCartesianChart(
-                *listOfNotNull(startLayer, endLayer.takeIf { hasEnd }).toTypedArray(),
+                // With endUnder the series of the right scale are drawn first, so the left series run over them
+                *(if (endUnder) listOfNotNull(endLayer.takeIf { hasEnd }, startLayer) else listOfNotNull(startLayer, endLayer.takeIf { hasEnd })).toTypedArray(),
                 startAxis = VerticalAxis.rememberStart(
                     itemPlacer = remember(yValues) { FixedVerticalPlacer(yValues) },
                     valueFormatter = yFormatter,
@@ -234,7 +259,7 @@ internal fun DetailsChart(
                     guideline = rememberGridLine()
                 ),
                 decorations = listOf(decoration),
-                layerPadding = { CartesianLayerPadding(unscalableStart = EDGE_PADDING_START, unscalableEnd = EDGE_PADDING_END) },
+                layerPadding = { CartesianLayerPadding(unscalableStart = EDGE_PADDING_START, unscalableEnd = endRoom) },
                 getXStep = { _, _, _ -> 1.0 }
             ),
             modelProducer = modelProducer,
@@ -303,7 +328,9 @@ private data class DetailsDecoration(
     val text: TextComponent,
     val smallStyle: TextStyle,
     val surface: Color,
-    val targets: ChartTapTargets
+    val targets: ChartTapTargets,
+    val measurer: TextMeasurer,
+    val labelsOutside: Boolean
 ) : Decoration {
 
     /** Small labels in the colour of their line. */
@@ -327,15 +354,17 @@ private data class DetailsDecoration(
         with(context) {
             if (ranges.xStep == 0.0) return
             val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.pixels, 3.dp.pixels))
+            // With the labels outside, the lines stop at the end of the plot: the labels are right of it
+            val right = if (labelsOutside) canvasX(1f) else layerBounds.right
             with(mutableDrawScope) {
                 shades.forEach { shade ->
                     val top = canvasY(maxOf(shade.from, shade.to))
                     val bottom = canvasY(minOf(shade.from, shade.to))
-                    if (bottom > top) drawRect(shade.color, Offset(layerBounds.left, top), Size(layerBounds.width, bottom - top))
+                    if (bottom > top) drawRect(shade.color, Offset(layerBounds.left, top), Size(right - layerBounds.left, bottom - top))
                 }
                 hLines.forEach { line ->
                     val y = canvasY(line.y)
-                    drawLine(line.color, Offset(layerBounds.left, y), Offset(layerBounds.right, y), 1.dp.pixels, pathEffect = if (line.dashed) dash else null)
+                    drawLine(line.color, Offset(layerBounds.left, y), Offset(right, y), 1.dp.pixels, pathEffect = if (line.dashed) dash else null)
                 }
             }
         }
@@ -348,14 +377,23 @@ private data class DetailsDecoration(
             with(mutableDrawScope) {
                 vLines.forEach { line ->
                     val x = canvasX(line.x)
-                    drawLine(line.color, Offset(x, layerBounds.top), Offset(x, layerBounds.bottom), 1.dp.pixels, StrokeCap.Round, dash)
+                    val top = if (labelsOutside) canvasY(1f) else layerBounds.top
+                    drawLine(line.color, Offset(x, top), Offset(x, layerBounds.bottom), 1.dp.pixels, StrokeCap.Round, dash)
                     // A numbered line gets a badge at its top, as the numbered rows above the chart
                     if (line.number.isNotEmpty()) drawCircle(line.color, BADGE_RADIUS.pixels, Offset(x, layerBounds.top + BADGE_RADIUS.pixels))
                 }
-                marks.forEach { mark ->
-                    val at = Offset(canvasX(mark.point.x), canvasY(mark.point.y))
+                val points = marks.map { Offset(canvasX(it.point.x), canvasY(it.point.y)) }
+                // Triangles last, so a dot or ring never covers one
+                marks.indices.sortedBy { marks[it].style == MarkStyle.TRIANGLE }.forEach { i ->
+                    val mark = marks[i]
                     val r = mark.size.pixels
                     val second = mark.second
+                    val point = points[i]
+                    // A triangle on top of another mark goes just below it, with a short tick up to its point
+                    val covers = mark.style == MarkStyle.TRIANGLE &&
+                        points.indices.any { j -> j != i && marks[j].style != MarkStyle.TRIANGLE && (points[j] - point).getDistance() < r * 1.8f }
+                    val at = if (covers) point + Offset(0f, r * 2.6f) else point
+                    if (covers) drawLine(mark.color, point, at - Offset(0f, r), 1.dp.pixels)
                     mark.tapId?.let { targets.items.add(at to it) }
                     when (mark.style) {
                         MarkStyle.DOT     -> if (second == null) drawCircle(mark.color, r, at)
@@ -375,8 +413,11 @@ private data class DetailsDecoration(
                             }
                         }
                         MarkStyle.TRIANGLE -> {
-                            // A filled triangle that points down; with two lines the right half in the second colour
-                            drawPath(Path().apply { moveTo(at.x - r, at.y - r); lineTo(at.x + r, at.y - r); lineTo(at.x, at.y + r); close() }, mark.color)
+                            // A filled triangle that points down, with an edge in the panel colour so it stands out from the
+                            // line and the marks under it; with two lines the right half in the second colour
+                            val triangle = Path().apply { moveTo(at.x - r, at.y - r); lineTo(at.x + r, at.y - r); lineTo(at.x, at.y + r); close() }
+                            drawPath(triangle, surface, style = Stroke(2.dp.pixels))
+                            drawPath(triangle, mark.color)
                             second?.let { drawPath(Path().apply { moveTo(at.x, at.y - r); lineTo(at.x + r, at.y - r); lineTo(at.x, at.y + r); close() }, it) }
                         }
                         MarkStyle.DIAMOND -> drawPath(
@@ -395,8 +436,9 @@ private data class DetailsDecoration(
             vLines.filter { it.number.isNotEmpty() }.forEach { line ->
                 text.draw(context, line.number, canvasX(line.x), layerBounds.top + BADGE_RADIUS.pixels)
             }
+            if (labelsOutside) drawOutsideLabels()
             // A short label at the top of a line, right of it
-            vLines.filter { it.label.isNotEmpty() }.forEach { line ->
+            vLines.filter { !labelsOutside && it.label.isNotEmpty() }.forEach { line ->
                 val x = canvasX(line.x) + 2.dp.pixels
                 val label = smallText(line.color)
                 val width = label.getWidth(context, line.label)
@@ -405,7 +447,7 @@ private data class DetailsDecoration(
                 line.tapId?.let { targets.items.add(Offset(left + width / 2, layerBounds.top + 6.dp.pixels) to it) }
             }
             // The label of a horizontal line at its right end, just above the line
-            hLines.filter { it.label.isNotEmpty() }.forEach { line ->
+            hLines.filter { !labelsOutside && it.label.isNotEmpty() }.forEach { line ->
                 val label = smallText(line.color)
                 val width = label.getWidth(context, line.label)
                 val y = canvasY(line.y)
@@ -428,6 +470,40 @@ private data class DetailsDecoration(
                     horizontalPosition = Position.Horizontal.End,
                     verticalPosition = if (mark.below) Position.Vertical.Bottom else Position.Vertical.Top
                 )
+            }
+        }
+    }
+
+    /**
+     * The labels outside the plot: a vertical line's label in the band above the plot, centred on the line; a
+     * horizontal line's label right of the plot, at its height. A tappable label is underlined. A label that would
+     * hit the one before it moves on.
+     */
+    private fun CartesianDrawingContext.drawOutsideLabels() {
+        val gap = OUTSIDE_GAP.pixels
+        fun layout(text: String, color: Color, tappable: Boolean) =
+            measurer.measure(text, smallStyle.copy(color = color.takeOrElse { smallStyle.color }, textDecoration = if (tappable) TextDecoration.Underline else null))
+        with(mutableDrawScope) {
+            val plotTop = canvasY(1f)
+            var end = Float.NEGATIVE_INFINITY
+            vLines.filter { it.label.isNotEmpty() }.sortedBy { it.x }.forEach { line ->
+                val text = layout(line.label, line.color, line.tapId != null)
+                val w = text.size.width.toFloat()
+                val left = maxOf(canvasX(line.x) - w / 2, end + gap).coerceAtMost(layerBounds.right - w).coerceAtLeast(layerBounds.left)
+                val top = (plotTop - gap - text.size.height).coerceAtLeast(layerBounds.top)
+                drawText(text, topLeft = Offset(left, top))
+                end = left + w
+                line.tapId?.let { targets.items.add(Offset(left + w / 2, top + text.size.height / 2) to it) }
+            }
+            val left = canvasX(1f) + gap
+            var bottom = Float.NEGATIVE_INFINITY
+            hLines.filter { it.label.isNotEmpty() }.sortedBy { canvasY(it.y) }.forEach { line ->
+                val text = layout(line.label, line.color, line.tapId != null)
+                val h = text.size.height.toFloat()
+                val top = maxOf(canvasY(line.y) - h / 2, bottom).coerceAtMost(layerBounds.bottom - h)
+                drawText(text, topLeft = Offset(left, top))
+                bottom = top + h
+                line.tapId?.let { targets.items.add(Offset(left + text.size.width / 2, top + h / 2) to it) }
             }
         }
     }
