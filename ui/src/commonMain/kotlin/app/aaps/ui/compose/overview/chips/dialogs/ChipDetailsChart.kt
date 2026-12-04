@@ -107,7 +107,7 @@ internal data class ChartHLine(val y: Float, val color: Color, val dashed: Boole
 internal data class ChartVLine(val x: Float, val color: Color, val number: String = "", val label: String = "", val tapId: Int? = null)
 
 /** How a marked point is drawn. */
-internal enum class MarkStyle { DOT, RING, DIAMOND, CROSS }
+internal enum class MarkStyle { DOT, RING, DIAMOND, TRIANGLE }
 
 /**
  * A marked point with an optional [text] above it (or [below]). With [second] two lines have this point:
@@ -374,9 +374,10 @@ private data class DetailsDecoration(
                                 drawCircle(second, r, at, style = Stroke(2.dp.pixels, pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash), dash)))
                             }
                         }
-                        MarkStyle.CROSS   -> {
-                            drawLine(mark.color, Offset(at.x - r, at.y - r), Offset(at.x + r, at.y + r), 2.dp.pixels, StrokeCap.Round)
-                            drawLine(second ?: mark.color, Offset(at.x - r, at.y + r), Offset(at.x + r, at.y - r), 2.dp.pixels, StrokeCap.Round)
+                        MarkStyle.TRIANGLE -> {
+                            // A filled triangle that points down; with two lines the right half in the second colour
+                            drawPath(Path().apply { moveTo(at.x - r, at.y - r); lineTo(at.x + r, at.y - r); lineTo(at.x, at.y + r); close() }, mark.color)
+                            second?.let { drawPath(Path().apply { moveTo(at.x, at.y - r); lineTo(at.x + r, at.y - r); lineTo(at.x, at.y + r); close() }, it) }
                         }
                         MarkStyle.DIAMOND -> drawPath(
                             Path().apply {

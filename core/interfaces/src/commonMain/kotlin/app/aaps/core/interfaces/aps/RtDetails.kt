@@ -102,7 +102,10 @@ data class RtDetails(
     var minPredBGMix: Double? = null,
     /** The average of the eventual values that minPredBG may not be above. */
     var avgPredBG: Double? = null,
-    /** The highest value of the COB line, set only when it made minPredBG lower. */
+    /**
+     * The last COB value that was above the highest IOB value up to that time (not the highest COB value).
+     * Set only when it made minPredBG lower.
+     */
     var maxCOBPredBG: Double? = null,
     /** From this many minutes on the lowest IOB and COB values count for minPredBG. */
     var predLowFromMinutes: Int? = null,

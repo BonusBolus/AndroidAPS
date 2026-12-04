@@ -946,7 +946,7 @@ class DetermineBasalSMB(
         }
         details.minPredBG = minPredBG.finiteOrNull()
         details.minGuardBG = minGuardBG.finiteOrNull()
-        details.minIOBPredBG = minIOBPredBG.finiteOrNull()
+        details.minIOBPredBG = minIOBPredBG.takeIf { it < 999 }?.finiteOrNull()
 
         rT.COB = meal_data.mealCOB
         rT.IOB = iob_data.iob

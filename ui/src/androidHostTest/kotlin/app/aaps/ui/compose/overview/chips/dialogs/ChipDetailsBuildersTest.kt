@@ -29,6 +29,7 @@ import app.aaps.core.keys.DoubleKey
 import app.aaps.core.keys.UnitDoubleKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.shared.tests.generatedTextResolver
+import app.aaps.ui.UiStrings
 import app.aaps.ui.UiStringsValues
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
@@ -244,7 +245,7 @@ internal class ChipDetailsBuildersTest {
 
     // Temp basal
 
-    private fun tbr(units: GlucoseUnit = GlucoseUnit.MGDL) = TbrDetailsBuilder(mock(), mock(), preferences, mock(), source(units), autosens(units))
+    private fun tbr(units: GlucoseUnit = GlucoseUnit.MGDL, client: Boolean = false) = TbrDetailsBuilder(mock(), mock(), preferences, mock(), source(units, client = client), autosens(units))
 
     private fun rt(details: RtDetails?, rate: Double? = null, duration: Int? = null, units: Double? = null) = RT(
         runningDynamicIsf = false, eventualBG = 180.0, targetBG = 100.0, rate = rate, duration = duration, units = units, details = details
@@ -317,12 +318,15 @@ internal class ChipDetailsBuildersTest {
         val s = tbr().build(run(rt(smbDetails, rate = 0.0, duration = 30, units = 0.3), smbGiven = 0.3), 1.0, null, null)
         assertThat(s.smbLowTemp!!.rate).isEqualTo("0.00")
         assertThat(s.smbLowTemp!!.belowTarget).isTrue()
-        assertThat(s.noSmb.bar!!.text).isEqualTo("1.60")
+        // Without SMB: basal + 2 × needed, "≈" because the running temp of the run is not known
+        assertThat(s.noSmb.bar!!.text).isEqualTo("≈ 1.60")
         assertThat(s.withSmb.bar!!.text).isEqualTo("0.00")
         assertThat(s.withSmb.active).isTrue()
         assertThat(s.notGiven).isNull()
         assertThat(s.smbGiven).isEqualTo("0.30 U")
-        assertThat(s.smbLine).isEqualTo("SMB: SMB allowed · given 0.30 U")
+        assertThat(s.smbLine).isEqualTo("SMB given: 0.30 U")
+        // Green only when an SMB really went out
+        assertThat(s.smbTone).isEqualTo(StateTone.GOOD)
         assertThat(s.state!!.reason).isEqualTo("With the SMB, basal is held back.")
         assertThat(s.reason).isEmpty()
     }
@@ -332,7 +336,8 @@ internal class ChipDetailsBuildersTest {
         // The algorithm asked for 0.3 U, but nothing was given (interval not passed, or the pump did not give it)
         val s = tbr().build(run(rt(smbDetails, rate = 0.0, duration = 30, units = 0.3), smbGiven = null), 1.0, null, null)
         assertThat(s.smbGiven).isEmpty()
-        assertThat(s.smbLine).isEqualTo("SMB: SMB allowed")
+        assertThat(s.smbLine).isEqualTo("SMB allowed")
+        assertThat(s.smbTone).isEqualTo(StateTone.NEUTRAL)
     }
 
     @Test
@@ -353,12 +358,125 @@ internal class ChipDetailsBuildersTest {
     @Test
     fun `the rate without smb is what the algorithm would set with smb off`() {
         fun noSmb(d: RtDetails) = tbr().build(run(rt(d, rate = 0.0, duration = 30), smbGiven = 0.3), 1.0, null, null).noSmb.bar!!.text
-        // BG lower than expected: profile basal
-        assertThat(noSmb(smbDetails.copy(minDelta = -2.0, expectedDelta = 1.0))).isEqualTo("1.00")
+        // BG lower than expected: profile basal. "≈": setTempBasal may keep the running temp, which is not stored
+        assertThat(noSmb(smbDetails.copy(minDelta = -2.0, expectedDelta = 1.0))).isEqualTo("≈ 1.00")
         // min(eventual 180, minPredBG 160) below max BG 200: in range, profile basal
-        assertThat(noSmb(smbDetails.copy(minDelta = 2.0, expectedDelta = 1.0, maxBg = 200.0))).isEqualTo("1.00")
+        assertThat(noSmb(smbDetails.copy(minDelta = 2.0, expectedDelta = 1.0, maxBg = 200.0))).isEqualTo("≈ 1.00")
         // Else basal + 2 × needed, up to max basal
-        assertThat(noSmb(smbDetails.copy(minDelta = 2.0, expectedDelta = 1.0, maxBg = 150.0, requestedRate = 3.4))).isEqualTo("2.00")
+        assertThat(noSmb(smbDetails.copy(minDelta = 2.0, expectedDelta = 1.0, maxBg = 150.0, requestedRate = 3.4))).isEqualTo("≈ 2.00")
+    }
+
+    @Test
+    fun `E2 the rate without smb uses max basal on the basal branch and the set rate on the same high temp`() {
+        // Basal 2.5 above max basal 2.0: setTempBasal cuts it
+        val basal = tbr().build(run(rt(smbDetails.copy(algorithmBasal = 2.5, minDelta = -2.0, expectedDelta = 1.0), rate = 0.0, duration = 30)), 1.0, null, null)
+        assertThat(basal.noSmb.bar!!.text).isEqualTo("≈ 2.00")
+        // The SMB part set no low temp: with SMB off the run sets the same temp, exactly the rate that was set
+        val high = smbDetails.copy(tempBasalPath = TempBasalPath.HIGH_TEMP, minDelta = 2.0, expectedDelta = 1.0, maxBg = 150.0)
+        val same = tbr().build(run(rt(high, rate = 1.8, duration = 30)), 1.0, null, null)
+        assertThat(same.noSmb.bar!!.text).isEqualTo("1.80")
+    }
+
+    /** The run of M1: SMB ran and set the high temp, but without SMB the delta check would set the basal. */
+    private val m1 = highTemp.copy(
+        minPredBG = 115.0, insulinReqUncapped = 0.3, requestedRate = 1.6, maxBolus = 0.3, microBolus = 0.1, bolusIncrement = 0.1,
+        minDelta = -2.0, expectedDelta = 0.5, maxBg = 120.0, naiveEventualBG = 130.0, minIOBPredBG = 115.0
+    )
+
+    @Test
+    fun `M1 no smb section shows no high temp sum when the basal branch would have been taken`() {
+        val s = tbr().build(run(rt(m1, rate = 1.6, duration = 30).also { it.eventualBG = 140.0; it.insulinReq = 0.3 }), 1.0, null, null)
+        assertThat(s.noSmb.bar!!.text).isEqualTo("≈ 1.00")
+        assertThat(s.rate).isNull()
+        assertThat(s.noSmbNote).isEqualTo("BG is lower than expected (min delta below expected delta).")
+    }
+
+    @Test
+    fun `M2 with smb takes the sign from the numbers and says what really happened`() {
+        // avg(75, 85) = 80 < 100, but the SMB is 0: no low temp, the high temp of the sum
+        val below = highTemp.copy(naiveEventualBG = 75.0, minIOBPredBG = 85.0, maxBolus = 0.3, microBolus = 0.0, bolusIncrement = 0.1, requestedRate = 1.1)
+        val low = tbr().build(run(rt(below, rate = 1.1, duration = 30).also { it.insulinReq = 0.05 }), 1.0, null, null).smbLowTemp!!
+        assertThat(low.belowTarget).isTrue()
+        assertThat(low.lowTempSet).isFalse()
+        assertThat(low.note).isEqualTo("No low temp: the SMB is smaller than one pump step.")
+        assertThat(low.sameAsNoSmb).isTrue()
+        // M1: the high temp 1.60 is not the same as without SMB (the basal)
+        val m1Low = tbr().build(run(rt(m1, rate = 1.6, duration = 30).also { it.eventualBG = 140.0; it.insulinReq = 0.3 }), 1.0, null, null).smbLowTemp!!
+        assertThat(m1Low.belowTarget).isFalse()
+        assertThat(m1Low.sameAsNoSmb).isFalse()
+        assertThat(m1Low.rate).isEqualTo("1.60")
+    }
+
+    @Test
+    fun `M5 the smb low temp shows nothing as not given`() {
+        val d = smbDetails.copy(requestedRate = 5.0, maxSafeBasal = 4.0)
+        val s = tbr().build(run(rt(d, rate = 0.0, duration = 30), smbGiven = null), 1.0, null, null)
+        assertThat(s.notGiven).isNull()
+    }
+
+    @Test
+    fun `E1 needed not used on the rising path uses the low formula and marks the dynamic isf`() {
+        val d = RtDetails(algorithmBasal = 1.0, minPredBG = 160.0, sens = 50.0, thresholdMinBg = 90.0, basalRising = true, minDelta = 2.0, expectedDelta = 1.0)
+        val r = rt(d, rate = 1.0, duration = 30).also { it.eventualBG = 80.0; it.runningDynamicIsf = true }
+        val needed = tbr().build(run(r), 1.0, null, null).needed!!
+        // 2 × min(0, (80 − 100) ÷ 50) = −0.80
+        assertThat(needed.lowPath).isTrue()
+        assertThat(needed.used).isFalse()
+        assertThat(needed.insulinReq).isEqualTo("-0.80")
+        assertThat(needed.isf).isEqualTo("≈ 50")
+        assertThat(tbr().neededUnits(r)).isEqualTo(-0.8)
+    }
+
+    @Test
+    fun `E3 guard row result comes from what the run did and the numbers do not contradict it`() {
+        // Guard 70 below the low limit 70.5, but the run skipped the zero temp
+        val skipped = tbr().guardRow(70.0, 70.5, zeroTemp = false)
+        assertThat(listOf(skipped.guardBg, skipped.low)).containsExactly("70.0", "70.5").inOrder()
+        assertThat(skipped.below).isTrue()
+        assertThat(skipped.allowed).isTrue()
+        assertThat(skipped.result).isEqualTo("no zero temp: IOB is very low and BG rises faster than expected")
+        // Guard above the low limit, BG below it: still a zero temp
+        val bgLow = tbr().guardRow(80.0, 70.0, zeroTemp = true)
+        assertThat(bgLow.below).isFalse()
+        assertThat(bgLow.allowed).isFalse()
+        assertThat(bgLow.result).isEqualTo("zero temp: BG is below the low limit")
+    }
+
+    @Test
+    fun `E4 a stored value that is not on the drawn line is not put on a point with another value`() {
+        val r = rt(highTemp.copy(minIOBGuardBG = 125.0)).also { it.predBGs = Predictions(IOB = listOf(150, 140, 130)) }
+        val ring = tbr().prediction(r, 0L)!!.markers.single { it.kind == MarkerKind.LOWEST }
+        assertThat(ring.value).isEqualTo("125")
+        assertThat(ring.offLine).isTrue()
+        assertThat(ring.point.x).isEqualTo(1f)
+    }
+
+    @Test
+    fun `E6 the average note names how the average is made in this run`() {
+        val d = highTemp.copy(
+            minIOBPredBG = 150.0, minCOBPredBG = 170.0, carbsEntered = true, carbsFraction = 0.6, guardUsesUam = false,
+            minPredBGMix = 170.0, avgPredBG = 165.0, minZTGuardBG = 165.0
+        )
+        val p = tbr().build(run(rt(d, rate = 2.0, duration = 30)), 1.0, null, null).needed!!.predLow!!
+        assertThat(p.avgNotes).containsExactly(
+            "Average: (IOB + COB) ÷ 2, with the values at 4 h. Pred ↓ may not be above it.",
+            "The average may not be below ZT ↓ 165: a lower average is raised to it."
+        ).inOrder()
+    }
+
+    @Test
+    fun `E7 a client marks the basal it does not know exactly`() {
+        val d = RtDetails(algorithmBasal = 1.0, minGuardBG = 60.0, threshold = 70.0, sens = 50.0, lowGuardZeroTemp = true, worstCaseInsulinReq = 0.8, zeroTempMinutes = 60)
+        val s = tbr(client = true).build(run(rt(d, rate = 0.0, duration = 60).also { it.sensitivityRatio = 1.0 }), 1.0, null, null)
+        assertThat(s.lowGuard!!.basal).isEqualTo("≈ 1.00")
+        assertThat(s.basalSum!!.approx).isTrue()
+    }
+
+    @Test
+    fun `E8 the target popup names the lowest target when it holds the target up`() {
+        // min 70, max 90, ratio 1.3: min 68, max 83, target held at 80 (middle 75.5)
+        assertThat(tbr().targetInfo(80.0, 68.0, 83.0)).isEqualTo("Target 80: the lowest target the loop allows. The middle of min BG 68 and max BG 83 is lower.")
+        assertThat(tbr().targetInfo(100.0, 90.0, 110.0)).isEqualTo("Target 100: the middle of min BG 90 and max BG 110, your target range.")
     }
 
     @Test
@@ -547,6 +665,12 @@ internal class ChipDetailsBuildersTest {
     }
 
     @Test
+    fun `E9 min carb impact is not shown as 0 when nothing was absorbing`() {
+        val s = cob().build(listOf(cobData(0L, 10.0, 0.0, false, minImpact = 0.0), cobData(300_000L, 5.0, 0.0, false, minImpact = 0.0)), "30 g", 10.0, 300_000L)
+        assertThat(s.lines.map { it.text }.filter { it.startsWith("Min carb impact") }).isEmpty()
+    }
+
+    @Test
     fun `carbs just entered are not shown as absorbed`() {
         val s = cob().build(listOf(cobData(0L, 10.0, 2.0, false), cobData(300_000L, 5.0, 0.0, false)), "30 g", 10.0, 300_000L)
         assertThat(s.notYet).isTrue()
@@ -643,11 +767,36 @@ internal class ChipDetailsBuildersTest {
     }
 
     @Test
+    fun `M3 max iob is not cut when a negative iob gives the room`() {
+        // IOB −0.6, max IOB 3.0, needed 3.2: 3.2 is not above 3.0 − (−0.6) = 3.6
+        val d = smbRan.copy(insulinReqUncapped = 3.2, maxIobLimited = false)
+        val room = smb().build(run(smbRt(d).also { it.IOB = -0.6; it.insulinReq = 3.2 }), emptyList(), 0L).iobRoom!!
+        assertThat(room.cut).isFalse()
+        assertThat(room.roomEnd).isGreaterThan(room.maxIob)
+        assertThat(room.negativeRoom).isEqualTo("IOB below 0: 0.60 U more room")
+    }
+
+    @Test
+    fun `M4 the COB value of Pred low is not called the highest COB value`() {
+        assertThat(source(GlucoseUnit.MGDL).rh.gs(UiStrings.chip_details_cob_max)).isEqualTo("COB above IOB")
+    }
+
+    @Test
+    fun `E5 no pump steps when the needed is below 0`() {
+        val d = smbRan.copy(insulinReqUncapped = -0.6, microBolusUnrounded = -0.3, microBolus = -0.3, bolusIncrement = 0.1)
+        val c = smb().build(run(smbRt(d, units = null).also { it.insulinReq = -0.6 }), emptyList(), 0L).chain!!
+        assertThat(c.negative).isTrue()
+        assertThat(c.steps).isEmpty()
+    }
+
+    @Test
     fun `an smb asked for but not given is not shown as given`() {
         val s = smb().build(run(smbRt(smbRan), smbGiven = null), emptyList(), 0L)
         assertThat(s.lines.map { it.text }).contains("SMB asked for: 0.30 U, not given")
         assertThat(s.tempLine).isEmpty()
         assertThat(s.state!!.title).isEqualTo("SMB allowed")
+        // Allowed but not given is not green: it is not a dose
+        assertThat(s.state!!.tone).isEqualTo(StateTone.NEUTRAL)
     }
 
     @Test
@@ -674,7 +823,7 @@ internal class ChipDetailsBuildersTest {
     fun `smb not reached when eventual BG is below min BG`() {
         val d = RtDetails(smbEnabled = true, lowTempInsulinReq = -0.4, lowTempSens = 50.0)
         val s = smb().build(run(smbRt(d, units = null)), emptyList(), 0L)
-        assertThat(listOf(s.state!!.title, s.state!!.reason)).containsExactly("SMB not reached", "Eventual BG is below min BG: no insulin is needed.").inOrder()
+        assertThat(listOf(s.state!!.title, s.state!!.reason)).containsExactly("SMB skipped", "Eventual BG is below min BG: no insulin is needed.").inOrder()
         // The needed of the low path, below 0
         assertThat(s.chain!!.negative).isTrue()
         assertThat(s.needed!!.lowPath).isTrue()

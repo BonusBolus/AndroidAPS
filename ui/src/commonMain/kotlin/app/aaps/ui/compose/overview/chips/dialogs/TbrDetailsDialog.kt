@@ -75,7 +75,7 @@ data class TbrDetailsUiState(
     val tempSet: Boolean = false,
     /** The loop cancelled the temp basal: the profile basal runs. */
     val cancelled: Boolean = false,
-    /** "SMB: allowed · given 0.30 U": the SMB state of this run in one line, in the colour of [smbTone]. */
+    /** "SMB given: 0.30 U": the SMB state of this run in one line, in the colour of [smbTone]. */
     val smbLine: String = "",
     val smbTone: StateTone = StateTone.NEUTRAL,
     /** The rate without SMB and the rate with SMB. The one the loop used is [TbrOption.active]. */
@@ -160,12 +160,16 @@ data class TbrNotGiven(
 /** "Guard x ≥ low y → no stop for low BG", or "<" and a zero temp. Plain numbers in the BG unit. */
 @Immutable
 data class TbrGuard(
-    /** The lowest BG of the guard (minGuardBG), e.g. "6.4". */
+    /** The lowest BG of the guard (minGuardBG), e.g. "6.4". One more decimal when both round to the same. */
     val guardBg: String,
     /** The low limit it is compared with, e.g. "3.5". */
     val low: String,
-    /** True when the guard is at or above the low limit. */
-    val allowed: Boolean = true
+    /** False when the run set the zero temp of low glucose suspend (also when BG, not the guard, was low). */
+    val allowed: Boolean = true,
+    /** True when the guard is below the low limit: the sign "<". */
+    val below: Boolean = !allowed,
+    /** What the run did, e.g. "zero temp". */
+    val result: String = ""
 )
 
 /**
@@ -214,7 +218,7 @@ data class TbrLowGuard(
     val isf: String,
     /** ( target − guard ) ÷ ISF in U, e.g. "0.85". */
     val worstCase: String,
-    /** Current basal in U/h, e.g. "0.60". Empty on a client. */
+    /** Current basal in U/h, e.g. "0.60". On a client its own profile basal, e.g. "≈ 0.60". */
     val basal: String,
     /** The zero temp duration, e.g. "60 min". */
     val duration: String
@@ -326,12 +330,14 @@ data class PredLowSource(
     val avg: String,
     /** min( mix , avg ). */
     val afterAvg: String,
-    /** The highest COB value, when it made Pred ↓ lower. */
+    /** The last COB value above the highest IOB value up to then (not the highest COB value), when it made Pred ↓ lower. */
     val maxCob: String? = null,
     val minPred: String,
     val eventual: String,
     /** min( Pred ↓ , eventual ): what the needed sum uses. */
-    val lowest: String
+    val lowest: String,
+    /** How the average is made in this run, one note each. */
+    val avgNotes: List<String> = emptyList()
 )
 
 /** `basal + needed × 2 = rate`, then the max basal cap. Plain numbers. */
@@ -363,7 +369,7 @@ data class TbrSmbLowTemp(
     val minIob: String,
     /** Target in the BG unit, e.g. "4.8". */
     val target: String,
-    /** The low temp rate in U/h, e.g. "0.00". */
+    /** The rate the algorithm set in U/h, e.g. "0.00". Empty when it kept the running temp. */
     val rate: String,
     /** Its duration, e.g. "30 min". */
     val duration: String,
@@ -373,8 +379,14 @@ data class TbrSmbLowTemp(
     val minIobFraction: Float = 0f,
     val averageFraction: Float = 0f,
     val targetFraction: Float = 0f,
-    /** True when the average is below target: the SMB low temp. Otherwise the loop goes on as without SMB. */
-    val belowTarget: Boolean = true
+    /** True when the average is below target: the sign "<". */
+    val belowTarget: Boolean = true,
+    /** True when the SMB part set its low temp ([rate], [duration]). */
+    val lowTempSet: Boolean = true,
+    /** True when the run went on to the same high temp as without SMB. */
+    val sameAsNoSmb: Boolean = false,
+    /** Why there is no low temp although the average is below target. Empty otherwise. */
+    val note: String = ""
 )
 
 /** The BG predictions chart. All positions are fractions of the plot; an empty list is a missing curve. */
@@ -441,7 +453,7 @@ enum class MarkerKind {
     /** The lowest value of the whole line (ring, "↓"): what the guard is made of. */
     LOWEST,
 
-    /** The lowest value after the start time (cross): what Pred ↓ is made of. */
+    /** The lowest value after the start time (triangle): what Pred ↓ is made of. */
     LOWEST_AFTER_START
 }
 
@@ -455,7 +467,9 @@ data class PredictionMarker(
     val curve: PredictionCurve,
     val second: PredictionCurve? = null,
     /** The full name, for the popup, e.g. "COB: lowest after 90 min". */
-    val name: String = ""
+    val name: String = "",
+    /** True when the drawn line does not have this value: the mark is at the end, at its own height. */
+    val offLine: Boolean = false
 )
 
 /** A start line of the lowest values of Pred ↓, with its short [label] and its popup [info]. */
@@ -473,7 +487,7 @@ private const val OPTION_FAINT_ALPHA = 0.3f
 @Composable
 fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
     val tempBasal = AapsTheme.elementColors.tempBasal
-    val limit = MaterialTheme.colorScheme.error
+    val limit = limitColor()
     var info by remember { mutableStateOf<PredictionInfo?>(null) }
     var showMaxBasal by remember { mutableStateOf(false) }
     var showBasalSum by remember { mutableStateOf(false) }
@@ -496,14 +510,15 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
             }
             SoftDivider()
             if (state.smbLine.isNotEmpty()) EquationNote(state.smbLine, toneColor(state.smbTone))
-            // The two rate options: the one the loop used is solid, the other faint
+            // The two rate options: the one the loop used is solid and says "used", the other faint
             val noSmbLabel = stringResource(UiStrings.chip_details_no_smb)
             val withSmbLabel = stringResource(UiStrings.chip_details_with_smb)
             StackedBarRows(state.maxBasalFraction, limit) {
                 listOf(noSmbLabel to state.noSmb, withSmbLabel to state.withSmb).forEach { (label, it) ->
                     BarRow(
                         label = label,
-                        value = it.bar?.text ?: stringResource(UiStrings.chip_details_none_value),
+                        value = it.bar?.text?.let { text -> if (it.active) stringResource(UiStrings.chip_details_option_used, text) else text }
+                            ?: stringResource(UiStrings.chip_details_none_value),
                         segments = buildList {
                             val bar = it.bar ?: return@buildList
                             add(TrackSegment(0f, bar.fraction, if (it.active) tempBasal else tempBasal.copy(alpha = OPTION_FAINT_ALPHA)))
@@ -528,17 +543,19 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
             }
             if (!state.tempSet && !state.cancelled) EquationNote(stringResource(UiStrings.chip_details_not_set_note))
             if (state.cancelled) EquationNote(stringResource(UiStrings.chip_details_temp_cancelled))
+            // What the loop did and why, right under the result
+            state.state?.let { StateBox(it) }
         }
         state.prediction?.let { chart -> PredictionSection(chart, onInfo = { info = it }) }
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
             HorizontalDivider()
-            state.state?.let { StateBox(it) }
             state.guard?.let {
                 GuardRow(
                     guardBg = it.guardBg,
                     low = it.low,
                     allowed = it.allowed,
-                    result = stringResource(if (it.allowed) UiStrings.chip_details_no_low_stop else UiStrings.chip_details_zero_temp),
+                    below = it.below,
+                    result = it.result,
                     onLowClick = if (state.prediction?.lowSource != null) ({ showLow = true }) else null
                 )
             }
@@ -636,6 +653,8 @@ private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
     val blendLabel = stringResource(UiStrings.chip_details_blend)
     val predLow = stringResource(UiStrings.chip_details_pred_low)
     InfoDialog(stringResource(UiStrings.chip_details_pred_low_how), onDismiss) {
+        // The result first, in one line; the steps below are for who wants to follow them
+        EquationNote(stringResource(UiStrings.chip_details_pred_low_result, p.minPred))
         EquationBox {
             // The blend of COB and ZT·UAM, when that branch was taken
             if (p.branch == PredLowBranch.IOB_COB_BLEND && p.blend != null && p.cob != null && p.ztUam != null) {
@@ -720,7 +739,8 @@ private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
             }
             EquationNote(stringResource(UiStrings.chip_details_pred_low_note))
             if (p.ztUam != null && p.branch in listOf(PredLowBranch.IOB_COB_BLEND, PredLowBranch.ZT_UAM, PredLowBranch.IOB_ZT_UAM)) EquationNote(stringResource(UiStrings.chip_details_zt_uam_note))
-            EquationNote(stringResource(UiStrings.chip_details_avg_note))
+            p.avgNotes.forEach { EquationNote(it) }
+            if (p.maxCob != null) EquationNote(stringResource(UiStrings.chip_details_cob_max_note))
         }
     }
 }
@@ -732,7 +752,7 @@ private fun MaxBasalText(state: TbrDetailsUiState, onClick: () -> Unit) {
     Text(
         text = if (state.maxBasal.isEmpty()) "" else stringResource(UiStrings.chip_details_max, state.maxBasal),
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.error,
+        color = limitColor(),
         textDecoration = if (source != null) TextDecoration.Underline else null,
         modifier = if (source != null) Modifier.clickable(role = Role.Button, onClickLabel = stringResource(UiStrings.chip_details_max_basal_how), onClick = onClick) else Modifier
     )
@@ -745,7 +765,7 @@ private fun MaxBasalText(state: TbrDetailsUiState, onClick: () -> Unit) {
 @Composable
 private fun RateSumBar(rate: TbrRate, state: TbrDetailsUiState, onBasalClick: (() -> Unit)?) {
     val tempBasal = AapsTheme.elementColors.tempBasal
-    val limit = MaterialTheme.colorScheme.error
+    val limit = limitColor()
     val max = state.maxBasalFraction
     val given = if (max != null && rate.cappedAt != null) minOf(rate.rateFraction, max) else rate.rateFraction
     var showSum by remember { mutableStateOf(false) }
@@ -814,8 +834,8 @@ private fun SmbLowTempBar(low: TbrSmbLowTemp, smbGiven: Boolean) {
     val naive = MaterialTheme.colorScheme.onSurface
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         BarTrack(
-            // The gap below target, in the temp basal colour: basal held back
-            segments = listOf(TrackSegment(low.averageFraction, low.targetFraction, tempBasal, outline = true)),
+            // The gap below target, in the temp basal colour: basal held back, only when the low temp was set
+            segments = if (low.lowTempSet) listOf(TrackSegment(low.averageFraction, low.targetFraction, tempBasal, outline = true)) else emptyList(),
             moreMarkers = listOf(
                 BarMarker(low.naiveFraction, naive),
                 BarMarker(low.minIobFraction, iob),
@@ -834,10 +854,14 @@ private fun SmbLowTempBar(low: TbrSmbLowTemp, smbGiven: Boolean) {
             EquationOp(if (low.belowTarget) Op.LESS else Op.GREATER_EQUAL)
             EquationTerm(low.target, stringResource(CoreUiStrings.target_label), target)
             EquationOp(Op.ARROW)
-            if (low.belowTarget) EquationTerm(low.rate, low.duration, tempBasal, result = true)
-            else EquationTerm(stringResource(UiStrings.chip_details_same_as_no_smb), "", result = true)
+            when {
+                low.sameAsNoSmb       -> EquationTerm(stringResource(UiStrings.chip_details_same_as_no_smb), "", result = true)
+                low.rate.isNotEmpty() -> EquationTerm(low.rate, low.duration, tempBasal, result = true)
+                else                  -> EquationTerm(stringResource(UiStrings.chip_details_state_keep_title), "", result = true)
+            }
         }
-        if (smbGiven && low.belowTarget) EquationNote(stringResource(UiStrings.chip_details_smb_holds_basal))
+        if (low.note.isNotEmpty()) EquationNote(low.note)
+        if (smbGiven && low.lowTempSet) EquationNote(stringResource(UiStrings.chip_details_smb_holds_basal))
     }
 }
 
@@ -926,7 +950,7 @@ private fun LowTempRate(low: TbrLowTemp) {
 /** How max basal is made: one row per candidate, the smallest one is used. */
 @Composable
 private fun MaxBasalDialog(source: MaxBasalSource, onDismiss: () -> Unit) {
-    val limit = MaterialTheme.colorScheme.error
+    val limit = limitColor()
     val tempBasal = AapsTheme.elementColors.tempBasal
     val used = stringResource(UiStrings.chip_details_used)
     AlertDialog(
@@ -972,9 +996,9 @@ private fun MaxBasalDialog(source: MaxBasalSource, onDismiss: () -> Unit) {
 }
 
 /**
- * `guard ≥ low → result` (or `<` when not [allowed]): the low BG guard of the temp basal and the SMB.
- * Drawn in a box with a check (passed) or a cross (failed); the same look for both, only the tint and
- * the sign change. With [checked] false the algorithm did not use the guard: a neutral box, no sign.
+ * `guard ≥ low → result` (or `<` when [below]): the low BG guard of the temp basal and the SMB.
+ * Drawn in a box with a check ([allowed]) or a cross; the same look for both, only the tint and the sign
+ * change. With [checked] false the algorithm did not use the guard: a neutral box, no sign.
  */
 @Composable
 internal fun GuardRow(
@@ -982,6 +1006,7 @@ internal fun GuardRow(
     low: String,
     allowed: Boolean,
     result: String,
+    below: Boolean = !allowed,
     checked: Boolean = true,
     label: String = stringResource(UiStrings.chip_details_guard_label),
     onGuardClick: (() -> Unit)? = null,
@@ -1012,11 +1037,12 @@ internal fun GuardRow(
             EquationRow {
                 // The guard is neutral in every part of the dialogs; the box shows pass or fail
                 EquationTerm(guardBg, label, onClick = onGuardClick, onClickLabel = stringResource(UiStrings.chip_details_guard_how))
-                EquationOp(if (allowed) Op.GREATER_EQUAL else Op.LESS)
+                EquationOp(if (below) Op.LESS else Op.GREATER_EQUAL)
                 EquationTerm(low, stringResource(UiStrings.chip_details_low_label), MaterialTheme.colorScheme.error, onClick = onLowClick, onClickLabel = stringResource(UiStrings.chip_details_low_how))
                 EquationOp(Op.ARROW)
                 EquationTerm(result, "", tint.takeIf { checked }, result = true)
             }
+            EquationNote(stringResource(UiStrings.chip_details_guard_note))
         }
     }
 }
@@ -1105,14 +1131,14 @@ private const val TAP_START = 20_000
 private fun MarkerKind.mark(): MarkStyle = when (this) {
     MarkerKind.EVENTUAL           -> MarkStyle.DOT
     MarkerKind.LOWEST             -> MarkStyle.RING
-    MarkerKind.LOWEST_AFTER_START -> MarkStyle.CROSS
+    MarkerKind.LOWEST_AFTER_START -> MarkStyle.TRIANGLE
 }
 
 /** The legend symbol of a marker kind. */
 private fun MarkerKind.swatch(): SwatchStyle = when (this) {
     MarkerKind.EVENTUAL           -> SwatchStyle.DOT
     MarkerKind.LOWEST             -> SwatchStyle.RING
-    MarkerKind.LOWEST_AFTER_START -> SwatchStyle.CROSS
+    MarkerKind.LOWEST_AFTER_START -> SwatchStyle.TRIANGLE
 }
 
 /** The legend name and the popup text of a marker kind. */
@@ -1215,6 +1241,8 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
                 )
             }
         }
+        // What the two marks of the lowest values decide
+        EquationNote(stringResource(UiStrings.chip_details_prediction_key))
     }
     legend?.let { kind -> InfoDialog(stringResource(kind.texts().first), onDismiss = { legend = null }) { EquationNote(stringResource(kind.texts().second)) } }
     marker?.let { m ->
@@ -1224,6 +1252,7 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
                     EquationTerm(m.value, stringResource(curveName(m.curve)), colors.getValue(m.curve), result = true)
                     m.second?.let { EquationTerm(m.value, stringResource(curveName(it)), colors.getValue(it), result = true) }
                 }
+                if (m.offLine) EquationNote(stringResource(UiStrings.chip_details_marker_off_line))
             }
         }
     }

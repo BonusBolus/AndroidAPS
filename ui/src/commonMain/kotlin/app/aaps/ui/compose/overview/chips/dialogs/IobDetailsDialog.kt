@@ -103,6 +103,8 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
                 BarRow(stringResource(CoreUiStrings.iob), state.total, listOf(TrackSegment(now.zero, now.total, totalColor)), markerFraction = now.zero, markerColor = zeroColor, valueBold = true)
             }
             LegendRow(note = stringResource(UiStrings.chip_details_zero_mark)) {}
+            // A negative basal IOB looks like an error without a word on it
+            if (now.basalEnd < now.zero) EquationNote(stringResource(UiStrings.chip_details_negative_basal_iob))
         }
         state.curve?.let { curve -> Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
             SectionHeader(stringResource(UiStrings.chip_details_next_hours), bolusColor, unit = stringResource(CoreUiStrings.insulin_unit_shortname))

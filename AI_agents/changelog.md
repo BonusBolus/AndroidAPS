@@ -11,6 +11,10 @@
 - SMB and temp basal dialogs: a state box that says what the loop did and why (SMB allowed, blocked, off or
   not reached; the temp basal path). The temp basal shows the rate without SMB and with SMB side by side.
   The prediction chart marks eventual, lowest and lowest after the start time, and explains Pred ↓.
+- Chip dialogs: the numbers now follow the algorithm in the edge cases (rate without SMB, the sign of With SMB,
+  max IOB with negative IOB, the not given part, the guard text, markers that are not on the drawn line).
+  Clearer look: green only when an SMB was given, limits in a neutral colour, red only for stops, the state box
+  at the top, a triangle for the lowest value after start, and short notes for the guard and negative IOB.
 ## UI
 
 - Overview: show the profile glucose target and the current sensitivity-adjusted target, with the active target highlighted. Use a direction arrow for the adjusted target.

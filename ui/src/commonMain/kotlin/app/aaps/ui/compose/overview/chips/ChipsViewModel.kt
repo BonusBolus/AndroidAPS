@@ -18,6 +18,7 @@ import app.aaps.core.ui.extensions.displayText
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import app.aaps.ui.compose.overview.chips.dialogs.AutosensDetailsBuilder
 import app.aaps.ui.compose.overview.chips.dialogs.AutosensDetailsUiState
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Stable
 @AssistedInject
@@ -151,7 +153,8 @@ class ChipsViewModel(
     val details: StateFlow<ChipDetails?> = _details.asStateFlow()
 
     private fun showDetails(build: suspend () -> ChipDetails) {
-        viewModelScope.launch { _details.value = build() }
+        // Off the main thread: the autosens and COB builders take the autosens data lock, which the calculation also holds
+        viewModelScope.launch { _details.value = withContext(Dispatchers.Default) { build() } }
     }
 
     fun showAutosensDetails() = showDetails { ChipDetails.Autosens(autosensDetailsBuilder.build()) }

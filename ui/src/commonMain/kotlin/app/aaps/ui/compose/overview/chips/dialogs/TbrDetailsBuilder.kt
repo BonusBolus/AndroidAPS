@@ -22,6 +22,7 @@ import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.fr
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.niceRange
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.round
 import dev.zacsweers.metro.Inject
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -85,9 +86,12 @@ class TbrDetailsBuilder(
         }
         val algorithmBasal = d?.algorithmBasal
         val smbActive = d?.maxBolus != null
-        val noSmbValue = noSmbRate(rt, rate, requested, maxSafe)
+        val noSmb = noSmbRate(rt, rate, requested, maxSafe)
+        val noSmbValue = noSmb?.rate
         val top = listOfNotNull(basal, algorithmBasal, rate, requested, maxSafe, noSmbValue).maxOrNull()?.coerceAtLeast(0.1)?.times(BAR_HEADROOM) ?: 1.0
-        fun bar(r: Double) = BarValue(df.to2Decimal(r), fraction(r, 0.0, top))
+        fun bar(r: Double, approx: Boolean = false) = BarValue(approxText(df.to2Decimal(r), approx), fraction(r, 0.0, top))
+        // A client knows the master's result, but not its inputs: the basal here is the client's own profile basal
+        val basalApprox = source.isClient
         val capped = requested != null && maxSafe != null && requested > maxSafe
         val target = rt?.targetBG
         // The rate is made from insulinReq after the max IOB limit
@@ -108,10 +112,11 @@ class TbrDetailsBuilder(
                     }
                 ),
                 algorithm = df.to2Decimal(algorithmBasal),
-                approx = df.to2Decimal(round(basal, 2) * round(ratio, 2)) != df.to2Decimal(algorithmBasal)
+                approx = basalApprox || df.to2Decimal(round(basal, 2) * round(ratio, 2)) != df.to2Decimal(algorithmBasal)
             ) else null
-        // The "No SMB" panel: basal + 2 × needed, up to max basal, not below 0. Only where the algorithm made that sum.
-        val rateSum = if (needed != null && !needed.lowPath && algorithmBasal != null && requested != null && insulinReq != null)
+        // The "No SMB" panel: basal + 2 × needed, up to max basal, not below 0. Only where the algorithm made that
+        // sum and the rate without SMB comes from it (with SMB off the run may have set the basal before it).
+        val rateSum = if (needed != null && !needed.lowPath && algorithmBasal != null && requested != null && insulinReq != null && noSmb?.fromSum == true)
             TbrRate(
                 basal = df.to2Decimal(algorithmBasal),
                 insulinReq = df.to2Decimal(insulinReq),
@@ -134,28 +139,45 @@ class TbrDetailsBuilder(
                 val values = listOf(naive, minIob, avg, target)
                 val margin = ((values.max() - values.min()) * 0.1).coerceAtLeast(5.0)
                 fun at(mgdl: Double) = fraction(mgdl, values.min() - margin, values.max() + margin)
-                val below = path == TempBasalPath.SMB_LOW_TEMP
+                // The sign comes from the numbers; what happened comes from the path
+                val below = avg < target
+                val lowTempSet = path == TempBasalPath.SMB_LOW_TEMP
+                // Below target but no low temp: the SMB was under one pump step, or the time rounded to 0 min
+                val micro = d.microBolus
+                val step = d.bolusIncrement
+                val req = rt.insulinReq
+                val note = when {
+                    !below || lowTempSet                                                                   -> ""
+                    req != null && req > 0.0 && micro != null && step != null && micro < step              -> rh.gs(UiStrings.chip_details_smb_below_step)
+                    else                                                                                   -> rh.gs(UiStrings.chip_details_smb_hold_zero)
+                }
+                val (avgText, targetText) = source.bgPair(avg, target)
                 TbrSmbLowTemp(
                     naive = source.bg(naive),
                     minIob = source.bg(minIob),
-                    target = source.bg(target),
-                    rate = if (below && algorithmRate != null) df.to2Decimal(algorithmRate) else "",
-                    duration = if (below && algorithmDuration != null) rh.gs(CoreUiStrings.format_mins, algorithmDuration) else "",
-                    average = source.bg(avg),
+                    target = targetText,
+                    rate = algorithmRate?.let { df.to2Decimal(it) }.orEmpty(),
+                    duration = algorithmDuration?.let { rh.gs(CoreUiStrings.format_mins, it) }.orEmpty(),
+                    average = avgText,
                     naiveFraction = at(naive),
                     minIobFraction = at(minIob),
                     averageFraction = at(avg),
                     targetFraction = at(target),
-                    belowTarget = below
+                    belowTarget = below,
+                    lowTempSet = lowTempSet,
+                    // The run went on to the same high temp as without SMB: only then is it the same
+                    sameAsNoSmb = !lowTempSet && noSmb?.fromSum == true,
+                    note = note
                 )
             } else null
         } else null
-        val guard = d?.minGuardBG?.let { g -> d.threshold?.let { th -> TbrGuard(source.bg(g), source.bg(th), allowed = g >= th) } }
-        val lowGuard = if (d?.lowGuardZeroTemp == true && rt.rate != null) lowGuard(rt, basal) else null
+        val guard = d?.minGuardBG?.let { g -> d.threshold?.let { th -> guardRow(g, th, zeroTemp = d.lowGuardZeroTemp == true) } }
+        val lowGuard = if (d?.lowGuardZeroTemp == true && rt.rate != null) lowGuard(rt, basal, basalApprox) else null
         val lowTemp = if (d?.lowTempInsulinReq != null && lowGuard == null) lowTemp(rt, basal) else null
-        // "Not given" only when no SMB went out in this run: an SMB gives that insulin anyway
-        val notGiven = if (capped && smbGiven == null) TbrNotGiven(fraction(requested, 0.0, top), source.insulinUnits((requested - maxSafe) * 0.5)) else null
-        val smbBox = smbStateBox(rh, d)
+        // "Not given" only when the high temp asked for more than max basal (the SMB low temp also stores the
+        // rate asked for, but does not use it), and no SMB went out in this run: an SMB gives that insulin anyway
+        val notGiven = if (capped && path == TempBasalPath.HIGH_TEMP && smbGiven == null) TbrNotGiven(fraction(requested, 0.0, top), source.insulinUnits((requested - maxSafe) * 0.5)) else null
+        val smbBox = smbStateBox(rh, d, smbGiven?.takeIf { it > 0.0 }?.let { source.insulinUnits(it) })
         val state = tbrState(run)
         return TbrDetailsUiState(
             lines = lines,
@@ -163,11 +185,10 @@ class TbrDetailsBuilder(
             algorithmBasal = algorithmBasal?.let { bar(it) },
             tempSet = tempSet,
             cancelled = cancelled,
-            smbLine = smbGiven?.let { rh.gs(UiStrings.chip_details_smb_state_line_given, smbBox.title, source.insulinUnits(it)) }
-                ?: rh.gs(UiStrings.chip_details_smb_state_line, smbBox.title),
+            smbLine = smbBox.title,
             smbTone = smbBox.tone,
             noSmb = TbrOption(
-                bar = noSmbValue?.let { bar(it) },
+                bar = noSmbValue?.let { bar(it, noSmb.approx) },
                 active = !smbActive,
                 info = noSmbInfo(rt, smbActive)
             ),
@@ -176,7 +197,8 @@ class TbrDetailsBuilder(
                 active = smbActive,
                 info = if (smbActive) listOfNotNull(
                     smbGiven?.let { rh.gs(UiStrings.chip_details_with_smb_line, source.insulinUnits(it)) },
-                    rh.gs(UiStrings.chip_details_smb_holds_basal)
+                    // Only the SMB low temp holds basal back; otherwise the run went on to the high temp
+                    rh.gs(UiStrings.chip_details_smb_holds_basal).takeIf { path == TempBasalPath.SMB_LOW_TEMP }
                 ) else listOf(smbBox.title, smbBox.reason).filter { it.isNotEmpty() }
             ),
             maxBasalFraction = maxSafe?.let { fraction(it, 0.0, top) },
@@ -186,14 +208,14 @@ class TbrDetailsBuilder(
             state = state,
             needed = needed,
             rate = rateSum,
-            noSmbNote = if (rateSum == null) noSmbInfo(rt, smbActive = false).firstOrNull().orEmpty() else "",
+            noSmbNote = if (rateSum == null) noSmbInfo(rt, smbActive).firstOrNull().orEmpty() else "",
             smbLowTemp = smbLowTemp,
             withSmbNote = if (smbLowTemp == null) smbBox.reason.ifEmpty { smbBox.title } else "",
             guard = guard,
             lowGuard = lowGuard,
             lowTemp = lowTemp,
             basal = if (runTime == null || basal == null) null
-            else basalChart(basalGraph, basal, if (tempSet) rate else null, duration, if (smbActive) noSmbValue else null, runTime),
+            else basalChart(basalGraph, basal, if (tempSet) rate else null, duration, if (smbActive) noSmbValue else null, noSmb?.approx == true, runTime),
             // The algorithm's own words, where no block explains the result
             reason = rt?.reason?.toString().orEmpty().takeIf { d == null || cancelled || algorithmRate == null || state.reason.isEmpty() }.orEmpty(),
             notGiven = notGiven,
@@ -203,25 +225,54 @@ class TbrDetailsBuilder(
     }
 
     /**
-     * The rate without SMB. Without an SMB part in the run it is the rate that was set. With one, it is what
-     * `DetermineBasalSMB` would have set with SMB off: profile basal when BG is lower than expected
-     * (min delta < expected delta) or in range (min(eventual, minPredBG) < max BG), else basal + 2 × needed
-     * up to max basal, not below 0. Null when not known.
+     * The rate without SMB ([rate] null when not known). [fromSum] is false when it is the basal (not
+     * basal + 2 × needed); [approx] when the temp running at the run could change it, which is not stored.
      */
-    private fun noSmbRate(rt: RT?, rate: Double?, requested: Double?, maxSafe: Double?): Double? {
+    private data class NoSmbRate(val rate: Double?, val fromSum: Boolean, val approx: Boolean)
+
+    /**
+     * The rate without SMB. Without an SMB part in the run it is the rate that was set. With one, it is what
+     * `DetermineBasalSMB` would have set with SMB off: the basal (up to max basal) when BG is lower than
+     * expected (min delta < expected delta) or in range (min(eventual, minPredBG) < max BG), else
+     * basal + 2 × needed. When the SMB part set no low temp, the run went on to that same high temp: then it is
+     * the rate that was set. Otherwise basal + 2 × needed up to max basal, not below 0, "≈": `setTempBasal`
+     * may keep the running temp, which is not stored.
+     */
+    private fun noSmbRate(rt: RT?, rate: Double?, requested: Double?, maxSafe: Double?): NoSmbRate? {
         val d = rt?.details ?: return null
-        if (d.maxBolus == null) return rate
+        if (d.maxBolus == null) return NoSmbRate(rate, fromSum = true, approx = false)
         val minDelta = d.minDelta
         val expected = d.expectedDelta
         val maxBg = d.maxBg
         val eventual = rt.eventualBG
         val minPred = d.minPredBG
+        val basalBranch = (minDelta != null && expected != null && minDelta < expected) ||
+            (eventual != null && minPred != null && maxBg != null && min(eventual, minPred) < maxBg)
         return when {
-            minDelta != null && expected != null && minDelta < expected                       -> d.algorithmBasal
-            eventual != null && minPred != null && maxBg != null && min(eventual, minPred) < maxBg -> d.algorithmBasal
-            requested != null                                                                  -> min(requested, maxSafe ?: requested).coerceAtLeast(0.0)
-            else                                                                               -> null
+            basalBranch                                 -> NoSmbRate(d.algorithmBasal?.let { b -> min(b, maxSafe ?: b) }, fromSum = false, approx = true)
+            d.tempBasalPath == TempBasalPath.HIGH_TEMP -> NoSmbRate(rate, fromSum = true, approx = false)
+            else                                        -> NoSmbRate(requested?.let { min(it, maxSafe ?: it).coerceAtLeast(0.0) }, fromSum = true, approx = true)
         }
+    }
+
+    /** "≈ text" when [approx]. */
+    private fun approxText(text: String, approx: Boolean) = if (approx) source.rh.gs(UiStrings.chip_details_approx_value, text) else text
+
+    /**
+     * The low BG guard row. The sign comes from the numbers; the result from what the run did: [zeroTemp] is the
+     * zero temp of low glucose suspend, also when BG and not the guard was below the low limit. With the guard
+     * below the limit and no zero temp, the run skipped it (IOB very low and BG rising faster than expected).
+     */
+    internal fun guardRow(guard: Double, low: Double, zeroTemp: Boolean): TbrGuard {
+        val below = guard < low
+        val (guardText, lowText) = source.bgPair(guard, low)
+        val result = when {
+            zeroTemp && below -> UiStrings.chip_details_zero_temp
+            zeroTemp          -> UiStrings.chip_details_zero_temp_bg_low
+            below             -> UiStrings.chip_details_no_zero_temp_rising
+            else              -> UiStrings.chip_details_no_low_stop
+        }
+        return TbrGuard(guardText, lowText, allowed = !zeroTemp, below = below, result = source.rh.gs(result))
     }
 
     /** Why the "No SMB" rate is what it is, one line. */
@@ -272,7 +323,7 @@ class TbrDetailsBuilder(
         return when {
             d == null || rt.bg == null -> box(UiStrings.chip_details_state_no_bg_title, UiStrings.chip_details_no_bg_run, StateTone.NEUTRAL)
             run.cancel                 -> box(UiStrings.chip_details_state_cancel_title, reason, StateTone.NEUTRAL)
-            rate == null               -> box(UiStrings.chip_details_state_keep_title, reason, StateTone.NEUTRAL)
+            rate == null               -> box(UiStrings.chip_details_state_keep_title, reason ?: UiStrings.chip_details_state_keep_reason, StateTone.NEUTRAL)
             d.lowGuardZeroTemp == true -> box(UiStrings.chip_details_state_zero_title, reason, StateTone.BAD)
             rate <= 0.0                -> box(UiStrings.chip_details_state_zero_title, reason, StateTone.ACTIVE)
             basal != null && rate < basal -> box(UiStrings.chip_details_state_low_title, reason, StateTone.ACTIVE)
@@ -285,13 +336,31 @@ class TbrDetailsBuilder(
      * The insulin needed, as the path of this run made it. The low path: `2 × min(0, (eventual − target) ÷ ISF)`
      * (× the delta factor). Every other path: `( min(Pred ↓, eventual) − target ) ÷ ISF`, then `→ max IOB` when
      * max IOB cut it. A path that returned before this sum gets it worked out here ([TbrNeeded.used] false), with
-     * the ISF of the run. Null when the run has no details.
+     * the formula of the state the run was in (the low one when eventual BG is below min BG) and the ISF of the
+     * run; with dynamic ISF that ISF is "≈", because the algorithm would use future_sens. Null when the run has no
+     * details.
      */
     internal fun needed(rt: RT): TbrNeeded? {
         val d = rt.details ?: return null
         val target = rt.targetBG ?: return null
         val eventual = rt.eventualBG ?: return null
         val df = source.decimalFormatter
+        notUsedLow(rt)?.let { req ->
+            val sens = d.sens ?: return null
+            val factor = lowDeltaFactor(d)
+            return TbrNeeded(
+                lowest = source.bg(eventual),
+                target = source.bg(target),
+                isf = approxText(source.bg(sens), rt.runningDynamicIsf),
+                insulinReq = df.to2Decimal(req),
+                insulinReqText = source.insulinUnits(req),
+                approx = true,
+                lowPath = true,
+                deltaFactor = factor?.let { df.to2Decimal(it) },
+                lowestIsEventual = true,
+                used = false
+            )
+        }
         d.lowTempInsulinReq?.let { req ->
             val sens = d.lowTempSens?.takeIf { it > 0.0 } ?: return null
             val factor = d.lowTempDeltaFactor
@@ -319,7 +388,8 @@ class TbrDetailsBuilder(
         return TbrNeeded(
             lowest = source.bg(lowest),
             target = source.bg(target),
-            isf = source.bg(isf),
+            // Worked out here with dynamic ISF: the algorithm would divide by future_sens, which is not stored
+            isf = approxText(source.bg(isf), computed == null && d.insulinReqSens == null && rt.runningDynamicIsf),
             insulinReq = df.to2Decimal(insulinReq),
             insulinReqText = source.insulinUnits(capped ?: insulinReq),
             approx = computed == null || df.to2Decimal(shown) != df.to2Decimal(insulinReq),
@@ -339,11 +409,37 @@ class TbrDetailsBuilder(
         d.lowTempInsulinReq?.let { return it }
         if (d.maxIobLimited == true) rt.insulinReq?.let { return it }
         d.insulinReqUncapped?.let { return it }
+        notUsedLow(rt)?.let { return it }
         val target = rt.targetBG ?: return null
         val eventual = rt.eventualBG ?: return null
         val minPred = d.minPredBG ?: return null
         val isf = (d.insulinReqSens ?: d.sens)?.takeIf { it > 0.0 } ?: return null
         return round((min(minPred, eventual) - target) / isf, 2)
+    }
+
+    /**
+     * The needed of the low formula, for a run that returned before any needed sum while eventual BG was below
+     * min BG (rising faster than expected, naive below 40, or low glucose suspend):
+     * `2 × min(0, (eventual − target) ÷ ISF)`, × the delta factor where it applies, each rounded to 0.01 like
+     * `DetermineBasalSMB`. Null in every other state, or when an input is missing.
+     */
+    private fun notUsedLow(rt: RT): Double? {
+        val d = rt.details ?: return null
+        if (d.lowTempInsulinReq != null || d.insulinReqUncapped != null) return null
+        val minBg = d.thresholdMinBg ?: return null
+        val eventual = rt.eventualBG ?: return null
+        if (eventual >= minBg) return null
+        val target = rt.targetBG ?: return null
+        val sens = d.sens?.takeIf { it > 0.0 } ?: return null
+        val req = round(2 * min(0.0, (eventual - target) / sens), 2)
+        return lowDeltaFactor(d)?.let { round(req * it, 2) } ?: req
+    }
+
+    /** minDelta ÷ expectedDelta when BG falls only a little (expected < minDelta < 0), as the low temp uses it. */
+    private fun lowDeltaFactor(d: RtDetails): Double? {
+        val minDelta = d.minDelta ?: return null
+        val expected = d.expectedDelta ?: return null
+        return if (minDelta < 0 && minDelta > expected) minDelta / expected else null
     }
 
     /** How Pred ↓ (minPredBG) is made, in the branch `DetermineBasalSMB` took. Null when the run did not store it. */
@@ -366,7 +462,17 @@ class TbrDetailsBuilder(
         }
         val share = d.carbsFraction
         val afterAvg = min(mix, avg)
+        // How avgPredBG is made: the same tests as `DetermineBasalSMB` (a stored lowest value means the line was made)
+        val avgNote = when {
+            d.minCOBPredBG != null && d.minUAMPredBG != null -> UiStrings.chip_details_avg_note_cob_uam
+            d.minCOBPredBG != null                           -> UiStrings.chip_details_avg_note_cob
+            d.minUAMPredBG != null                           -> UiStrings.chip_details_avg_note_uam
+            else                                             -> UiStrings.chip_details_avg_note_iob
+        }
+        // Raised to the lowest ZT value when that was higher
+        val lifted = d.minZTGuardBG?.takeIf { it == avg }
         return PredLowSource(
+            avgNotes = listOfNotNull(source.rh.gs(avgNote), lifted?.let { source.rh.gs(UiStrings.chip_details_avg_note_zt, source.bg(it)) }),
             branch = branch,
             iob = source.bg(iob),
             cob = cob?.let { source.bg(it) },
@@ -404,7 +510,7 @@ class TbrDetailsBuilder(
      * The zero temp of low glucose suspend: BG or minGuardBG below the low limit. `( target − guard ) ÷ ISF`
      * is the insulin to make up, and the zero temp lasts that long at the current basal (30 to 120 min).
      */
-    internal fun lowGuard(rt: RT, currentBasal: Double?): TbrLowGuard? {
+    internal fun lowGuard(rt: RT, currentBasal: Double?, basalApprox: Boolean = false): TbrLowGuard? {
         val d = rt.details ?: return null
         val guard = d.minGuardBG ?: return null
         val low = d.threshold ?: return null
@@ -416,15 +522,17 @@ class TbrDetailsBuilder(
         val df = source.decimalFormatter
         // BG itself below the low limit: then that is the reason, also when the guard is above it
         val bgBelow = bg != null && bg < low && guard >= low
+        val (value, lowText) = source.bgPair(if (bgBelow) bg else guard, low)
         return TbrLowGuard(
-            value = source.bg(if (bgBelow) bg else guard),
+            value = value,
             isBg = bgBelow,
-            low = source.bg(low),
+            low = lowText,
             target = source.bg(target),
             guard = source.bg(guard),
             isf = source.bg(sens),
             worstCase = df.to2Decimal(worst),
-            basal = currentBasal?.let { df.to2Decimal(it) }.orEmpty(),
+            // On a client the master's current basal is not known: the client's profile basal, "≈"
+            basal = currentBasal?.let { approxText(df.to2Decimal(it), basalApprox) }.orEmpty(),
             duration = source.rh.gs(CoreUiStrings.format_mins, minutes)
         )
     }
@@ -484,7 +592,7 @@ class TbrDetailsBuilder(
     /**
      * The predictions of [rt], starting at the time of the loop run. Each line gets its eventual value (dot,
      * "→"), its lowest value of the whole line (ring, "↓", the guard is made of these) and, for IOB, COB and
-     * UAM, its lowest value after the start time (cross, Pred ↓ is made of these). Two lines with the same
+     * UAM, its lowest value after the start time (triangle, Pred ↓ is made of these). Two lines with the same
      * marker at the same point share one marker in both colours.
      */
     internal fun prediction(rt: RT, runTime: Long): PredictionChart? {
@@ -507,10 +615,6 @@ class TbrDetailsBuilder(
         // The low limit is a line in the chart. The guard (minGuardBG) is not: it is often far below the
         // curves and would squash the scale; it is shown in the guard row and the guard bar instead.
         val low = d?.threshold
-        // The scale fits the curves and the lines; the in-range shade is cut where it is outside
-        val values = curves.values.flatten().map { it.toDouble() } + target + listOfNotNull(low, d?.naiveEventualBG)
-        val (range, ticks) = niceRange(source.bgValue(values.min()), source.bgValue(values.max()), 4)
-        fun y(mgdl: Double) = fraction(source.bgValue(mgdl), range.start, range.endInclusive)
         fun x(i: Int) = i / (length - 1f)
         val predFrom = d?.predLowFromMinutes
         val uamFrom = d?.uamLowFromMinutes
@@ -532,32 +636,46 @@ class TbrDetailsBuilder(
             PredictionCurve.UAM                      -> uamFrom?.let { it / MINUTES_PER_POINT }
             PredictionCurve.ZT                       -> null
         }
-        /** The point of [value] on the line from [from] on, else its lowest point there. */
-        fun indexOf(line: List<Int>, from: Int, value: Double?): Int? {
-            if (from > line.lastIndex) return null
-            val range = from..line.lastIndex
-            return value?.let { v -> range.firstOrNull { line[it].toDouble() == round(v, 0) } } ?: range.minBy { line[it] }
+        /** A marked point: [index] on the drawn line, null when the line does not have the value (drawn at the end). */
+        data class Raw(val index: Int?, val mgdl: Double, val kind: MarkerKind, val curve: PredictionCurve)
+        /**
+         * The point of the stored [value] on the line from [from] on. The algorithm may take it from a point that
+         * is not drawn (the step at 4 h, a value cut at 39 or 401, a cut flat end): then no point, never a point
+         * with another value. Without a stored value, the lowest point there.
+         */
+        fun marker(line: List<Int>, from: Int, value: Double?, kind: MarkerKind, curve: PredictionCurve): Raw? {
+            if (value == null) {
+                if (from > line.lastIndex) return null
+                val i = (from..line.lastIndex).minBy { line[it] }
+                return Raw(i, line[i].toDouble(), kind, curve)
+            }
+            val i = (from..line.lastIndex).firstOrNull { line[it].toDouble() == round(value, 0) }
+            return Raw(i, value, kind, curve)
         }
-        data class Raw(val index: Int, val mgdl: Double, val kind: MarkerKind, val curve: PredictionCurve)
         val raw = buildList {
             curves.forEach { (curve, line) ->
                 if (line.isEmpty()) return@forEach
                 add(Raw(line.lastIndex, line.last().toDouble(), MarkerKind.EVENTUAL, curve))
-                indexOf(line, 0, guardValue(curve))?.let { add(Raw(it, guardValue(curve) ?: line[it].toDouble(), MarkerKind.LOWEST, curve)) }
-                fromIndex(curve)?.let { from -> indexOf(line, from, predValue(curve))?.let { add(Raw(it, predValue(curve) ?: line[it].toDouble(), MarkerKind.LOWEST_AFTER_START, curve)) } }
+                marker(line, 0, guardValue(curve), MarkerKind.LOWEST, curve)?.let { add(it) }
+                fromIndex(curve)?.let { from -> marker(line, from, predValue(curve), MarkerKind.LOWEST_AFTER_START, curve)?.let { add(it) } }
             }
         }
+        // The scale fits the curves, the lines and the marks that are not on a line; the in-range shade is cut where it is outside
+        val values = curves.values.flatten().map { it.toDouble() } + target + listOfNotNull(low, d?.naiveEventualBG) + raw.filter { it.index == null }.map { it.mgdl }
+        val (range, ticks) = niceRange(source.bgValue(values.min()), source.bgValue(values.max()), 4)
+        fun y(mgdl: Double) = fraction(source.bgValue(mgdl), range.start, range.endInclusive)
         // One marker for two lines with the same marker at the same point
         val markers = raw.groupBy { Triple(it.index, source.bg(it.mgdl), it.kind) }.values.map { same ->
             val first = same.first()
             val names = same.take(2).map { rh.gs(curveName(it.curve)) }
             val name = if (names.size > 1) rh.gs(UiStrings.chip_details_two_names, names[0], names[1]) else names[0]
             PredictionMarker(
-                point = ChartPoint(x(first.index), y(first.mgdl)),
+                point = ChartPoint(first.index?.let { x(it) } ?: 1f, y(first.mgdl)),
                 value = source.bg(first.mgdl),
                 kind = first.kind,
                 curve = first.curve,
                 second = same.getOrNull(1)?.curve,
+                offLine = first.index == null,
                 name = rh.gs(
                     when (first.kind) {
                         MarkerKind.EVENTUAL           -> UiStrings.chip_details_mark_eventual
@@ -604,8 +722,7 @@ class TbrDetailsBuilder(
             xTicks = source.timeTicks(now, now + (length - 1) * T.mins(5).msecs(), now, 1),
             yTicks = source.valueTicks(ticks, range.start, range.endInclusive) { df.to0Decimal(it) },
             target = source.bg(target),
-            targetInfo = if (minBg != null && maxBg != null) rh.gs(UiStrings.chip_details_target_info, source.bg(target), source.bg(minBg), source.bg(maxBg))
-            else rh.gs(UiStrings.chip_details_target_line, source.bg(target)),
+            targetInfo = targetInfo(target, minBg, maxBg),
             lowest = d?.minPredBG?.let { source.bg(it) }.orEmpty(),
             eventual = rt.eventualBG?.let { source.bg(it) }.orEmpty(),
             naive = naive,
@@ -613,6 +730,22 @@ class TbrDetailsBuilder(
             low = low?.let { source.bg(it) }.orEmpty(),
             lowSource = d?.let { lowSource(it) }
         )
+    }
+
+    /**
+     * The popup of the target. It is the middle of min BG and max BG (each rounded to whole mg/dL, so up to 1 off),
+     * unless the lowest target (80 mg/dL) held it up, or the loop moved it on its own (e.g. for a high BG).
+     */
+    internal fun targetInfo(target: Double, minBg: Double?, maxBg: Double?): String {
+        val rh = source.rh
+        if (minBg == null || maxBg == null) return rh.gs(UiStrings.chip_details_target_line, source.bg(target))
+        val middle = (minBg + maxBg) / 2
+        val text = when {
+            abs(target - middle) <= 1.0                                                       -> UiStrings.chip_details_target_info
+            target <= TargetDetailsBuilder.FLOOR_MGDL && middle < TargetDetailsBuilder.FLOOR_MGDL -> UiStrings.chip_details_target_info_floor
+            else                                                                              -> UiStrings.chip_details_target_info_other
+        }
+        return rh.gs(text, source.bg(target), source.bg(minBg), source.bg(maxBg))
     }
 
     /** The short name of a prediction line, e.g. "COB". */
@@ -624,7 +757,7 @@ class TbrDetailsBuilder(
     }
 
     /** The basal of the overview graph, the last 3 h up to the loop run [now], and the new temp when one was set. */
-    private fun basalChart(graph: BasalGraphData?, profileRate: Double, rate: Double?, duration: Int?, noSmb: Double?, now: Long): BasalChart? {
+    private fun basalChart(graph: BasalGraphData?, profileRate: Double, rate: Double?, duration: Int?, noSmb: Double?, noSmbApprox: Boolean, now: Long): BasalChart? {
         if (graph == null) return null
         val newTemp = rate?.takeIf { duration != null && duration > 0 }
         val start = now - T.hours(3).msecs()
@@ -653,7 +786,7 @@ class TbrDetailsBuilder(
             newTempRate = newTemp?.let { source.rateUnits(it) }.orEmpty(),
             newTempDuration = if (newTemp != null && duration != null) source.rh.gs(CoreUiStrings.format_mins, duration) else "",
             noSmbY = noSmb?.let { fraction(it, 0.0, range.endInclusive) },
-            noSmbRate = noSmb?.let { df.to2Decimal(it) }.orEmpty(),
+            noSmbRate = noSmb?.let { approxText(df.to2Decimal(it), noSmbApprox) }.orEmpty(),
             xTicks = source.timeTicks(start, end, now, 1),
             yTicks = source.valueTicks(ticks, 0.0, range.endInclusive) { df.to1Decimal(it) }
         )
@@ -698,9 +831,11 @@ internal fun smbState(d: RtDetails?): SmbState = when {
 }
 
 /** The SMB state box: title, reason and tone. The same in the SMB and the temp basal dialog. */
-internal fun smbStateBox(rh: TextResolver, d: RtDetails?): StateBoxState {
+internal fun smbStateBox(rh: TextResolver, d: RtDetails?, given: String? = null): StateBoxState {
     val state = smbState(d)
-    val title = rh.gs(
+    // "Given" only when an SMB really went out: "allowed" alone is not green, it is not a dose
+    val gave = state == SmbState.ALLOWED && given != null
+    val title = if (gave) rh.gs(UiStrings.chip_details_smb_given_title, given) else rh.gs(
         when (state) {
             SmbState.ALLOWED     -> UiStrings.chip_details_smb_allowed
             SmbState.BLOCKED     -> UiStrings.chip_details_smb_blocked
@@ -721,10 +856,10 @@ internal fun smbStateBox(rh: TextResolver, d: RtDetails?): StateBoxState {
             }
         )
     }
-    val tone = when (state) {
-        SmbState.ALLOWED -> StateTone.GOOD
-        SmbState.BLOCKED -> StateTone.BAD
-        else             -> StateTone.NEUTRAL
+    val tone = when {
+        gave                       -> StateTone.GOOD
+        state == SmbState.BLOCKED  -> StateTone.BAD
+        else                       -> StateTone.NEUTRAL
     }
     return StateBoxState(title, reason, tone)
 }

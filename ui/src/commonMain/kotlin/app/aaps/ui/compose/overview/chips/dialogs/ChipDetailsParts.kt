@@ -226,6 +226,13 @@ internal data class TrackSegment(
 )
 
 /**
+ * The colour of a limit line or value (max basal, max SMB, max IOB, the lowest target): neutral, because a limit
+ * is not a danger. Red stays for what stops insulin (the low limit, a zero temp for low BG, SMB blocked).
+ */
+@Composable
+internal fun limitColor(): Color = MaterialTheme.colorScheme.onSurfaceVariant
+
+/**
  * The frame every chip detail dialog shares: the look of `SmbInfoDialog`, the top text lines, a divider
  * and then [content]. With no [content] only the lines are shown.
  */
@@ -503,7 +510,7 @@ internal fun StackedBarRows(limitFraction: Float?, limitColor: Color, hasShare: 
 }
 
 /** How a legend swatch is drawn. */
-internal enum class SwatchStyle { BOX, LIGHT_BOX, DASHED_BOX, STRIPED, DOT, LINE, DASHED_LINE, DOTTED_LINE, RING, DIAMOND, CROSS }
+internal enum class SwatchStyle { BOX, LIGHT_BOX, DASHED_BOX, STRIPED, DOT, LINE, DASHED_LINE, DOTTED_LINE, RING, DIAMOND, TRIANGLE }
 
 /**
  * One legend entry: a small swatch in [color] and [text]. With [onClick] it is a button that explains
@@ -540,10 +547,10 @@ internal fun LegendItem(
                     drawRect(color.copy(alpha = color.alpha * CUT_FILL_ALPHA))
                     clipRect { drawStripes(color) }
                 }
-                SwatchStyle.CROSS       -> {
-                    drawLine(color, Offset(1.dp.toPx(), 1.dp.toPx()), Offset(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
-                    drawLine(color, Offset(1.dp.toPx(), size.height - 1.dp.toPx()), Offset(size.width - 1.dp.toPx(), 1.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
-                }
+                SwatchStyle.TRIANGLE    -> drawPath(
+                    Path().apply { moveTo(0f, 1.dp.toPx()); lineTo(size.width, 1.dp.toPx()); lineTo(size.width / 2, size.height - 1.dp.toPx()); close() },
+                    color
+                )
                 SwatchStyle.DASHED_BOX  -> {
                     drawRect(color.copy(alpha = color.alpha * CUT_FILL_ALPHA))
                     drawRect(
@@ -691,7 +698,7 @@ internal fun RowScope.EquationTerm(
     onClickLabel: String? = null
 ) {
     val foreground = color ?: MaterialTheme.colorScheme.onSurface
-    val underline = if (limit) MaterialTheme.colorScheme.error else foreground.copy(alpha = UNDERLINE_ALPHA)
+    val underline = if (limit) limitColor() else foreground.copy(alpha = UNDERLINE_ALPHA)
     Column(
         modifier = if (onClick != null) Modifier
             .clip(RoundedCornerShape(AapsSpacing.small))

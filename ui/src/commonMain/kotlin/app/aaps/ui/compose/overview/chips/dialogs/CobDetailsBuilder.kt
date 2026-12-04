@@ -81,19 +81,22 @@ class CobDetailsBuilder(
             else {
                 if (stale) add(DialogLine(rh.gs(UiStrings.chip_details_absorption_at, source.dateUtil.timeString(last.time), df.to0Decimal(rateNow))))
                 else add(DialogLine(rh.gs(UiStrings.chip_details_absorption_now, df.to0Decimal(rateNow))))
-                // The lowest absorption the calculation uses, as a BG rise per 5 min
-                val minImpact = rh.gs(CoreUiStrings.value_with_unit, source.deviation(last.usedMinCarbsImpact), rh.gs(UiStrings.chip_details_per_5_min, source.bgUnit))
-                // A tap shows the lowest absorption it gives: setting × 12 × IC ÷ ISF in g/h
-                val info = ic?.takeIf { last.sens > 0.0 }?.let {
-                    rh.gs(
-                        UiStrings.chip_details_min_carb_impact_info,
-                        source.deviation(last.usedMinCarbsImpact),
-                        df.to1Decimal(it),
-                        source.bg(last.sens),
-                        df.to0Decimal(last.usedMinCarbsImpact * 12 * it / last.sens)
-                    )
-                }.orEmpty()
-                add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_min_carb_impact), minImpact), info = info))
+                // The lowest absorption the calculation uses, as a BG rise per 5 min. It is stored only while
+                // carbs were absorbing (COB before > 0): 0 is "not used", not the setting.
+                if (last.usedMinCarbsImpact > 0.0) {
+                    val minImpact = rh.gs(CoreUiStrings.value_with_unit, source.deviation(last.usedMinCarbsImpact), rh.gs(UiStrings.chip_details_per_5_min, source.bgUnit))
+                    // A tap shows the lowest absorption it gives: setting × 12 × IC ÷ ISF in g/h
+                    val info = ic?.takeIf { last.sens > 0.0 }?.let {
+                        rh.gs(
+                            UiStrings.chip_details_min_carb_impact_info,
+                            source.deviation(last.usedMinCarbsImpact),
+                            df.to1Decimal(it),
+                            source.bg(last.sens),
+                            df.to0Decimal(last.usedMinCarbsImpact * 12 * it / last.sens)
+                        )
+                    }.orEmpty()
+                    add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_min_carb_impact), minImpact), info = info))
+                }
             }
             if (source.isClient) add(DialogLine(rh.gs(UiStrings.chip_details_client_cob)))
         }
@@ -114,7 +117,7 @@ class CobDetailsBuilder(
         // Left scale: carb absorption in g/h, from the same 0 height up to the top
         val rates = points.map { it.this5MinAbsorption * 12 }
         // The lowest absorption the calculation uses, in g/h: min carb impact × 12 × IC ÷ ISF
-        val minRate = if (last.sens > 0.0) minImpact * 12 * ic / last.sens else null
+        val minRate = if (last.sens > 0.0 && minImpact > 0.0) minImpact * 12 * ic / last.sens else null
         val (absRange, absTicks) = niceRange(0.0, maxOf(rates.max(), minRate ?: 0.0).coerceAtLeast(1.0), 3)
         val (cobRange, cobTicks) = niceRange(0.0, points.maxOf { it.cob }.coerceAtLeast(1.0), 2)
         fun absY(rate: Double) = zeroY + (1f - zeroY) * fraction(rate, 0.0, absRange.endInclusive)

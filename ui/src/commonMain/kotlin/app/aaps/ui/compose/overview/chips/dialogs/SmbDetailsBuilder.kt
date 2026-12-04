@@ -58,7 +58,10 @@ class SmbDetailsBuilder(
         }
         // The guard is checked only when the settings allowed SMB in this run; otherwise it is shown as not checked
         val guard = d?.minGuardBG?.let { g ->
-            d.threshold?.let { th -> SmbGuard(source.bg(g), source.bg(th), allowed = g >= th, checked = d.smbEnabled == true) }
+            d.threshold?.let { th ->
+                val (guardText, lowText) = source.bgPair(g, th)
+                SmbGuard(guardText, lowText, allowed = g >= th, checked = d.smbEnabled == true)
+            }
         }
         val needed = rt?.let { tbrDetailsBuilder.needed(it) }
         val chain = if (rt != null && needed != null) chain(rt, d, run.oapsProfile?.current_basal) else null
@@ -69,19 +72,24 @@ class SmbDetailsBuilder(
             // The insulin needed before the max IOB limit, from the end of IOB
             val need = (d.insulinReqUncapped ?: rt.insulinReq)?.takeIf { it > 0.0 }
             val base = max(iob, 0.0)
-            val top = maxOf(maxIob, base + smb, base + (need ?: 0.0)) * BAR_HEADROOM
+            // Max IOB lets the insulin needed go up to max IOB − IOB: a negative IOB gives that much more room
+            val roomEnd = base + (maxIob - iob)
+            val top = maxOf(roomEnd, base + smb, base + (need ?: 0.0)) * BAR_HEADROOM
             SmbIobRoom(
                 iobEnd = fraction(base, 0.0, top),
                 smbEnd = fraction(base + smb, 0.0, top),
                 neededEnd = need?.let { fraction(base + it, 0.0, top) },
                 maxIob = fraction(maxIob, 0.0, top),
+                roomEnd = fraction(roomEnd, 0.0, top),
+                negativeRoom = if (iob < 0.0) rh.gs(UiStrings.chip_details_negative_iob_room, source.insulinUnits(-iob)) else "",
                 room = rh.gs(UiStrings.chip_details_room, source.insulinUnits(maxIob - iob)),
                 description = rh.gs(UiStrings.a11y_smb_iob_room, source.insulinUnits(iob), source.insulinUnits(smb), source.insulinUnits(maxIob)),
                 iob = rh.gs(UiStrings.chip_details_iob_part, source.insulinUnits(iob)),
                 smb = if (given != null) rh.gs(UiStrings.chip_details_smb_part, source.insulinUnits(given)) else "",
                 needed = need?.let { rh.gs(UiStrings.chip_details_needed_part, source.insulinUnits(it)) }.orEmpty(),
                 max = rh.gs(UiStrings.chip_details_max, source.insulinUnits(maxIob)),
-                cut = need != null && base + need > maxIob
+                // What the algorithm did: insulinReq > max IOB − IOB
+                cut = need != null && d.maxIobLimited == true
             )
         } else null
         val tempRate = run?.tempRate
@@ -92,7 +100,7 @@ class SmbDetailsBuilder(
         return SmbDetailsUiState(
             lines = lines,
             wait = wait(d, run?.time),
-            state = smbStateBox(rh, d),
+            state = smbStateBox(rh, d, given?.takeIf { it > 0.0 }?.let { source.insulinUnits(it) }),
             prediction = rt?.let { tbrDetailsBuilder.prediction(it, run.time) },
             guard = guard,
             guardBar = d?.let { guardBar(it) },
@@ -132,7 +140,8 @@ class SmbDetailsBuilder(
             maxSmb = maxBolus?.let { df.to2Decimal(it) }.orEmpty(),
             limited = if (ran && limited != null) df.to2Decimal(limited) else "",
             cut = ran && maxBolus != null && half > maxBolus,
-            steps = if (smb != null && step != null) (smb / step).roundToInt().toString() else "",
+            // Only when an SMB was worked out: with needed ≤ 0 the stored micro bolus is negative
+            steps = if (ran && smb != null && step != null) (smb / step).roundToInt().toString() else "",
             step = step?.let { df.to2Decimal(it) }.orEmpty(),
             smb = if (ran && smb != null) df.to2Decimal(smb) else "",
             minutes = d?.smbMinutes?.toString().orEmpty(),

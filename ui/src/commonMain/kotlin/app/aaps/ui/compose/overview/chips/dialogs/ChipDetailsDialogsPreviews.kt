@@ -270,7 +270,7 @@ internal object ChipDetailsSamples {
         lines = listOf(DialogLine("Profile basal: 0.60 U/h"), DialogLine("Basal in algorithm: 0.89 U/h"), DialogLine("Temp basal: 2.0 U/h · 30 min", emphasis = LineEmphasis.VALUE)),
         profileBasal = BarValue("0.60", 0.24f),
         algorithmBasal = BarValue("0.89", 0.36f),
-        smbLine = "SMB: SMB off",
+        smbLine = "SMB off",
         noSmb = TbrOption(BarValue("2.0", 0.8f), active = true, info = listOf("Basal + 2 × needed, up to max basal.")),
         withSmb = TbrOption(info = listOf("SMB off")),
         state = StateBoxState("High temp", "More insulin is needed.", StateTone.ACTIVE),
@@ -280,16 +280,16 @@ internal object ChipDetailsSamples {
         prediction = prediction,
         needed = TbrNeeded(lowest = "9.6", target = "4.8", isf = "5.6", insulinReq = "0.86", insulinReqText = "0.86 U"),
         rate = TbrRate(basal = "0.89", insulinReq = "0.86", rate = "2.61", cappedAt = "2.0", twiceNeeded = "1.72", basalFraction = 0.36f, rateFraction = 0.96f),
-        guard = TbrGuard(guardBg = "6.4", low = "3.5"),
+        guard = TbrGuard(guardBg = "6.4", low = "3.5", result = "No stop for low BG"),
         basal = basal(newTemp = 2.0, noSmb = null)
     )
 
     /** SMB path: the SMB is given and the loop sets a zero temp. */
     val tbrSmb = tbrHighTemp.copy(
         lines = listOf(DialogLine("Profile basal: 0.60 U/h"), DialogLine("Basal in algorithm: 0.89 U/h"), DialogLine("Temp basal: 0.00 U/h · 30 min", emphasis = LineEmphasis.VALUE)),
-        smbLine = "SMB: SMB allowed · given 0.30 U",
+        smbLine = "SMB given: 0.30 U",
         smbTone = StateTone.GOOD,
-        noSmb = TbrOption(BarValue("2.0", 0.8f), info = listOf("Basal + 2 × needed, up to max basal.")),
+        noSmb = TbrOption(BarValue("≈ 2.0", 0.8f), info = listOf("Basal + 2 × needed, up to max basal.")),
         withSmb = TbrOption(BarValue("0.00", 0f), active = true, info = listOf("With SMB: SMB 0.30 U is given anyway.")),
         state = StateBoxState("Zero temp", "With the SMB, basal is held back.", StateTone.ACTIVE),
         withSmbNote = "",
@@ -306,7 +306,7 @@ internal object ChipDetailsSamples {
         lines = listOf(DialogLine("Profile basal: 0.60 U/h"), DialogLine("Temp basal: 0.00 U/h", emphasis = LineEmphasis.VALUE)),
         noSmb = TbrOption(BarValue("0.00", 0f), active = true),
         state = StateBoxState("Zero temp", "BG or the guard is below the low limit.", StateTone.BAD),
-        guard = TbrGuard(guardBg = "3.6", low = "3.9", allowed = false),
+        guard = TbrGuard(guardBg = "3.6", low = "3.9", allowed = false, result = "zero temp"),
         needed = null,
         rate = null,
         noSmbNote = "BG or the guard is below the low limit.",

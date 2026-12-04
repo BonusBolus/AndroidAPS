@@ -102,7 +102,7 @@ fun TargetDetailsDialog(state: TargetDetailsUiState, onDismiss: () -> Unit) {
 @Composable
 private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
     val target = AapsTheme.elementColors.tempTarget
-    val floor = MaterialTheme.colorScheme.error
+    val floor = limitColor()
     val track = MaterialTheme.colorScheme.outlineVariant
     val surface = MaterialTheme.colorScheme.surfaceContainerHigh
     val floorLabel = stringResource(UiStrings.chip_details_min, adjustment.floorTarget)

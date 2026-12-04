@@ -117,6 +117,16 @@ class ChipDetailsSource(
     /** A BG (or ISF) in mg/dL as a plain number in the user's unit: 1 decimal in mmol/L, none in mg/dL. */
     fun bg(mgdl: Double): String = if (isMmol) decimalFormatter.to1Decimal(bgValue(mgdl)) else decimalFormatter.to0Decimal(mgdl)
 
+    /**
+     * Two BGs that are compared, e.g. the guard and the low limit. When they differ but look the same when
+     * rounded (70 and 70.5), both get one more decimal, so the shown numbers do not contradict the result.
+     */
+    fun bgPair(a: Double, b: Double): Pair<String, String> {
+        if (a == b || bg(a) != bg(b)) return bg(a) to bg(b)
+        fun fine(mgdl: Double) = if (isMmol) decimalFormatter.to2Decimal(bgValue(mgdl)) else decimalFormatter.to1Decimal(mgdl)
+        return fine(a) to fine(b)
+    }
+
     /** A deviation per 5 min in mg/dL in the user's unit, rounded the way it is shown. */
     fun deviationRounded(mgdl: Double): Double = if (isMmol) round(bgValue(mgdl), 2) else round(mgdl, 1)
 

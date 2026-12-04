@@ -92,7 +92,7 @@ class ChipDetailsDialogsTest {
     @Test
     fun `temp basal dialog shows two steps on the high temp path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp, onDismiss = {}) }
-        assertShown("max 2.0 U/h", "Pred ↓", "0.86", "Basal 0.89", "2 × needed 1.72", "Not given", "No SMB", "With SMB")
+        assertShown("max 2.0 U/h", "Pred ↓", "0.86", "Basal 0.89", "2 × needed 1.72", "Not given", "Without SMB", "With SMB")
         // The sum of the rate opens on a tap on "Rate"
         compose.onNodeWithText("Rate").performScrollTo().performClick()
         assertShown("2.61", "Max")
@@ -104,7 +104,7 @@ class ChipDetailsDialogsTest {
     @Test
     fun `temp basal dialog shows the low temp step on the smb path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
-        assertShown("No SMB", "With SMB", "Naive 1.6", "IOB ↓ 3.2", "avg 2.4", "30 min", "With an SMB, the loop holds basal back.")
+        assertShown("Without SMB", "With SMB", "Naive 1.6", "IOB ↓ 3.2", "avg 2.4", "30 min", "The SMB gives insulin now, so the loop holds basal back for a while.")
         // The option bar explains itself on a tap on "With SMB"; the bar label comes before the section title
         compose.onAllNodesWithText("With SMB").onFirst().performScrollTo().performClick()
         assertShown("With SMB: SMB 0.30 U is given anyway.")
@@ -179,6 +179,6 @@ class ChipDetailsDialogsTest {
     @Test
     fun `temp basal dialog shows the smb line and the state box`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp, onDismiss = {}) }
-        assertShown("SMB: SMB off", "High temp", "More insulin is needed.")
+        assertShown("SMB off", "High temp", "More insulin is needed.")
     }
 }
