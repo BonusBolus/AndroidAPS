@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -75,6 +77,9 @@ private val EDGE_PADDING_END = 14.dp
 /** A tap this near to a tap target opens it. */
 private val TAP_RADIUS = 20.dp
 
+/** A tap lists every tappable part within this distance (see `onTapAll`). */
+private val TAP_LIST_RADIUS = 24.dp
+
 /**
  * Where the tappable parts of a chart were drawn, in the canvas of the chart. Filled while drawing, read
  * by the tap handler. The same canvas as the tap, because the tap handler is the last modifier.
@@ -88,9 +93,12 @@ internal class ChartTapTargets {
 @Immutable
 internal data class ChartSeries(val points: List<ChartPoint>, val line: LineCartesianLayer.Line)
 
-/** A shade between two heights (fractions), drawn under the series, as the in-range shade of the BG graph. */
+/**
+ * A shade between two heights (fractions), drawn under the series, as the in-range shade of the BG graph.
+ * [striped] draws diagonal stripes in [color] instead of a fill (the strip under the floor of a chart).
+ */
 @Immutable
-internal data class ChartShade(val from: Float, val to: Float, val color: Color)
+internal data class ChartShade(val from: Float, val to: Float, val color: Color, val striped: Boolean = false)
 
 /**
  * A horizontal line at a height (fraction), under the series. A [label] is drawn at the right end of the
@@ -104,7 +112,7 @@ internal data class ChartHLine(val y: Float, val color: Color, val dashed: Boole
  * [label] a short text at its top. With [tapId] a tap on the label calls the chart's `onTap`.
  */
 @Immutable
-internal data class ChartVLine(val x: Float, val color: Color, val number: String = "", val label: String = "", val tapId: Int? = null)
+internal data class ChartVLine(val x: Float, val color: Color, val number: String = "", val label: String = "", val tapId: Int? = null, val dotted: Boolean = false)
 
 /** How a marked point is drawn. */
 internal enum class MarkStyle { DOT, RING, DIAMOND, TRIANGLE }
@@ -155,7 +163,8 @@ internal fun DetailsChart(
     endTicks: List<ScaleTick> = emptyList(),
     startLabelColor: Color = Color.Unspecified,
     endLabelColor: Color = Color.Unspecified,
-    onTap: ((Int) -> Unit)? = null
+    onTap: ((Int) -> Unit)? = null,
+    onTapAll: ((List<Int>) -> Unit)? = null
 ) {
     // Vico needs at least one point per series
     val drawn = series.filter { it.points.isNotEmpty() }
@@ -248,7 +257,18 @@ internal fun DetailsChart(
                 .height(height)
                 .semantics { contentDescription = description }
                 .then(
-                    if (onTap == null) Modifier
+                    if (onTapAll != null) Modifier.pointerInput(onTapAll) {
+                        // All parts near the tap, nearest first: marks that sit on top of each other
+                        detectTapGestures { tap ->
+                            targets.items
+                                .filter { (at, _) -> (at - tap).getDistance() <= TAP_LIST_RADIUS.toPx() }
+                                .sortedBy { (at, _) -> (at - tap).getDistance() }
+                                .map { it.second }.distinct()
+                                .takeIf { it.isNotEmpty() }
+                                ?.let { onTapAll(it) }
+                        }
+                    }
+                    else if (onTap == null) Modifier
                     else Modifier.pointerInput(onTap) {
                         detectTapGestures { tap ->
                             targets.items
@@ -331,7 +351,18 @@ private data class DetailsDecoration(
                 shades.forEach { shade ->
                     val top = canvasY(maxOf(shade.from, shade.to))
                     val bottom = canvasY(minOf(shade.from, shade.to))
-                    if (bottom > top) drawRect(shade.color, Offset(layerBounds.left, top), Size(layerBounds.width, bottom - top))
+                    if (bottom > top) {
+                        if (!shade.striped) drawRect(shade.color, Offset(layerBounds.left, top), Size(layerBounds.width, bottom - top))
+                        else clipRect(layerBounds.left, top, layerBounds.right, bottom) {
+                            // Diagonal stripes, as the striped bars
+                            val gap = 6.dp.pixels
+                            var x = layerBounds.left - (bottom - top)
+                            while (x < layerBounds.right) {
+                                drawLine(shade.color, Offset(x, bottom), Offset(x + (bottom - top), top), 1.dp.pixels)
+                                x += gap
+                            }
+                        }
+                    }
                 }
                 hLines.forEach { line ->
                     val y = canvasY(line.y)
@@ -348,9 +379,17 @@ private data class DetailsDecoration(
             with(mutableDrawScope) {
                 vLines.forEach { line ->
                     val x = canvasX(line.x)
-                    drawLine(line.color, Offset(x, layerBounds.top), Offset(x, layerBounds.bottom), 1.dp.pixels, StrokeCap.Round, dash)
-                    // A numbered line gets a badge at its top, as the numbered rows above the chart
-                    if (line.number.isNotEmpty()) drawCircle(line.color, BADGE_RADIUS.pixels, Offset(x, layerBounds.top + BADGE_RADIUS.pixels))
+                    val effect = if (line.dotted) PathEffect.dashPathEffect(floatArrayOf(1.dp.pixels, 3.dp.pixels)) else dash
+                    drawLine(line.color, Offset(x, layerBounds.top), Offset(x, layerBounds.bottom), if (line.dotted) 1.5.dp.pixels else 1.dp.pixels, StrokeCap.Round, effect)
+                    // A numbered line gets a badge at its top, as the numbered rows above the chart. A longer
+                    // number ("1–3", lines that would touch) makes the badge a pill.
+                    if (line.number.isNotEmpty()) {
+                        val r = BADGE_RADIUS.pixels
+                        val half = maxOf(r, text.getWidth(context, line.number) / 2 + r / 2)
+                        val left = (x - half).coerceIn(layerBounds.left, (layerBounds.right - 2 * half).coerceAtLeast(layerBounds.left))
+                        drawRoundRect(line.color, Offset(left, layerBounds.top), Size(2 * half, 2 * r), CornerRadius(r))
+                        line.tapId?.let { targets.items.add(Offset(left + half, layerBounds.top + r) to it) }
+                    }
                 }
                 marks.forEach { mark ->
                     val at = Offset(canvasX(mark.point.x), canvasY(mark.point.y))
@@ -393,7 +432,10 @@ private data class DetailsDecoration(
                 }
             }
             vLines.filter { it.number.isNotEmpty() }.forEach { line ->
-                text.draw(context, line.number, canvasX(line.x), layerBounds.top + BADGE_RADIUS.pixels)
+                val r = BADGE_RADIUS.pixels
+                val half = maxOf(r, text.getWidth(context, line.number) / 2 + r / 2)
+                val center = canvasX(line.x).coerceIn(layerBounds.left + half, (layerBounds.right - half).coerceAtLeast(layerBounds.left + half))
+                text.draw(context, line.number, center, layerBounds.top + r)
             }
             // A short label at the top of a line, right of it
             vLines.filter { it.label.isNotEmpty() }.forEach { line ->

@@ -38,9 +38,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.aaps.ui.compose.overview.graphs.createPredictionLine
 
-/** Alpha of the shade for the 7-day average bars and the autosens line of the 24 h chart. */
-private const val SHADE_ALPHA = 0.6f
-
 /** Alpha of the autosens min..max band in the 24 h chart. */
 private const val BAND_ALPHA = 0.12f
 
@@ -269,7 +266,7 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                     PeriodRow(calc.period24h, stringResource(UiStrings.chip_details_median_24h), stringResource(UiStrings.chip_details_24h), isfLabel) { showMaxBasal = true }
                     val limits = calc.limits
                     if (limits != null) LimitsBar(limits, calc.approx)
-                    else EquationRow {
+                    else EquationRow(dense = true) {
                         EquationOp(Op.MIN_OPEN)
                         EquationTerm(calc.period8h.ratio, stringResource(UiStrings.chip_details_8h), autosens)
                         EquationOp(Op.COMMA)
@@ -378,7 +375,7 @@ private fun TddPart(tdd: AutosensTdd) {
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
         SectionHeader(stringResource(CoreUiStrings.insulin_label), insulin, value = stringResource(UiStrings.chip_details_ratio, tdd.insulinRatio))
         BarRow(last24h, tdd.insulinLast24h, insulin)
-        BarRow(avg7d, tdd.insulin7dAvg, insulin.copy(alpha = SHADE_ALPHA))
+        BarRow(avg7d, tdd.insulin7dAvg, insulin)
     }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
         SectionHeader(
@@ -387,7 +384,7 @@ private fun TddPart(tdd: AutosensTdd) {
             value = if (tdd.carbsRatio.isEmpty()) "" else stringResource(UiStrings.chip_details_ratio, tdd.carbsRatio)
         )
         BarRow(last24h, tdd.carbsLast24h, carbs)
-        BarRow(avg7d, tdd.carbs7dAvg, carbs.copy(alpha = SHADE_ALPHA))
+        BarRow(avg7d, tdd.carbs7dAvg, carbs)
     }
     EquationBox {
         EquationRow {
@@ -468,7 +465,8 @@ private fun DeviationChart(state: AutosensCalc) {
         SectionHeader(
             stringResource(UiStrings.chip_details_deviations),
             MaterialTheme.colorScheme.onSurfaceVariant,
-            unit = stringResource(UiStrings.chip_details_per_5_min, state.bgUnit)
+            unit = stringResource(UiStrings.chip_details_per_5_min, state.bgUnit),
+            info = stringResource(UiStrings.chip_details_deviations_info)
         )
         if (dots && strips.xTicks.isNotEmpty()) DeviationDots(strips, description)
         else listOf(

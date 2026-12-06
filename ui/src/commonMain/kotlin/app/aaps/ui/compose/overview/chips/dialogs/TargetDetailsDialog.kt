@@ -11,10 +11,12 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
+import app.aaps.core.data.model.TT
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
+import app.aaps.core.ui.compose.ttReasonColor
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import app.aaps.core.interfaces.overview.graph.SeriesType
@@ -40,9 +42,15 @@ data class TargetDetailsUiState(
     val lines: List<DialogLine>,
     /**
      * How the algorithm changed the target. Null when it did not (no autosens target change, or a temp
-     * target is set): then only [lines] are shown.
+     * target is set): then the sum is not shown.
      */
-    val adjustment: TargetAdjustment? = null
+    val adjustment: TargetAdjustment? = null,
+    /** The temp target running now, e.g. "Temp target active: Eating soon". Null when none runs. */
+    val tempTarget: StateBoxState? = null,
+    /** Why the running temp target was set: the colour of its box. */
+    val tempTargetReason: TT.Reason? = null,
+    /** Targets of the last 24 h. Null when there is no history. */
+    val history: TargetHistory? = null
 )
 
 /** A target that autosens moved: `( profile − fixed ) ÷ ratio + fixed = target`. */
@@ -68,8 +76,6 @@ data class TargetAdjustment(
     val fixed: String,
     /** The autosens ratio the algorithm used, plain number, e.g. "1.49". */
     val ratio: String,
-    /** Profile target and target in the algorithm over the last 24 h. Null when there is no history. */
-    val history: TargetHistory? = null,
     /** True when rounding or the lowest possible target makes the shown numbers not give the target exactly: "≈". */
     val approx: Boolean = false
 )
@@ -79,23 +85,48 @@ data class TargetAdjustment(
 data class TargetHistory(
     val profile: List<List<ChartPoint>>,
     val algorithm: List<List<ChartPoint>>,
+    /** The times a temp target ran: one line each, in the colour of its reason. */
+    val tempTargets: List<TempTargetPart> = emptyList(),
     /** Height of the lowest possible target, 0..1. Null when it is outside the range of the chart. */
     val floorY: Float?,
     /** Time labels, e.g. "−24h", "−12h", "now". */
     val xTicks: List<ScaleTick>,
     /** BG labels, e.g. "4", "5", "6". */
-    val yTicks: List<ScaleTick>
+    val yTicks: List<ScaleTick>,
+    /** The BG unit, "mmol/L" or "mg/dL". */
+    val bgUnit: String = "",
+    /** The last profile target, plain number, e.g. "5.6". */
+    val profileTarget: String = "",
+    /** The last target in the algorithm (a temp target when one runs), plain number, e.g. "4.8". */
+    val currentTarget: String = "",
+    /** Lowest possible target, plain number, e.g. "4.4". */
+    val floorTarget: String = "",
+    /** The reason of the temp target at the end of the chart (now), for the colour of the last value. Null when none. */
+    val currentReason: TT.Reason? = null
 )
+
+/** The target of a temp target over the time it ran, and why it was set (for its colour). */
+@Immutable
+data class TempTargetPart(val points: List<ChartPoint>, val reason: TT.Reason)
 
 /** Target dialog: how autosens moved the target (long press on the target chip). */
 @Composable
 fun TargetDetailsDialog(state: TargetDetailsUiState, onDismiss: () -> Unit) {
     val adjustment = state.adjustment
+    val history = state.history
+    val hasContent = adjustment != null || state.tempTarget != null || history != null
     ChipDetailsDialog(
         title = stringResource(CoreUiStrings.target_label),
         lines = state.lines,
         onDismiss = onDismiss,
-        content = if (adjustment == null) null else ({ TargetAdjustmentContent(adjustment) })
+        content = if (!hasContent) null else ({
+            state.tempTarget?.let { StateBox(it, color = state.tempTargetReason.ttReasonColor(AapsTheme.generalColors)) }
+            adjustment?.let { TargetAdjustmentContent(it) }
+            history?.let {
+                if (adjustment != null || state.tempTarget != null) HorizontalDivider()
+                TargetHistoryChart(it)
+            }
+        })
     )
 }
 
@@ -147,29 +178,44 @@ private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
             EquationTerm(adjustment.algorithmTarget, stringResource(CoreUiStrings.target_label), target, result = true)
         }
     }
-    adjustment.history?.let { history ->
-        HorizontalDivider()
-        Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-            SectionHeader(stringResource(UiStrings.chip_details_last_24h), target, unit = adjustment.bgUnit)
-            // The algorithm target dashed, as the overview's algorithm target series; the target before it thin and solid
-            val colors = rememberSeriesColors()
-            val algorithmColor = colors.colorFor(SeriesType.ALGO_TARGET)
-            val beforeColor = target.copy(alpha = PROFILE_ALPHA)
-            val beforeLine = remember(beforeColor) { LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(beforeColor)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.dp)) }
-            DetailsChart(
-                series = history.profile.map { ChartSeries(it, beforeLine) } +
-                    history.algorithm.map { ChartSeries(it, createSeriesLine(SeriesType.ALGO_TARGET, colors)) },
-                xTicks = history.xTicks,
-                yTicks = history.yTicks,
-                description = stringResource(UiStrings.a11y_target_history, adjustment.profileTarget, adjustment.algorithmTarget, adjustment.floorTarget),
-                hLines = listOfNotNull(history.floorY?.let { ChartHLine(it, floor) }),
-                marks = listOfNotNull(history.algorithm.lastOrNull()?.lastOrNull()?.let { ChartMark(it, algorithmColor, text = adjustment.algorithmTarget, below = true) })
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
-                LegendItem(stringResource(UiStrings.chip_details_profile_target), beforeColor, SwatchStyle.LINE)
-                LegendItem(stringResource(UiStrings.chip_details_algorithm_target), algorithmColor, SwatchStyle.DASHED_LINE)
-                if (history.floorY != null) LegendItem(floorLabel, floor, SwatchStyle.DASHED_LINE)
-            }
+
+}
+
+/** Profile target, target in the algorithm and the temp targets of the last 24 h. */
+@Composable
+private fun TargetHistoryChart(history: TargetHistory) {
+    val target = AapsTheme.elementColors.tempTarget
+    val floor = limitColor()
+    val floorLabel = stringResource(UiStrings.chip_details_min, history.floorTarget)
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+        SectionHeader(stringResource(UiStrings.chip_details_last_24h), target, unit = history.bgUnit)
+        // The algorithm target dashed, as the overview's algorithm target series; the target before it thin and solid
+        val colors = rememberSeriesColors()
+        val algorithmColor = colors.colorFor(SeriesType.ALGO_TARGET)
+        val beforeColor = target.copy(alpha = PROFILE_ALPHA)
+        val beforeLine = remember(beforeColor) { LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(beforeColor)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.dp)) }
+        val generalColors = AapsTheme.generalColors
+        // The value of now: in the colour of the temp target when one runs
+        val lastPoint = if (history.currentReason != null) history.tempTargets.lastOrNull()?.points?.lastOrNull() else history.algorithm.lastOrNull()?.lastOrNull()
+        val lastColor = history.currentReason?.ttReasonColor(generalColors) ?: algorithmColor
+        val tempTargetLines = history.tempTargets.map { part ->
+            val color = part.reason.ttReasonColor(generalColors)
+            ChartSeries(part.points, LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(color)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 2.dp)))
+        }
+        DetailsChart(
+            series = history.profile.map { ChartSeries(it, beforeLine) } +
+                history.algorithm.map { ChartSeries(it, createSeriesLine(SeriesType.ALGO_TARGET, colors)) } + tempTargetLines,
+            xTicks = history.xTicks,
+            yTicks = history.yTicks,
+            description = stringResource(UiStrings.a11y_target_history, history.profileTarget, history.currentTarget, history.floorTarget),
+            hLines = listOfNotNull(history.floorY?.let { ChartHLine(it, floor) }),
+            marks = listOfNotNull(lastPoint?.let { ChartMark(it, lastColor, text = history.currentTarget, below = true) })
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
+            LegendItem(stringResource(UiStrings.chip_details_profile_target), beforeColor, SwatchStyle.LINE)
+            LegendItem(stringResource(UiStrings.chip_details_algorithm_target), algorithmColor, SwatchStyle.DASHED_LINE)
+            history.tempTargets.lastOrNull()?.let { LegendItem(stringResource(CoreUiStrings.temporary_target), it.reason.ttReasonColor(generalColors), SwatchStyle.LINE) }
+            if (history.floorY != null) LegendItem(floorLabel, floor, SwatchStyle.DASHED_LINE)
         }
     }
 }

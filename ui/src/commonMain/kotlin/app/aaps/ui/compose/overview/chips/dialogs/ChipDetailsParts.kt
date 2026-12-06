@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -209,8 +210,11 @@ internal enum class SegmentStyle {
     /** An empty bar with a faint red glow: blocked. */
     BLOCKED,
 
-    /** Light diagonal stripes: still to come (extended carbs). */
-    STRIPED
+    /** A light fill with thin vertical lines and a thin border: carbs still to come (extended carbs). */
+    EXTENDED,
+
+    /** Diagonal stripes on a light fill with a border: a negative value (negative IOB, negative insulin needed). */
+    NEGATIVE
 }
 
 /**
@@ -222,15 +226,118 @@ internal data class TrackSegment(
     val end: Float,
     val color: Color,
     val outline: Boolean = false,
-    val style: SegmentStyle = if (outline) SegmentStyle.CUT else SegmentStyle.SOLID
+    val style: SegmentStyle = if (outline) SegmentStyle.CUT else SegmentStyle.SOLID,
+    /** A solid part drawn as this many blocks with small gaps: the pump steps of an SMB. 0 = one block. */
+    val steps: Int = 0,
+    /** The value goes on past the end of the bar: a break mark ⫽ at the end. */
+    val broken: Boolean = false
 )
 
 /**
- * The colour of a limit line or value (max basal, max SMB, max IOB, the lowest target): neutral, because a limit
- * is not a danger. Red stays for what stops insulin (the low limit, a zero temp for low BG, SMB blocked).
+ * The colour of a limit line or value (max basal, max SMB, max IOB, the lowest target): the text colour, dashed.
+ * With [cut] (the limit really made the dose smaller) it is red, so the red says why the dose is smaller.
  */
 @Composable
-internal fun limitColor(): Color = MaterialTheme.colorScheme.onSurfaceVariant
+internal fun limitColor(cut: Boolean = false): Color = if (cut) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+
+/** Alpha of SMB and basal in the detail dialogs: a little lighter than bolus, but stronger than the overview's 60 %. */
+private const val DETAIL_DOSE_ALPHA = 0.8f
+
+/** IOB: indigo, the same as the IOB lines of the overview. */
+@Composable
+internal fun iobColor(): Color = AapsTheme.generalColors.iobPrediction
+
+/** A bolus (and the needed insulin before it is split): the strong insulin blue. */
+@Composable
+internal fun bolusColor(): Color = AapsTheme.elementColors.insulin
+
+/** An SMB, as a bar or a mark. Text in the SMB colour uses [smbTextColor]. */
+@Composable
+internal fun smbColor(): Color = AapsTheme.elementColors.smb.copy(alpha = DETAIL_DOSE_ALPHA)
+
+/** SMB text: the full colour, 80 % would be too weak to read. */
+@Composable
+internal fun smbTextColor(): Color = AapsTheme.elementColors.smb
+
+/** Basal, as a bar or an area. Text in the basal colour uses [basalTextColor]. */
+@Composable
+internal fun basalColor(): Color = AapsTheme.elementColors.tempBasal.copy(alpha = DETAIL_DOSE_ALPHA)
+
+/** Basal text: the full colour. */
+@Composable
+internal fun basalTextColor(): Color = AapsTheme.elementColors.tempBasal
+
+/** Insulin that does not lead to the dose (a path not taken, a value not used): bars and text. */
+@Composable
+internal fun notUsedColor(): Color = AapsTheme.generalColors.insulinNotUsed
+
+/** The tone of a [DecisionLine]. */
+enum class DecisionTone { STOP, GO, NEUTRAL }
+
+/**
+ * The line where the loop made its final decision: a full-width line with [text] in the middle. Red for a stop
+ * (no SMB, a zero temp), green for a dose given or a temp set, grey when nothing changes. Steps above it count,
+ * steps below it are drawn in [notUsedColor].
+ */
+@Composable
+internal fun DecisionLine(text: String, tone: DecisionTone) {
+    val color = when (tone) {
+        DecisionTone.STOP    -> MaterialTheme.colorScheme.error
+        DecisionTone.GO      -> AapsTheme.generalColors.graphBgInRange
+        DecisionTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { heading() },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
+    ) {
+        HorizontalDivider(modifier = Modifier.weight(1f), thickness = DECISION_LINE_THICKNESS, color = color)
+        Text(text = text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = color, textAlign = TextAlign.Center, modifier = Modifier.weight(3f, fill = false))
+        HorizontalDivider(modifier = Modifier.weight(1f), thickness = DECISION_LINE_THICKNESS, color = color)
+    }
+}
+
+private val DECISION_LINE_THICKNESS = 2.dp
+
+/**
+ * One check of the loop's chain, e.g. "② Eventual BG 156 ≥ min BG 100 ✓": a step [number] badge, the [text] and
+ * the result mark. [passed] null = not checked in this run. [used] false draws it quieter (below the decision line).
+ */
+@Composable
+internal fun CheckRow(number: String, text: String, passed: Boolean?, used: Boolean = true, onClick: (() -> Unit)? = null) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
+    ) {
+        NumberBadge(number)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (used) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            textDecoration = if (onClick != null) TextDecoration.Underline else null,
+            modifier = Modifier.weight(1f)
+        )
+        if (passed != null) Text(
+            text = if (passed) CHECK_PASSED else CHECK_FAILED,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = when {
+                !used  -> MaterialTheme.colorScheme.onSurfaceVariant
+                passed -> AapsTheme.generalColors.graphBgInRange
+                else   -> MaterialTheme.colorScheme.error
+            }
+        )
+    }
+}
+
+/** The marks of a [CheckRow]. Symbols, nothing to translate. */
+internal const val CHECK_PASSED = "✓"
+internal const val CHECK_FAILED = "✗"
 
 /**
  * The frame every chip detail dialog shares: the look of `SmbInfoDialog`, the top text lines, a divider
@@ -312,17 +419,24 @@ internal fun DialogLineText(line: DialogLine) {
     if (open) InfoDialog(line.text, onDismiss = { open = false }) { EquationNote(line.info) }
 }
 
-/** The heading of a bar group or chart: [title] at the start, then [value] (bold) or [unit] (small) at the end. */
+/**
+ * The heading of a bar group or chart: [title] at the start, then [value] (bold) or [unit] (small) at the end.
+ * With an [info] text the title is underlined and opens it in a popup.
+ */
 @Composable
-internal fun SectionHeader(title: String, color: Color, value: String = "", unit: String = "") {
+internal fun SectionHeader(title: String, color: Color, value: String = "", unit: String = "", info: String = "") {
+    var open by remember { mutableStateOf(false) }
+    val hasInfo = info.isNotEmpty()
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
             color = color,
-            modifier = Modifier.weight(1f)
+            textDecoration = if (hasInfo) TextDecoration.Underline else null,
+            modifier = Modifier.weight(1f, fill = false).then(if (hasInfo) Modifier.clickable(role = Role.Button, onClick = { open = true }) else Modifier)
         )
+        Spacer(Modifier.weight(1f))
         if (value.isNotEmpty()) {
             Text(text = value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = color)
         }
@@ -330,6 +444,7 @@ internal fun SectionHeader(title: String, color: Color, value: String = "", unit
             Text(text = unit, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+    if (open) InfoDialog(title, onDismiss = { open = false }) { EquationNote(info) }
 }
 
 /**
@@ -348,8 +463,13 @@ internal fun BarRow(
     markerColor: Color = Color.Unspecified,
     valueBold: Boolean = false,
     onLabelClick: (() -> Unit)? = null,
-    onLabelClickLabel: String? = null
+    onLabelClickLabel: String? = null,
+    emphasis: Color? = null,
+    struck: Boolean = false
 ) {
+    // [emphasis]: label and value bold in this colour (the route the loop used); [struck]: grey and crossed out
+    val textColor = if (struck) notUsedColor() else emphasis
+    val strike = if (struck) TextDecoration.LineThrough else null
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -360,10 +480,11 @@ internal fun BarRow(
             else Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = textColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (emphasis != null && !struck) FontWeight.Bold else null,
                 maxLines = 1,
                 // A label with a tap explains the bar: underlined, as the other tappable values
-                textDecoration = if (onLabelClick != null) TextDecoration.Underline else null,
+                textDecoration = TextDecoration.combine(listOfNotNull(TextDecoration.Underline.takeIf { onLabelClick != null }, strike)),
                 modifier = if (onLabelClick != null) Modifier.clickable(role = Role.Button, onClickLabel = onLabelClickLabel, onClick = onLabelClick) else Modifier
             )
         }
@@ -376,8 +497,9 @@ internal fun BarRow(
         Text(
             text = value,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = if (valueBold) FontWeight.Bold else null,
+            color = textColor ?: MaterialTheme.colorScheme.onSurface,
+            fontWeight = if (valueBold || (emphasis != null && !struck)) FontWeight.Bold else null,
+            textDecoration = strike,
             textAlign = TextAlign.End,
             maxLines = 1,
             modifier = Modifier.weight(VALUE_WEIGHT)
@@ -417,6 +539,13 @@ internal fun BarRow(
         onLabelClickLabel = onLabelClickLabel
     )
 
+/** The gap between the pump step blocks of an SMB bar. */
+private val STEP_GAP = 1.5.dp
+
+/** Where the break mark of a value past the bar sits, from the end, and the gap between its two cuts. */
+private val BREAK_INSET = 10.dp
+private val BREAK_GAP = 3.dp
+
 /** A line across a bar track at [fraction], dashed (a limit or zero) or solid (a result). */
 internal data class BarMarker(val fraction: Float, val color: Color, val dashed: Boolean = true)
 
@@ -450,7 +579,13 @@ internal fun BarTrack(
             val inner = Offset(left + stroke / 2, stroke / 2)
             val innerSize = Size((width - stroke).coerceAtLeast(0f), size.height - stroke)
             when (segment.style) {
-                SegmentStyle.SOLID   -> drawRect(segment.color, Offset(left, 0f), Size(width, size.height))
+                SegmentStyle.SOLID   -> if (segment.steps <= 1) drawRect(segment.color, Offset(left, 0f), Size(width, size.height))
+                else {
+                    // One block per pump step, with a small gap between them
+                    val gap = STEP_GAP.toPx().coerceAtMost(width / segment.steps / 2)
+                    val block = (width - gap * (segment.steps - 1)) / segment.steps
+                    repeat(segment.steps) { i -> drawRect(segment.color, Offset(left + i * (block + gap), 0f), Size(block, size.height)) }
+                }
                 SegmentStyle.LIGHT   -> {
                     drawRect(segment.color.copy(alpha = segment.color.alpha * LIGHT_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
                     drawRect(segment.color, inner, innerSize, style = Stroke(stroke / 2))
@@ -459,14 +594,28 @@ internal fun BarTrack(
                     drawRect(segment.color.copy(alpha = segment.color.alpha * CUT_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
                     drawRect(segment.color, inner, innerSize, style = Stroke(stroke, pathEffect = dashEffect()))
                 }
-                SegmentStyle.STRIPED -> {
-                    drawRect(segment.color.copy(alpha = segment.color.alpha * CUT_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
-                    clipRect(left, 0f, left + width, size.height) { drawStripes(segment.color) }
+                SegmentStyle.EXTENDED -> {
+                    drawRect(segment.color.copy(alpha = segment.color.alpha * EXTENDED_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
+                    clipRect(left, 0f, left + width, size.height) { drawVerticalLines(segment.color) }
+                    drawRect(segment.color, inner, innerSize, style = Stroke(stroke / 2))
+                }
+                SegmentStyle.NEGATIVE -> {
+                    drawRect(segment.color.copy(alpha = segment.color.alpha * NEGATIVE_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
+                    clipRect(left, 0f, left + width, size.height) { drawDiagonalStripes(segment.color) }
+                    drawRect(segment.color, inner, innerSize, style = Stroke(stroke / 2))
                 }
                 SegmentStyle.BLOCKED -> {
                     drawRect(segment.color.copy(alpha = BLOCKED_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
                     drawRoundRect(segment.color.copy(alpha = BLOCKED_BORDER_ALPHA), inner, innerSize, CornerRadius(size.height / 2), style = Stroke(stroke))
                 }
+            }
+        }
+        // A value past the end of the bar: two slanted cuts near its end
+        segments.filter { it.broken }.forEach { segment ->
+            val x = size.width * segment.end.coerceIn(0f, 1f) - BREAK_INSET.toPx()
+            val slant = size.height / 3
+            listOf(0f, BREAK_GAP.toPx()).forEach { dx ->
+                drawLine(trackColor, Offset(x + dx - slant, size.height), Offset(x + dx + slant, 0f), CHART_STROKE.toPx() * 1.5f)
             }
         }
         (listOfNotNull(markerFraction?.let { BarMarker(it, markerColor) }) + moreMarkers).forEach { marker ->
@@ -510,7 +659,7 @@ internal fun StackedBarRows(limitFraction: Float?, limitColor: Color, hasShare: 
 }
 
 /** How a legend swatch is drawn. */
-internal enum class SwatchStyle { BOX, LIGHT_BOX, DASHED_BOX, STRIPED, DOT, LINE, DASHED_LINE, DOTTED_LINE, RING, DIAMOND, TRIANGLE }
+internal enum class SwatchStyle { BOX, LIGHT_BOX, DASHED_BOX, EXTENDED, NEGATIVE, DOT, LINE, DASHED_LINE, DOTTED_LINE, RING, DIAMOND, TRIANGLE }
 
 /**
  * One legend entry: a small swatch in [color] and [text]. With [onClick] it is a button that explains
@@ -543,9 +692,15 @@ internal fun LegendItem(
                     drawRect(color.copy(alpha = color.alpha * LIGHT_FILL_ALPHA))
                     drawRect(color, Offset(0.5.dp.toPx(), 0.5.dp.toPx()), Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()), style = Stroke(1.dp.toPx()))
                 }
-                SwatchStyle.STRIPED     -> {
-                    drawRect(color.copy(alpha = color.alpha * CUT_FILL_ALPHA))
-                    clipRect { drawStripes(color) }
+                SwatchStyle.EXTENDED    -> {
+                    drawRect(color.copy(alpha = color.alpha * EXTENDED_FILL_ALPHA))
+                    clipRect { drawVerticalLines(color) }
+                    drawRect(color, Offset(0.5.dp.toPx(), 0.5.dp.toPx()), Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()), style = Stroke(1.dp.toPx()))
+                }
+                SwatchStyle.NEGATIVE    -> {
+                    drawRect(color.copy(alpha = color.alpha * NEGATIVE_FILL_ALPHA))
+                    clipRect { drawDiagonalStripes(color) }
+                    drawRect(color, Offset(0.5.dp.toPx(), 0.5.dp.toPx()), Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()), style = Stroke(1.dp.toPx()))
                 }
                 SwatchStyle.TRIANGLE    -> drawPath(
                     Path().apply { moveTo(0f, 1.dp.toPx()); lineTo(size.width, 1.dp.toPx()); lineTo(size.width / 2, size.height - 1.dp.toPx()); close() },
@@ -864,17 +1019,32 @@ internal fun ScaleCanvas(
 }
 
 /** Diagonal stripes over the whole draw area, every [STRIPE_GAP]; clip it first. */
-private fun DrawScope.drawStripes(color: Color) {
-    val gap = STRIPE_GAP.toPx()
+/** The diagonal stripes of [SegmentStyle.NEGATIVE]: wide enough to read as "minus" at a glance. */
+private fun DrawScope.drawDiagonalStripes(color: Color) {
+    val gap = NEGATIVE_STRIPE_GAP.toPx()
     var x = -size.height
     while (x < size.width) {
-        drawLine(color, Offset(x, size.height), Offset(x + size.height, 0f), 1.dp.toPx())
+        drawLine(color, Offset(x, size.height), Offset(x + size.height, 0f), NEGATIVE_STRIPE_WIDTH.toPx())
         x += gap
     }
 }
 
-/** The space between two stripes of [SegmentStyle.STRIPED]. */
-private val STRIPE_GAP = 4.dp
+/** The thin vertical lines of [SegmentStyle.EXTENDED]. */
+private fun DrawScope.drawVerticalLines(color: Color) {
+    val gap = EXTENDED_LINE_GAP.toPx()
+    var x = gap / 2
+    while (x < size.width) {
+        drawLine(color, Offset(x, 0f), Offset(x, size.height), EXTENDED_LINE_WIDTH.toPx())
+        x += gap
+    }
+}
+
+private val NEGATIVE_STRIPE_GAP = 6.dp
+private val NEGATIVE_STRIPE_WIDTH = 2.5.dp
+private const val NEGATIVE_FILL_ALPHA = 0.18f
+private val EXTENDED_LINE_GAP = 4.dp
+private val EXTENDED_LINE_WIDTH = 0.8.dp
+private const val EXTENDED_FILL_ALPHA = 0.14f
 
 internal fun Rect.xAt(fraction: Float): Float = left + width * fraction.coerceIn(0f, 1f)
 internal fun DrawScope.dashEffect(): PathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))

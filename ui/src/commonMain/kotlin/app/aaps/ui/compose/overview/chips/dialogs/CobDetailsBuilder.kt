@@ -81,33 +81,59 @@ class CobDetailsBuilder(
             else {
                 if (stale) add(DialogLine(rh.gs(UiStrings.chip_details_absorption_at, source.dateUtil.timeString(last.time), df.to0Decimal(rateNow))))
                 else add(DialogLine(rh.gs(UiStrings.chip_details_absorption_now, df.to0Decimal(rateNow))))
-                // The lowest absorption the calculation uses, as a BG rise per 5 min. It is stored only while
-                // carbs were absorbing (COB before > 0): 0 is "not used", not the setting.
-                if (last.usedMinCarbsImpact > 0.0) {
-                    val minImpact = rh.gs(CoreUiStrings.value_with_unit, source.deviation(last.usedMinCarbsImpact), rh.gs(UiStrings.chip_details_per_5_min, source.bgUnit))
-                    // A tap shows the lowest absorption it gives: setting × 12 × IC ÷ ISF in g/h
-                    val info = ic?.takeIf { last.sens > 0.0 }?.let {
-                        rh.gs(
-                            UiStrings.chip_details_min_carb_impact_info,
-                            source.deviation(last.usedMinCarbsImpact),
-                            df.to1Decimal(it),
-                            source.bg(last.sens),
-                            df.to0Decimal(last.usedMinCarbsImpact * 12 * it / last.sens)
-                        )
-                    }.orEmpty()
-                    add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_min_carb_impact), minImpact), info = info))
-                }
             }
             if (source.isClient) add(DialogLine(rh.gs(UiStrings.chip_details_client_cob)))
         }
-        if (last == null || meals.isEmpty() || ic == null) return empty(lines, cobText)
+        if (last == null || ic == null) return empty(lines, cobText)
+        // The fully absorbed meals of the last hours, for the toggle "show absorbed meals"
+        val absorbedMeals = absorbedMeals(meals, entries, now)
+        val withAbsorbed = if (absorbedMeals.isEmpty()) null else view(table, (meals + absorbedMeals).sortedBy { it.time }, now, stale)
+        val active = if (meals.isEmpty()) null else view(table, meals, now, stale)
+        if (active == null && withAbsorbed == null) return empty(lines, cobText)
+        val minImpact = last.usedMinCarbsImpact
+        val per5min = df.to1Decimal(last.this5MinAbsorption)
+        val rate = df.to0Decimal(rateNow)
+        val shownPer5 = max(source.deviationRounded(last.deviation), source.deviationRounded(minImpact)) * round(ic, 1) / source.bgRounded(last.sens)
+        val shown = active ?: CobView(emptyList(), emptyChart(), emptyList(), null)
+        return CobDetailsUiState(
+            lines = lines,
+            cob = cobText,
+            meals = shown.meals,
+            bgUnit = source.bgUnit,
+            chart = shown.chart,
+            hours = shown.hours,
+            slowShare = shown.slowShare,
+            withAbsorbed = withAbsorbed,
+            deviation = source.deviation(last.deviation),
+            minDeviation = source.deviation(minImpact),
+            // The popup of "MCI": setting × 12 × IC ÷ ISF in g/h, the lowest absorption it gives now
+            minInfo = if (last.sens > 0.0 && minImpact > 0.0)
+                rh.gs(UiStrings.chip_details_min_carb_impact_info, source.deviation(minImpact), df.to1Decimal(ic), source.bg(last.sens), df.to0Decimal(minImpact * 12 * ic / last.sens))
+            else "",
+            ic = df.to1Decimal(ic),
+            isf = source.bg(last.sens),
+            per5min = per5min,
+            rate = rate,
+            approx = df.to1Decimal(shownPer5) != per5min || df.to0Decimal(round(last.this5MinAbsorption, 1) * 12) != rate,
+            isfIsAverage = isfIsAverage,
+            // Carbs just entered: the newest 5 min absorbed nothing, the sum would show what was not absorbed
+            notYet = last.this5MinAbsorption <= 0.0
+        )
+    }
 
+    /**
+     * The meal bars, the chart and the hours for [meals], from the first of them to the newest data. The left
+     * scale is the true absorption in g/h. The min carb impact is drawn per 5 min, because IC and ISF can
+     * change in this time: then it is not one flat line.
+     */
+    private fun view(table: List<AutosensData>, meals: List<Meal>, now: Long, stale: Boolean): CobView? {
+        val rh = source.rh
+        val df = source.decimalFormatter
         val first = meals.first().time
         val points = table.filter { it.time >= first }
-        if (points.size < 2) return empty(lines, cobText)
+        if (points.size < 2) return null
         val start = points.first().time.toDouble()
         val end = points.last().time.toDouble()
-        val minImpact = last.usedMinCarbsImpact
         // Right scale: deviation and BGI per 5 min, in the BG unit
         // BGI as the overview draws it next to the deviations: −bgi, so a falling BG from insulin is above 0 (bgiCompose)
         val devValues = points.map { source.bgValue(it.deviation) } + points.map { source.bgValue(-it.bgi) } + 0.0
@@ -116,9 +142,9 @@ class CobDetailsBuilder(
         val zeroY = devY(0.0)
         // Left scale: carb absorption in g/h, from the same 0 height up to the top
         val rates = points.map { it.this5MinAbsorption * 12 }
-        // The lowest absorption the calculation uses, in g/h: min carb impact × 12 × IC ÷ ISF
-        val minRate = if (last.sens > 0.0 && minImpact > 0.0) minImpact * 12 * ic / last.sens else null
-        val (absRange, absTicks) = niceRange(0.0, maxOf(rates.max(), minRate ?: 0.0).coerceAtLeast(1.0), 3)
+        // The lowest absorption the calculation used at each 5 min, in g/h (null where nothing was absorbing)
+        val minRates = points.map { minPer5(it)?.times(12) }
+        val (absRange, absTicks) = niceRange(0.0, maxOf(rates.max(), minRates.filterNotNull().maxOrNull() ?: 0.0).coerceAtLeast(1.0), 3)
         val (cobRange, cobTicks) = niceRange(0.0, points.maxOf { it.cob }.coerceAtLeast(1.0), 2)
         fun absY(rate: Double) = zeroY + (1f - zeroY) * fraction(rate, 0.0, absRange.endInclusive)
         val largest = meals.maxOf { it.carbs + it.future }.takeIf { it > 0.0 } ?: 1.0
@@ -131,7 +157,8 @@ class CobDetailsBuilder(
                     type = deviationType(it),
                     minUsed = it.failOverToMinAbsorptionRate,
                     absorptionY = absY(it.this5MinAbsorption * 12),
-                    bgiY = devY(-it.bgi)
+                    bgiY = devY(-it.bgi),
+                    minAbsorptionY = minPer5(it)?.let { m -> absY(m * 12) }
                 )
             },
             zeroY = zeroY,
@@ -139,18 +166,14 @@ class CobDetailsBuilder(
             xTicks = source.timeTicks(points.first().time, points.last().time, if (stale) now else points.last().time, 1),
             deviationTicks = source.valueTicks(devTicks, devRange.start, devRange.endInclusive, format),
             absorptionTicks = absTicks.filter { it >= 0.0 }.map { ScaleTick(absY(it), df.to0Decimal(it)) },
-            minAbsorptionY = minRate?.let { absY(it) },
+            // IC or ISF changed in this time when the minimum is not the same all the time
+            minChanged = minRates.filterNotNull().let { it.isNotEmpty() && it.max() - it.min() > MIN_RATE_CHANGE },
             cob = points.map { ChartPoint(fraction(it.time.toDouble(), start, end), fraction(it.cob, 0.0, cobRange.endInclusive)) },
             cobTicks = source.valueTicks(cobTicks, 0.0, cobRange.endInclusive) { df.to0Decimal(it) }
         )
         val slowCount = points.count { it.failOverToMinAbsorptionRate }
         val slowShare = slowCount.toDouble() / points.size
-        val per5min = df.to1Decimal(last.this5MinAbsorption)
-        val rate = df.to0Decimal(rateNow)
-        val shownPer5 = max(source.deviationRounded(last.deviation), source.deviationRounded(minImpact)) * round(ic, 1) / source.bgRounded(last.sens)
-        return CobDetailsUiState(
-            lines = lines,
-            cob = cobText,
+        return CobView(
             meals = meals.map {
                 CobMeal(
                     absorbed = ((it.carbs - it.remaining) / largest).toFloat().coerceIn(0f, 1f),
@@ -160,21 +183,31 @@ class CobDetailsBuilder(
                     else rh.gs(UiStrings.chip_details_meal_cob, it.remaining.roundToInt(), it.carbs.roundToInt())
                 )
             },
-            bgUnit = source.bgUnit,
             chart = chart,
             hours = hours(points),
-            slowShare = BarValue(rh.gs(CoreUiStrings.units_format_percent, (slowShare * 100).roundToInt()), slowShare.toFloat()),
-            deviation = source.deviation(last.deviation),
-            minDeviation = source.deviation(minImpact),
-            ic = df.to1Decimal(ic),
-            isf = source.bg(last.sens),
-            per5min = per5min,
-            rate = rate,
-            approx = df.to1Decimal(shownPer5) != per5min || df.to0Decimal(round(last.this5MinAbsorption, 1) * 12) != rate,
-            isfIsAverage = isfIsAverage,
-            // Carbs just entered: the newest 5 min absorbed nothing, the sum would show what was not absorbed
-            notYet = last.this5MinAbsorption <= 0.0
+            slowShare = BarValue(rh.gs(CoreUiStrings.units_format_percent, (slowShare * 100).roundToInt()), slowShare.toFloat())
         )
+    }
+
+    /**
+     * The carb entries of the last [ABSORBED_HOURS] that are fully absorbed: not one of [active] and not
+     * still to come. Extended entries count with their whole amount.
+     */
+    internal fun absorbedMeals(active: List<Meal>, entries: List<CA>, now: Long): List<Meal> {
+        val from = now - T.hours(ABSORBED_HOURS).msecs()
+        return entries
+            .filter { it.amount > 0.0 && it.timestamp in from..now }
+            .filter { e -> active.none { m -> m.time >= e.timestamp && m.time < e.timestamp + max(e.duration, 1L) } }
+            .map { Meal(it.timestamp, it.amount, 0.0, 0.0) }
+    }
+
+    /**
+     * What one 5 min would have absorbed at the min carb impact alone, in g: absorbed × min ÷ max(deviation, min),
+     * because absorbed = that max × IC ÷ ISF. It follows IC and ISF of that time. Null when nothing was absorbing.
+     */
+    private fun minPer5(d: AutosensData): Double? {
+        val used = max(d.deviation, d.usedMinCarbsImpact)
+        return if (used > 0.0 && d.usedMinCarbsImpact > 0.0 && d.this5MinAbsorption > 0.0) d.this5MinAbsorption * d.usedMinCarbsImpact / used else null
     }
 
     /** One carb entry with its parts that started ([carbs], [remaining]) and its parts still to come ([future]). */
@@ -200,30 +233,26 @@ class CobDetailsBuilder(
     }
 
     /**
-     * The absorption per hour, oldest first, counted back from the newest data: the average of its 5-min
-     * values × 12. The minimum is what the same hour would have absorbed at the min carb impact alone:
-     * absorbed × min impact ÷ max(deviation, min impact) for each 5 min, because absorbed = that max × IC ÷ ISF.
+     * The absorption per clock hour, oldest first: the average of its 5-min values × 12. A part hour (the first
+     * and the hour of now) is labelled with its start and its minutes, e.g. "13:25 · 35 min". The mark of each
+     * row is what that hour would have absorbed at the min carb impact alone ([minPer5]), so it follows IC and ISF.
      */
     internal fun hours(points: List<AutosensData>): List<CobHour> {
-        val newest = points.lastOrNull()?.time ?: return emptyList()
+        if (points.isEmpty()) return emptyList()
         val hour = T.hours(1).msecs()
-        val buckets = (0 until MAX_HOURS).mapNotNull { k ->
-            val from = newest - (k + 1) * hour
-            val inHour = points.filter { it.time > from && it.time <= newest - k * hour }
-            if (inHour.isEmpty()) null else from to inHour
-        }.reversed()
-        if (buckets.isEmpty()) return emptyList()
-        fun minPer5(d: AutosensData): Double {
-            val used = max(d.deviation, d.usedMinCarbsImpact)
-            return if (used > 0.0) d.this5MinAbsorption * d.usedMinCarbsImpact / used else 0.0
-        }
-        val rates = buckets.map { (_, list) -> list.map { it.this5MinAbsorption }.average() * 12 to list.map { minPer5(it) }.average() * 12 }
+        // A 5-min value covers the 5 min before its time: 13:00 belongs to 12:00–13:00. Hours of the local clock.
+        val offset = source.dateUtil.getTimeZoneOffsetMinutes(points.last().time) * 60_000L
+        val buckets = points.groupBy { (it.time - 1 + offset).floorDiv(hour) }.toList().sortedBy { it.first }.takeLast(MAX_HOURS)
+        val rates = buckets.map { (_, list) -> list.map { it.this5MinAbsorption }.average() * 12 to list.map { minPer5(it) ?: 0.0 }.average() * 12 }
         val top = rates.maxOf { max(it.first, it.second) }.takeIf { it > 0.0 } ?: 1.0
         val rh = source.rh
         val df = source.decimalFormatter
-        return buckets.zip(rates) { (from, _), (rate, min) ->
+        return buckets.zip(rates) { (_, list), (rate, min) ->
+            val minutes = list.size * 5
+            val from = list.first().time - T.mins(5).msecs()
             CobHour(
-                label = source.dateUtil.timeString(from),
+                label = if (minutes >= 60) source.dateUtil.timeString(from)
+                else rh.gs(UiStrings.chip_details_part_hour, source.dateUtil.timeString(from), rh.gs(CoreUiStrings.format_mins, minutes)),
                 bar = BarValue(rh.gs(CoreUiStrings.value_with_unit, df.to0Decimal(rate), rh.gs(UiStrings.chip_details_grams_per_hour)), fraction(rate, 0.0, top)),
                 minFraction = if (min > 0.0) fraction(min, 0.0, top) else null
             )
@@ -248,9 +277,17 @@ class CobDetailsBuilder(
         /** The absorption bars show at most this many hours. */
         private const val MAX_HOURS = 8
 
+        /** Fully absorbed meals of this many hours can be shown. */
+        private const val ABSORBED_HOURS = 6L
+
+        /** The min carb impact in g/h counts as changed (IC or ISF changed) when it moves more than this. */
+        private const val MIN_RATE_CHANGE = 0.5
+
         /** An extended carb entry can start this many hours before its first active part. */
         private const val MAX_EXTENDED_HOURS = 12L
     }
+
+    private fun emptyChart() = CobChart(emptyList(), 0f, emptyList(), emptyList(), emptyList(), emptyList())
 
     /** No active meal: only the lines. */
     private fun empty(lines: List<DialogLine>, cobText: String) = CobDetailsUiState(
@@ -258,7 +295,7 @@ class CobDetailsBuilder(
         cob = cobText,
         meals = emptyList(),
         bgUnit = source.bgUnit,
-        chart = CobChart(emptyList(), 0f, emptyList(), emptyList(), emptyList(), emptyList()),
+        chart = emptyChart(),
         deviation = "",
         minDeviation = "",
         ic = "",

@@ -76,6 +76,11 @@ class DetermineBasalSMB(
     private fun Double.coerceAtLeastFinite(minimum: Double): Double =
         if (isFinite()) maxOf(this, minimum) else minimum
 
+    // Display only: the curve before the clamp to 39..401 and the cut of the flat end, rounded like the
+    // stored one. Null when it did not change the curve, or when a value is not finite.
+    private fun rawCurve(raw: List<Double>, stored: List<Double>): List<Double>? =
+        raw.map { round(it, 0) }.takeIf { curve -> curve.all { it.isFinite() } && curve != stored }
+
     // we expect BG to rise or fall at the rate of BGI,
     // adjusted by the rate at which BG would need to rise /
     // fall to get eventualBG to target over 2 hours
@@ -92,25 +97,29 @@ class DetermineBasalSMB(
     //if (profile.out_units === "mmol/L") round(value / 18, 1).toFixed(1);
     //else Math.round(value);
 
-    fun enable_smb(profile: OapsProfile, microBolusAllowed: Boolean, meal_data: MealData, target_bg: Double): Boolean {
+    /** [details] is display only: it gets the rule that decided, and changes no result. */
+    fun enable_smb(profile: OapsProfile, microBolusAllowed: Boolean, meal_data: MealData, target_bg: Double, details: RtDetails? = null): Boolean {
         // disable SMB when a high temptarget is set
         if (!microBolusAllowed) {
             consoleError.add("SMB disabled (!microBolusAllowed)")
             return false
         } else if (!profile.allowSMB_with_high_temptarget && profile.temptargetSet && Constants.isAboveNormalTarget(target_bg)) {
             consoleError.add("SMB disabled due to high temptarget of $target_bg")
+            details?.smbOffHighTt = true
             return false
         }
 
         // enable SMB/UAM if always-on (unless previously disabled for high temptarget)
         if (profile.enableSMB_always) {
             consoleError.add("SMB enabled due to enableSMB_always")
+            details?.smbOnAlways = true
             return true
         }
 
         // enable SMB/UAM (if enabled in preferences) while we have COB
         if (profile.enableSMB_with_COB && meal_data.mealCOB != 0.0) {
             consoleError.add("SMB enabled for COB of ${meal_data.mealCOB}")
+            details?.smbOnCob = true
             return true
         }
 
@@ -118,12 +127,14 @@ class DetermineBasalSMB(
         // (6 hours is defined in carbWindow in lib/meal/total.js)
         if (profile.enableSMB_after_carbs && meal_data.carbs != 0.0) {
             consoleError.add("SMB enabled for 6h after carb entry")
+            details?.smbOnAfterCarbs = true
             return true
         }
 
         // enable SMB/UAM (if enabled in preferences) if a low temptarget is set
         if (profile.enableSMB_with_temptarget && (profile.temptargetSet && target_bg < 100)) {
             consoleError.add("SMB enabled for temptarget of ${convert_bg(target_bg)}")
+            details?.smbOnLowTt = true
             return true
         }
 
@@ -162,6 +173,7 @@ class DetermineBasalSMB(
         val suggestedRate = round_basal(rate)
         if (currenttemp.duration > (duration - 10) && currenttemp.duration <= 120 && suggestedRate <= currenttemp.rate * 1.2 && suggestedRate >= currenttemp.rate * 0.8 && duration > 0) {
             rT.reason.append(" ${currenttemp.duration}m left and ${currenttemp.rate.withoutZeros()} ~ req ${suggestedRate.withoutZeros()}U/hr: no temp required")
+            rT.details?.keptRunningTemp = true // display only
             return rT
         }
 
@@ -174,6 +186,7 @@ class DetermineBasalSMB(
                     return rT
                 } else {
                     reason(rT, "Suggested rate is same as profile rate, no temp basal is active, doing nothing")
+                    rT.details?.keptRunningTemp = true // display only
                     return rT
                 }
             } else {
@@ -215,6 +228,7 @@ class DetermineBasalSMB(
             rT.rate = 0.0
         } else {
             rT.reason.append("Temp ${currenttemp.rate} <= current basal ${round(basal, 2)}U/hr; doing nothing. ")
+            rT.details?.keptRunningTemp = true // display only
         }
         return rT
     }
@@ -292,7 +306,8 @@ class DetermineBasalSMB(
             profileTargetBG = target_bg.finiteOrNull(),
             targetAdjusted = false,
             maxSafeBasal = getMaxSafeBasal(profile).finiteOrNull(),
-            maxIob = profile.max_iob.finiteOrNull()
+            maxIob = profile.max_iob.finiteOrNull(),
+            microBolusAllowed = microBolusAllowed
         )
 
         var sensitivityRatio: Double
@@ -495,7 +510,7 @@ class DetermineBasalSMB(
         ZTpredBGs.add(bg)
         UAMpredBGs.add(bg)
 
-        var enableSMB = enable_smb(profile, microBolusAllowed, meal_data, target_bg)
+        var enableSMB = enable_smb(profile, microBolusAllowed, meal_data, target_bg, details)
         details.smbEnabled = enableSMB
 
         // enable UAM (if enabled in preferences)
@@ -734,13 +749,16 @@ class DetermineBasalSMB(
             consoleError.add("remainingCIs:      " + remainingCIs.joinToString(separator = " "))
         }
         rT.predBGs = Predictions()
+        val rawIOBpredBGs: List<Double> = IOBpredBGs // display only, the map below makes a new list
         IOBpredBGs = IOBpredBGs.map { round(min(401.0, it.coerceAtLeastFinite(39.0)), 0) }.toMutableList()
         for (i in IOBpredBGs.size - 1 downTo 13) {
             if (IOBpredBGs[i - 1] != IOBpredBGs[i]) break
             else IOBpredBGs.removeAt(IOBpredBGs.lastIndex)
         }
         rT.predBGs?.IOB = IOBpredBGs.map { it.toInt() }
+        details.predIobRaw = rawCurve(rawIOBpredBGs, IOBpredBGs)
         lastIOBpredBG = round(IOBpredBGs[IOBpredBGs.size - 1], "lastIOBpredBG").toDouble()
+        val rawZTpredBGs: List<Double> = ZTpredBGs // display only
         ZTpredBGs = ZTpredBGs.map { round(min(401.0, it.coerceAtLeastFinite(39.0)), 0) }.toMutableList()
         for (i in ZTpredBGs.size - 1 downTo 7) {
             // stop displaying ZTpredBGs once they're rising and above target
@@ -748,6 +766,7 @@ class DetermineBasalSMB(
             else ZTpredBGs.removeAt(ZTpredBGs.lastIndex)
         }
         rT.predBGs?.ZT = ZTpredBGs.map { it.toInt() }
+        details.predZtRaw = rawCurve(rawZTpredBGs, ZTpredBGs)
         if (meal_data.mealCOB > 0) {
             aCOBpredBGs = aCOBpredBGs.map { round(min(401.0, it.coerceAtLeastFinite(39.0)), 0) }.toMutableList()
             for (i in aCOBpredBGs.size - 1 downTo 13) {
@@ -756,23 +775,27 @@ class DetermineBasalSMB(
             }
         }
         if (meal_data.mealCOB > 0 && (ci > 0 || remainingCIpeak > 0)) {
+            val rawCOBpredBGs: List<Double> = COBpredBGs // display only
             COBpredBGs = COBpredBGs.map { round(min(401.0, it.coerceAtLeastFinite(39.0)), 0) }.toMutableList()
             for (i in COBpredBGs.size - 1 downTo 13) {
                 if (COBpredBGs[i - 1] != COBpredBGs[i]) break
                 else COBpredBGs.removeAt(COBpredBGs.lastIndex)
             }
             rT.predBGs?.COB = COBpredBGs.map { it.toInt() }
+            details.predCobRaw = rawCurve(rawCOBpredBGs, COBpredBGs)
             lastCOBpredBG = COBpredBGs[COBpredBGs.size - 1]
             eventualBG = max(eventualBG, round(COBpredBGs[COBpredBGs.size - 1], 0))
         }
         if (ci > 0 || remainingCIpeak > 0) {
             if (enableUAM) {
+                val rawUAMpredBGs: List<Double> = UAMpredBGs // display only
                 UAMpredBGs = UAMpredBGs.map { round(min(401.0, it.coerceAtLeastFinite(39.0)), 0) }.toMutableList()
                 for (i in UAMpredBGs.size - 1 downTo 13) {
                     if (UAMpredBGs[i - 1] != UAMpredBGs[i]) break
                     else UAMpredBGs.removeAt(UAMpredBGs.lastIndex)
                 }
                 rT.predBGs?.UAM = UAMpredBGs.map { it.toInt() }
+                details.predUamRaw = rawCurve(rawUAMpredBGs, UAMpredBGs)
                 lastUAMpredBG = UAMpredBGs[UAMpredBGs.size - 1]
                 eventualBG = max(eventualBG, round(UAMpredBGs[UAMpredBGs.size - 1], 0))
             }
@@ -1010,6 +1033,7 @@ class DetermineBasalSMB(
             enableSMB = false
             details.smbBlockedByGuard = true
         }
+        details.maxDelta = maxDelta.finiteOrNull() // display only
         if (maxDelta > 0.20 * bg) {
             consoleError.add("maxDelta ${convert_bg(maxDelta)} > 20% of BG ${convert_bg(bg)} - disabling SMB")
             rT.reason.append("maxDelta " + convert_bg(maxDelta) + " > 20% of BG " + convert_bg(bg) + ": SMB disabled; ")
@@ -1083,6 +1107,7 @@ class DetermineBasalSMB(
                 }
                 if (currenttemp.duration > 15 && (round_basal(basal) == round_basal(currenttemp.rate))) {
                     rT.reason.append(", temp " + currenttemp.rate + " ~ req " + round(basal, 2).withoutZeros() + "U/hr. ")
+                    details.keptRunningTemp = true // display only
                     return rT
                 } else {
                     rT.reason.append("; setting current basal of ${round(basal, 2)} as temp. ")
@@ -1126,6 +1151,7 @@ class DetermineBasalSMB(
             }
             if (currenttemp.duration > 5 && rate >= currenttemp.rate * 0.8) {
                 rT.reason.append(", temp ${currenttemp.rate} ~< req ${round(rate, 2)}U/hr. ")
+                details.keptRunningTemp = true // display only
                 return rT
             } else {
                 // calculate a long enough zero temp to eventually correct back up to target
@@ -1172,6 +1198,7 @@ class DetermineBasalSMB(
                 }
                 if (currenttemp.duration > 15 && (round_basal(basal) == round_basal(currenttemp.rate))) {
                     rT.reason.append(", temp " + currenttemp.rate + " ~ req " + round(basal, 2).withoutZeros() + "U/hr. ")
+                    details.keptRunningTemp = true // display only
                     return rT
                 } else {
                     rT.reason.append("; setting current basal of ${round(basal, 2)} as temp. ")
@@ -1187,6 +1214,7 @@ class DetermineBasalSMB(
                 rT.reason.append("${convert_bg(eventualBG)}-${convert_bg(minPredBG)} in range: no temp required")
                 if (currenttemp.duration > 15 && (round_basal(basal) == round_basal(currenttemp.rate))) {
                     rT.reason.append(", temp ${currenttemp.rate} ~ req ${round(basal, 2).withoutZeros()}U/hr. ")
+                    details.keptRunningTemp = true // display only
                     return rT
                 } else {
                     rT.reason.append("; setting current basal of ${round(basal, 2)} as temp. ")
@@ -1205,6 +1233,7 @@ class DetermineBasalSMB(
             rT.reason.append("IOB ${round(iob_data.iob, 2)} > max_iob $max_iob")
             if (currenttemp.duration > 15 && (round_basal(basal) == round_basal(currenttemp.rate))) {
                 rT.reason.append(", temp ${currenttemp.rate} ~ req ${round(basal, 2).withoutZeros()}U/hr. ")
+                details.keptRunningTemp = true // display only
                 return rT
             } else {
                 rT.reason.append("; setting current basal of ${round(basal, 2)} as temp. ")
@@ -1263,6 +1292,9 @@ class DetermineBasalSMB(
                 val smbTarget = target_bg
                 val worstCaseInsulinReq = (smbTarget - (naive_eventualBG + minIOBPredBG) / 2.0) / sens
                 var durationReq = zeroTempMinutes(worstCaseInsulinReq, profile.current_basal, "durationReqSmb")
+                // Display only
+                details.smbHoldBackInsulin = worstCaseInsulinReq.finiteOrNull()
+                details.smbHoldBackMinutes = durationReq
 
                 // if insulinReq > 0 but not enough for a microBolus, don't set an SMB zero temp
                 if (insulinReq > 0 && microBolus < profile.bolus_increment) {
@@ -1289,6 +1321,7 @@ class DetermineBasalSMB(
                     // rate, so almost nothing was held back, and asking to hold back 1 minute cut the
                     // rate to 1/30. We deliberately differ from oref here. See issue #5082.
                     smbLowTempReq = round(basal * (30 - durationReq) / 30.0, 2)
+                    details.smbLowTempRate = smbLowTempReq.finiteOrNull() // display only
                     durationReq = 30
                 }
                 rT.reason.append(" insulinReq $insulinReq")
@@ -1356,6 +1389,7 @@ class DetermineBasalSMB(
 
             if (currenttemp.duration > 5 && (round_basal(rate) <= round_basal(currenttemp.rate))) { // if required temp <~ existing temp basal
                 rT.reason.append("temp ${(currenttemp.rate).toFixed2()} >~ req ${round(rate, 2).withoutZeros()}U/hr. ")
+                details.keptRunningTemp = true // display only
                 return rT
             }
 

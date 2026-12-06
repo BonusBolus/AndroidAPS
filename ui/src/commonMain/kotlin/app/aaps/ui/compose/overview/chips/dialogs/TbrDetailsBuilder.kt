@@ -23,6 +23,7 @@ import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.ni
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.round
 import dev.zacsweers.metro.Inject
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -167,7 +168,12 @@ class TbrDetailsBuilder(
                     lowTempSet = lowTempSet,
                     // The run went on to the same high temp as without SMB: only then is it the same
                     sameAsNoSmb = !lowTempSet && noSmb?.fromSum == true,
-                    note = note
+                    note = note,
+                    // Stored before the "too small for an SMB" rule: only a low temp that was set really holds it back
+                    heldBack = if (!lowTempSet) "" else d.smbHoldBackInsulin?.let { u ->
+                        d.smbHoldBackMinutes?.let { m -> rh.gs(UiStrings.chip_details_tbr_held_back, source.insulinUnits(u), rh.gs(CoreUiStrings.format_mins, m)) }
+                    }.orEmpty(),
+                    lowTempRate = d.smbLowTempRate?.let { rh.gs(UiStrings.chip_details_tbr_low_temp_rate, source.rateUnits(it)) }.orEmpty()
                 )
             } else null
         } else null
@@ -179,6 +185,17 @@ class TbrDetailsBuilder(
         val notGiven = if (capped && path == TempBasalPath.HIGH_TEMP && smbGiven == null) TbrNotGiven(fraction(requested, 0.0, top), source.insulinUnits((requested - maxSafe) * 0.5)) else null
         val smbBox = smbStateBox(rh, d, smbGiven?.takeIf { it > 0.0 }?.let { source.insulinUnits(it) })
         val state = tbrState(run)
+        // The new temp over the next 2 h: its height is the rate, the dashed line the basal in the algorithm
+        val stripBasal = algorithmBasal ?: basal
+        val result = if (rate != null && duration != null && duration > 0) {
+            val scale = max(rate, stripBasal ?: 0.0).coerceAtLeast(0.1) * BAR_HEADROOM
+            TbrResult(
+                rateFraction = fraction(rate, 0.0, scale),
+                basalFraction = stripBasal?.let { fraction(it, 0.0, scale) },
+                durationFraction = fraction(duration.toDouble(), 0.0, RESULT_MINUTES),
+                text = rh.gs(UiStrings.chip_details_tbr_result_value, source.rateUnits(rate), rh.gs(CoreUiStrings.format_mins, duration))
+            )
+        } else null
         return TbrDetailsUiState(
             lines = lines,
             profileBasal = basal?.let { bar(it) },
@@ -220,7 +237,15 @@ class TbrDetailsBuilder(
             reason = rt?.reason?.toString().orEmpty().takeIf { d == null || cancelled || algorithmRate == null || state.reason.isEmpty() }.orEmpty(),
             notGiven = notGiven,
             smbGiven = smbGiven?.let { source.insulinUnits(it) }.orEmpty(),
-            maxBasalSource = run?.oapsProfile?.let { maxBasalSource(it, maxSafe) }
+            maxBasalSource = run?.oapsProfile?.let { maxBasalSource(it, maxSafe) },
+            runningTemp = d?.keptRunningTemp?.let { rh.gs(if (it) UiStrings.chip_details_tbr_running_kept else UiStrings.chip_details_tbr_running_replaced) }.orEmpty(),
+            result = result,
+            // Red: the low BG guard stopped the basal; green: a new temp; grey: nothing changes
+            decisionTone = when {
+                state.tone == StateTone.BAD    -> DecisionTone.STOP
+                state.tone == StateTone.ACTIVE -> DecisionTone.GO
+                else                           -> DecisionTone.NEUTRAL
+            }
         )
     }
 
@@ -594,14 +619,20 @@ class TbrDetailsBuilder(
      * "→"), its lowest value of the whole line (ring, "↓", the guard is made of these) and, for IOB, COB and
      * UAM, its lowest value after the start time (triangle, Pred ↓ is made of these). Two lines with the same
      * marker at the same point share one marker in both colours.
+     *
+     * The normal view has a floor at [PRED_FLOOR_MGDL]: marks below it sit in a striped strip under it. With
+     * [full] there is no floor and the lines are the ones before the clamp to 39..401 (display-only copies of
+     * the algorithm, where it stored them). The normal view carries the full one when it differs.
      */
-    internal fun prediction(rt: RT, runTime: Long): PredictionChart? {
+    internal fun prediction(rt: RT, runTime: Long, full: Boolean = false): PredictionChart? {
         val pred = rt.predBGs ?: return null
+        val d = rt.details
+        fun pick(stored: List<Int>?, raw: List<Double>?): List<Int> = if (full && raw != null) raw.map { it.roundToInt() } else stored.orEmpty()
         val curves = mapOf(
-            PredictionCurve.IOB to pred.IOB.orEmpty(),
-            PredictionCurve.ZT to pred.ZT.orEmpty(),
-            PredictionCurve.COB to pred.COB.orEmpty(),
-            PredictionCurve.UAM to pred.UAM.orEmpty()
+            PredictionCurve.IOB to pick(pred.IOB, d?.predIobRaw),
+            PredictionCurve.ZT to pick(pred.ZT, d?.predZtRaw),
+            PredictionCurve.COB to pick(pred.COB, d?.predCobRaw),
+            PredictionCurve.UAM to pick(pred.UAM, d?.predUamRaw)
         )
         val length = curves.values.maxOf { it.size }
         if (length < 2) return null
@@ -611,7 +642,6 @@ class TbrDetailsBuilder(
         val pu = source.profileUtil
         val lowMark = pu.convertToMgdlDetect(preferences.get(UnitDoubleKey.OverviewLowMark))
         val highMark = pu.convertToMgdlDetect(preferences.get(UnitDoubleKey.OverviewHighMark))
-        val d = rt.details
         // The low limit is a line in the chart. The guard (minGuardBG) is not: it is often far below the
         // curves and would squash the scale; it is shown in the guard row and the guard bar instead.
         val low = d?.threshold
@@ -660,10 +690,17 @@ class TbrDetailsBuilder(
                 fromIndex(curve)?.let { from -> marker(line, from, predValue(curve), MarkerKind.LOWEST_AFTER_START, curve)?.let { add(it) } }
             }
         }
-        // The scale fits the curves, the lines and the marks that are not on a line; the in-range shade is cut where it is outside
+        // The scale fits the curves, the lines and the marks that are not on a line; the in-range shade is cut where it is outside.
+        // The normal view does not go below the floor: lower marks go into a strip under it.
         val values = curves.values.flatten().map { it.toDouble() } + target + listOfNotNull(low, d?.naiveEventualBG) + raw.filter { it.index == null }.map { it.mgdl }
-        val (range, ticks) = niceRange(source.bgValue(values.min()), source.bgValue(values.max()), 4)
-        fun y(mgdl: Double) = fraction(source.bgValue(mgdl), range.start, range.endInclusive)
+        val bottom = if (full) values.min() else max(values.min(), PRED_FLOOR_MGDL)
+        val (range, ticks) = niceRange(source.bgValue(bottom), source.bgValue(values.max()), 4)
+        val below = !full && values.any { source.bgValue(it) < range.start }
+        // The strip takes the lowest part of the plot
+        val plotLow = if (below) range.start - (range.endInclusive - range.start) * STRIP_SHARE else range.start
+        val floorY = if (below) fraction(range.start, plotLow, range.endInclusive) else null
+        fun isBelow(mgdl: Double) = floorY != null && source.bgValue(mgdl) < range.start
+        fun y(mgdl: Double) = if (isBelow(mgdl)) floorY!! / 2 else fraction(source.bgValue(mgdl), plotLow, range.endInclusive)
         // One marker for two lines with the same marker at the same point
         val markers = raw.groupBy { Triple(it.index, source.bg(it.mgdl), it.kind) }.values.map { same ->
             val first = same.first()
@@ -676,6 +713,9 @@ class TbrDetailsBuilder(
                 curve = first.curve,
                 second = same.getOrNull(1)?.curve,
                 offLine = first.index == null,
+                belowFloor = isBelow(first.mgdl),
+                // The end and the lowest after the start are stored clamped: never below 39
+                storedClamped = first.kind != MarkerKind.LOWEST && first.mgdl <= CLAMP_MGDL,
                 name = rh.gs(
                     when (first.kind) {
                         MarkerKind.EVENTUAL           -> UiStrings.chip_details_mark_eventual
@@ -697,30 +737,37 @@ class TbrDetailsBuilder(
             }
             if (uamFrom != null && curves.getValue(PredictionCurve.UAM).size > uamFrom / MINUTES_PER_POINT) {
                 val name = rh.gs(curveName(PredictionCurve.UAM))
-                add(PredictionStart(x(uamFrom / MINUTES_PER_POINT), rh.gs(UiStrings.chip_details_marker_lowest_name, name), rh.gs(UiStrings.chip_details_start_info, uamFrom, name)))
+                add(PredictionStart(x(uamFrom / MINUTES_PER_POINT), rh.gs(UiStrings.chip_details_marker_lowest_name, name), rh.gs(UiStrings.chip_details_start_info, uamFrom, name), uam = true))
             }
         }
         val naive = d?.naiveEventualBG?.let { value ->
             val bg = rt.bg
             val iob = rt.IOB
             val sens = d.naiveSens // the ISF the naive line really used
-            if (bg != null && iob != null && sens != null) NaiveEventual(ChartPoint(1f, y(value)), source.bg(bg), df.to2Decimal(iob), source.bg(sens), source.bg(value)) else null
+            if (bg != null && iob != null && sens != null) NaiveEventual(ChartPoint(1f, y(value)), source.bg(bg), df.to2Decimal(iob), source.bg(sens), source.bg(value), belowFloor = isBelow(value)) else null
         }
         val minBg = d?.thresholdMinBg
         val maxBg = d?.maxBg
         val now = rt.timestamp ?: runTime
+        // A line stays on the floor (it is stored from 39 on, a little below a floor of 45)
+        fun line(c: PredictionCurve) = curves.getValue(c).mapIndexed { i, v -> ChartPoint(x(i), if (isBelow(v.toDouble())) floorY!! else y(v.toDouble())) }
+        val hasRaw = listOf(d?.predIobRaw, d?.predZtRaw, d?.predCobRaw, d?.predUamRaw).any { it != null }
         return PredictionChart(
-            iob = curves.getValue(PredictionCurve.IOB).mapIndexed { i, v -> ChartPoint(x(i), y(v.toDouble())) },
-            zt = curves.getValue(PredictionCurve.ZT).mapIndexed { i, v -> ChartPoint(x(i), y(v.toDouble())) },
-            cob = curves.getValue(PredictionCurve.COB).mapIndexed { i, v -> ChartPoint(x(i), y(v.toDouble())) },
-            uam = curves.getValue(PredictionCurve.UAM).mapIndexed { i, v -> ChartPoint(x(i), y(v.toDouble())) },
+            iob = line(PredictionCurve.IOB),
+            zt = line(PredictionCurve.ZT),
+            cob = line(PredictionCurve.COB),
+            uam = line(PredictionCurve.UAM),
+            floorY = floorY,
+            fullRange = full,
+            // The full range view, when it shows more than this one
+            full = if (!full && (below || hasRaw)) prediction(rt, runTime, full = true) else null,
             targetY = y(target),
             rangeLowY = y(lowMark),
             rangeHighY = y(highMark),
             markers = markers,
             starts = starts,
             xTicks = source.timeTicks(now, now + (length - 1) * T.mins(5).msecs(), now, 1),
-            yTicks = source.valueTicks(ticks, range.start, range.endInclusive) { df.to0Decimal(it) },
+            yTicks = source.valueTicks(ticks, plotLow, range.endInclusive) { df.to0Decimal(it) }.filter { it.fraction >= (floorY ?: 0f) },
             target = source.bg(target),
             targetInfo = targetInfo(target, minBg, maxBg),
             lowest = d?.minPredBG?.let { source.bg(it) }.orEmpty(),
@@ -797,11 +844,23 @@ class TbrDetailsBuilder(
         /** The bars end a little above the largest rate. */
         private const val BAR_HEADROOM = 1.15
 
+        /** The result strip shows the next 120 minutes. */
+        private const val RESULT_MINUTES = 120.0
+
         /** The 40 mg/dL of `min_bg − 0.5 × (min_bg − 40)` in `DetermineBasalSMB`. */
         private const val THRESHOLD_FLOOR_MGDL = 40.0
 
         /** The predictions are 5 min a point. */
         private const val MINUTES_PER_POINT = 5
+
+        /** The floor of the prediction chart: 2.5 mmol/L. Marks below it sit in a strip under it. */
+        internal const val PRED_FLOOR_MGDL = 45.0
+
+        /** The strip under the floor takes this share of the scale above it. */
+        private const val STRIP_SHARE = 0.12
+
+        /** determine_basal stores the predictions from 39 mg/dL on. */
+        private const val CLAMP_MGDL = 39.0
     }
 }
 

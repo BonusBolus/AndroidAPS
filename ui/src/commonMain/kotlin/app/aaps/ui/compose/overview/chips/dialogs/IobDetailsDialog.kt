@@ -13,15 +13,18 @@ import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import app.aaps.ui.UiStrings
 import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.compose.common.Fill
 
-/** Basal IOB is drawn as a lighter shade of the insulin colour. */
-private const val BASAL_ALPHA = 0.5f
+/** The IOB line of the chart: thicker than the areas below it. */
+private val IOB_LINE_WIDTH = 2.5.dp
 
 /** Alpha of the filled areas of the IOB curve. */
 private const val AREA_ALPHA = 0.55f
@@ -85,35 +88,41 @@ data class IobCurvePoint(val x: Float, val bolusY: Float, val totalY: Float, val
 /** IOB dialog: bolus and basal IOB now and in the next hours. */
 @Composable
 fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
-    val bolusColor = AapsTheme.elementColors.insulin
-    val basalColor = bolusColor.copy(alpha = BASAL_ALPHA)
-    val totalColor = MaterialTheme.colorScheme.onSurface
+    val bolusColor = bolusColor()
+    val basalColor = basalColor()
+    val totalColor = iobColor()
+    val negative = state.now.basalEnd < state.now.zero
+    var showBasalInfo by remember { mutableStateOf(false) }
     val bolusLabel = stringResource(InterfacesStrings.bolus)
     val basalLabel = stringResource(CoreUiStrings.basal)
     ChipDetailsDialog(title = stringResource(CoreUiStrings.iob), lines = state.lines, onDismiss = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            SectionHeader(stringResource(UiStrings.chip_details_now), bolusColor, value = state.totalText)
+            SectionHeader(stringResource(UiStrings.chip_details_now), totalColor, value = state.totalText)
             val zeroColor = MaterialTheme.colorScheme.onSurfaceVariant
             val nowDescription = stringResource(UiStrings.a11y_iob_now, state.bolus, state.basal, state.total)
             val now = state.now
             // Steps of the sum on one scale: bolus from 0, basal on from there (left when negative), IOB from 0
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small), modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = nowDescription }) {
                 BarRow(bolusLabel, state.bolus, listOf(TrackSegment(now.zero, now.bolusEnd, bolusColor)), markerFraction = now.zero, markerColor = zeroColor)
-                BarRow(basalLabel, state.basal, listOf(TrackSegment(now.zero, now.basalEnd, basalColor)), markerFraction = now.zero, markerColor = zeroColor)
+                // A negative basal IOB is striped; the popup of the label says what it means
+                BarRow(
+                    basalLabel, state.basal,
+                    listOf(TrackSegment(now.zero, now.basalEnd, basalColor, style = if (negative) SegmentStyle.NEGATIVE else SegmentStyle.SOLID)),
+                    markerFraction = now.zero, markerColor = zeroColor,
+                    onLabelClick = { showBasalInfo = true }, onLabelClickLabel = basalLabel
+                )
                 BarRow(stringResource(CoreUiStrings.iob), state.total, listOf(TrackSegment(now.zero, now.total, totalColor)), markerFraction = now.zero, markerColor = zeroColor, valueBold = true)
             }
             LegendRow(note = stringResource(UiStrings.chip_details_zero_mark)) {}
-            // A negative basal IOB looks like an error without a word on it
-            if (now.basalEnd < now.zero) EquationNote(stringResource(UiStrings.chip_details_negative_basal_iob))
         }
         state.curve?.let { curve -> Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-            SectionHeader(stringResource(UiStrings.chip_details_next_hours), bolusColor, unit = stringResource(CoreUiStrings.insulin_unit_shortname))
+            SectionHeader(stringResource(UiStrings.chip_details_next_hours), totalColor, unit = stringResource(CoreUiStrings.insulin_unit_shortname))
             // Areas standing on 0, as the overview IOB graph: the positive parts stacked above 0 (positive basal
             // IOB is the band above the bolus), negative basal IOB below 0. The total line is drawn last, on top.
             val totalArea = remember(basalColor) { areaLine(basalColor) }
             val bolusArea = remember(bolusColor) { areaLine(bolusColor.copy(alpha = AREA_ALPHA)) }
             val totalLine = remember(totalColor) {
-                LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(totalColor)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.5.dp))
+                LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(totalColor)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = IOB_LINE_WIDTH))
             }
             DetailsChart(
                 series = buildList {
@@ -130,7 +139,7 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
             )
             LegendRow {
                 LegendItem(bolusLabel, bolusColor.copy(alpha = AREA_ALPHA))
-                LegendItem(basalLabel, basalColor)
+                LegendItem(basalLabel, basalColor, if (negative) SwatchStyle.NEGATIVE else SwatchStyle.BOX)
                 LegendItem(stringResource(CoreUiStrings.iob), totalColor, SwatchStyle.LINE)
             }
         } }
@@ -138,10 +147,14 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
             EquationRow {
                 EquationTerm(state.bolus, bolusLabel, bolusColor)
                 EquationOp(Op.PLUS)
-                EquationTerm(state.basal, basalLabel, basalColor)
+                EquationTerm(state.basal, basalLabel, basalTextColor(), onClick = { showBasalInfo = true })
                 EquationOp(if (state.approx) Op.APPROX else Op.EQUALS)
-                EquationTerm(state.total, stringResource(CoreUiStrings.iob), bolusColor, result = true)
+                EquationTerm(state.total, stringResource(CoreUiStrings.iob), totalColor, result = true)
             }
+        }
+        if (showBasalInfo) InfoDialog(basalLabel, onDismiss = { showBasalInfo = false }) {
+            EquationNote(stringResource(UiStrings.chip_details_basal_iob_info))
+            if (negative) EquationNote(stringResource(UiStrings.chip_details_negative_basal_iob))
         }
     }
 }

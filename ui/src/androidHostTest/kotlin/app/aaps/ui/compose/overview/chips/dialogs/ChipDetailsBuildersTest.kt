@@ -93,14 +93,14 @@ internal class ChipDetailsBuildersTest {
     @Test
     fun `target sum in mg-dL adds up`() {
         // (100 − 60) ÷ 1.25 + 60 = 92
-        val a = target(GlucoseUnit.MGDL).adjustment(100.0, 92.0, 1.25, null)
+        val a = target(GlucoseUnit.MGDL).adjustment(100.0, 92.0, 1.25)
         assertThat(listOf(a.profileTarget, a.fixed, a.ratio, a.algorithmTarget, a.floorTarget)).containsExactly("100", "60", "1.25", "92", "80").inOrder()
         assertThat(a.approx).isFalse()
     }
 
     @Test
     fun `target sum in mmol-L uses 3_3`() {
-        val a = target(GlucoseUnit.MMOL).adjustment(100.0, 92.0, 1.25, null)
+        val a = target(GlucoseUnit.MMOL).adjustment(100.0, 92.0, 1.25)
         assertThat(a.fixed).isEqualTo("3.3")
         assertThat(a.profileTarget).isEqualTo("5.6")
         assertThat(a.algorithmTarget).isEqualTo("5.1")
@@ -110,7 +110,7 @@ internal class ChipDetailsBuildersTest {
     @Test
     fun `target held at 80 shows approx`() {
         // (90 − 60) ÷ 2.0 + 60 = 75, raised to the lowest target 80
-        val a = target(GlucoseUnit.MGDL).adjustment(90.0, 80.0, 2.0, null)
+        val a = target(GlucoseUnit.MGDL).adjustment(90.0, 80.0, 2.0)
         assertThat(a.approx).isTrue()
     }
 
@@ -661,13 +661,17 @@ internal class ChipDetailsBuildersTest {
         assertThat(s.approx).isFalse()
         assertThat(s.notYet).isFalse()
         assertThat(s.chart.points.last().minUsed).isTrue()
-        assertThat(s.lines.map { it.text }).containsAtLeast("Absorption now: 19 g/h", "Min carb impact: 8.0 mg/dL / 5 min").inOrder()
+        assertThat(s.lines.map { it.text }).contains("Absorption now: 19 g/h")
+        // The min carb impact is no top line any more: it is in the popup of "MCI"
+        assertThat(s.lines.map { it.text }.filter { it.startsWith("Min carb impact") }).isEmpty()
+        assertThat(s.minInfo).isNotEmpty()
     }
 
     @Test
     fun `E9 min carb impact is not shown as 0 when nothing was absorbing`() {
         val s = cob().build(listOf(cobData(0L, 10.0, 0.0, false, minImpact = 0.0), cobData(300_000L, 5.0, 0.0, false, minImpact = 0.0)), "30 g", 10.0, 300_000L)
-        assertThat(s.lines.map { it.text }.filter { it.startsWith("Min carb impact") }).isEmpty()
+        assertThat(s.minInfo).isEmpty()
+        assertThat(s.chart.points.all { it.minAbsorptionY == null }).isTrue()
     }
 
     @Test
@@ -716,11 +720,35 @@ internal class ChipDetailsBuildersTest {
     @Test
     fun `absorption per hour is the average and marks the min impact part`() {
         // deviation 4 below min 8: absorbed 1.6 g is all min impact; deviation 16 above: absorbed 3.2 g, min part 1.6 g
-        val hours = cob().hours(listOf(cobData(0L, 4.0, 1.6, true), cobData(300_000L, 16.0, 3.2, false)))
+        val hours = cob().hours(listOf(cobData(300_000L, 4.0, 1.6, true), cobData(600_000L, 16.0, 3.2, false)))
         val hour = hours.single()
         assertThat(hour.bar.text).isEqualTo("29 g/h")
+        // Two 5-min values: a part hour with its start and its minutes
+        assertThat(hour.label).contains("10 min")
         // average (1.6 + 3.2) ÷ 2 × 12 = 28.8 g/h; min part 1.6 g each 5 min = 19.2 g/h
         assertThat(hour.minFraction!!).isWithin(1e-4f).of(19.2f / 28.8f)
+    }
+
+    @Test
+    fun `absorption per hour follows the clock`() {
+        // 23:55–00:00 is the hour before; 00:00–00:05 starts the next one
+        val hours = cob().hours(listOf(cobData(0L, 10.0, 1.0, false), cobData(300_000L, 10.0, 1.0, false)))
+        assertThat(hours).hasSize(2)
+    }
+
+    @Test
+    fun `fully absorbed meals of the last hours are offered`() {
+        val now = 10 * 3_600_000L
+        val active = listOf(CobDetailsBuilder.Meal(now - 3_600_000L, 20.0, 10.0, 0.0))
+        val entries = listOf(
+            CA(timestamp = now - 3_600_000L, duration = 0L, amount = 20.0),
+            CA(timestamp = now - 4 * 3_600_000L, duration = 0L, amount = 30.0),
+            CA(timestamp = now - 8 * 3_600_000L, duration = 0L, amount = 40.0)
+        )
+        val absorbed = cob().absorbedMeals(active, entries, now)
+        // The active one is not repeated, the one of 8 h ago is too old
+        assertThat(absorbed.map { it.carbs }).containsExactly(30.0)
+        assertThat(absorbed.single().remaining).isEqualTo(0.0)
     }
 
     @Test
@@ -752,7 +780,10 @@ internal class ChipDetailsBuildersTest {
         val p: OapsProfile = mock()
         whenever(p.current_basal).thenReturn(0.6)
         val s = smb().build(run(smbRt(smbRan), smbGiven = 0.3, profile = p), emptyList(), 0L)
-        assertThat(s.lines.map { it.text }).contains("SMB given: 0.30 U")
+        // The top lines hold only the run line; the SMB given is in the state box
+        assertThat(s.lines).hasSize(1)
+        assertThat(s.state!!.title).contains("0.30 U")
+        assertThat(s.state!!.tone).isEqualTo(StateTone.GOOD)
         val c = s.chain!!
         // 0.86 ÷ 2 = 0.43; min(0.43, 0.30) = 0.30 → 6 steps of 0.05 = 0.30
         assertThat(listOf(c.needed, c.half, c.maxSmb, c.limited, c.steps, c.step, c.smb)).containsExactly("0.86", "0.43", "0.30", "0.30", "6", "0.05", "0.30").inOrder()
@@ -792,7 +823,6 @@ internal class ChipDetailsBuildersTest {
     @Test
     fun `an smb asked for but not given is not shown as given`() {
         val s = smb().build(run(smbRt(smbRan), smbGiven = null), emptyList(), 0L)
-        assertThat(s.lines.map { it.text }).contains("SMB asked for: 0.30 U, not given")
         assertThat(s.tempLine).isEmpty()
         assertThat(s.state!!.title).isEqualTo("SMB allowed")
         // Allowed but not given is not green: it is not a dose
@@ -805,7 +835,6 @@ internal class ChipDetailsBuildersTest {
         val s = smb().build(run(smbRt(d, units = null)), emptyList(), 0L)
         assertThat(s.guard!!.allowed).isFalse()
         assertThat(s.chain).isNull()
-        assertThat(s.lines.map { it.text }).contains("No SMB in this run")
         assertThat(listOf(s.state!!.title, s.state!!.reason)).containsExactly("SMB blocked", "The guard is below the low limit.").inOrder()
         assertThat(s.state!!.tone).isEqualTo(StateTone.BAD)
     }
@@ -877,14 +906,13 @@ internal class ChipDetailsBuildersTest {
     }
 
     @Test
-    fun `guard bar blends COB and UAM and leaves ZT out`() {
+    fun `guard bar blends COB and UAM and does not show ZT`() {
         val d = RtDetails(
             minGuardBG = 115.0, threshold = 63.0, guardUsesCob = true, guardUsesUam = true, guardCarbsFraction = 0.43,
             minCOBGuardBG = 120.0, minUAMGuardBG = 110.0, minZTGuardBG = 50.0, minIOBGuardBG = 100.0
         )
         val bar = smb().guardBar(d)!!
-        assertThat(bar.points.map { it.curve }).containsExactly(PredictionCurve.ZT, PredictionCurve.UAM, PredictionCurve.COB).inOrder()
-        assertThat(bar.points.first { it.curve == PredictionCurve.ZT }.partOfGuard).isFalse()
+        assertThat(bar.points.map { it.curve }).containsExactly(PredictionCurve.UAM, PredictionCurve.COB).inOrder()
         assertThat(bar.carbsLeft).isEqualTo("43% of carbs left")
         assertThat(bar.allowed).isTrue()
         assertThat(bar.lowFraction).isLessThan(bar.guardFraction)

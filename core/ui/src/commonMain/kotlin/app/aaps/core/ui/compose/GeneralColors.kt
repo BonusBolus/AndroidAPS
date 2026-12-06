@@ -45,12 +45,13 @@ import androidx.compose.ui.graphics.Color
  * @property bgTightRange Darker green for the tight range (70-140 mg/dL) part of the TIR bar
  * @property bgLow Color for BG readings below low mark (matches lowColor attr)
  * @property originalBgValue Color for regular CGM BG readings (white/outlined dots)
- * @property iobPrediction Color for IOB-based BG predictions (blue)
+ * @property iobPrediction Color of IOB: the IOB prediction, the IOB graph and the IOB in the detail dialogs (indigo)
  * @property cobPrediction Color for COB-based BG predictions (orange)
  * @property aCobPrediction Color for absorbed COB predictions (lighter orange)
  * @property uamPrediction Color for UAM (unannounced meals) predictions (yellow)
  * @property ztPrediction Color for zero-temp predictions (cyan)
  * @property graphGrid Color for the grid lines on the overview graphs, translucent so a band drawn under them shows through
+ * @property insulinNotUsed Insulin in a detail dialog that does not lead to the dose (a path not taken, a value not used): blue-grey
  * @property graphBgInRange In-range readings on the BG graph: a softer green than [bgInRange], which stays for the big BG number
  * @property graphBgHigh High readings and the HIGH band on the BG graph: as soft as [graphBgInRange], [bgHigh] stays for the big BG number
  * @property graphBgLow Low readings and the LOW band on the BG graph: as soft as [graphBgInRange], [bgLow] stays for the big BG number
@@ -86,6 +87,7 @@ data class GeneralColors(
     val ztPrediction: Color,
     val graphGrid: Color,
     val graphBgInRange: Color,
+    val insulinNotUsed: Color,
     val graphBgHigh: Color,
     val graphBgLow: Color,
     // Loop mode colors
@@ -144,13 +146,14 @@ val LightGeneralColors = GeneralColors(
     bgVeryLow = Color(0xFF8B0000),           // dark red for very low BG (Dexcom TIR 5-range)
     bgVeryHigh = Color(0xFFD84315),          // deep orange-red for very high BG (Dexcom TIR 5-range)
     originalBgValue = Color(0xFFFFFFFF),     // white for regular CGM readings (matches originalBgValueColor attr)
-    iobPrediction = Color(0xFF1E88E5),       // blue for IOB predictions (matches iobColor attr)
+    iobPrediction = Color(0xFF3949AB),       // indigo: IOB everywhere (prediction, IOB graph, detail dialogs)
     cobPrediction = Color(0xFFFB8C00),       // orange for COB predictions (matches cobColor attr)
     aCobPrediction = Color(0x80FB8C00),      // lighter orange for absorbed COB (50% alpha)
     uamPrediction = Color(0xFFC9BD60),       // yellow-ish for UAM predictions (matches uamColor attr)
     ztPrediction = Color(0xFF00D2D2),        // cyan for zero-temp predictions (matches ztColor attr)
     graphGrid = Color(0x6679747E),           // Material outline at 40%, as in dark: outlineVariant at 50% left the grid dots almost invisible on white
     graphBgInRange = Color(0xFF2E9E3E),      // darker soft green: pure green is hard to see on white
+    insulinNotUsed = Color(0xFF90A4AE),      // blue-grey 300: grey with a cool hint, so it still reads as insulin
     graphBgHigh = Color(0xFFE08A1E),         // soft orange
     graphBgLow = Color(0xFFD84848),          // soft red
     // Loop mode colors
@@ -205,13 +208,14 @@ val DarkGeneralColors = GeneralColors(
     bgVeryLow = Color(0xFFB71C1C),           // dark red for very low BG (dark mode, Dexcom TIR 5-range)
     bgVeryHigh = Color(0xFFFB8C00),          // orange for very high BG (dark mode, differentiates from yellow bgHigh)
     originalBgValue = Color(0xFFFFFFFF),     // white for regular CGM readings (same in both modes)
-    iobPrediction = Color(0xFF64B5F6),       // lighter blue for IOB predictions (dark mode)
+    iobPrediction = Color(0xFF9FA8DA),       // light indigo: IOB everywhere (dark mode)
     cobPrediction = Color(0xFFFFB74D),       // lighter orange for COB predictions (dark mode)
     aCobPrediction = Color(0x80FFB74D),      // lighter orange for absorbed COB (50% alpha, dark mode)
     uamPrediction = Color(0xFFE6D39A),       // lighter yellow for UAM predictions (dark mode)
     ztPrediction = Color(0xFF4DD4D4),        // lighter cyan for zero-temp predictions (dark mode)
     graphGrid = Color(0x66938F99),           // Material outline at 40%, about as strong as a Material divider on the dark surface: at 25% the grid almost disappeared
     graphBgInRange = Color(0xFF5CD66A),      // soft green: pure green looks neon on the dark surface
+    insulinNotUsed = Color(0xFF78909C),      // blue-grey 400 (dark mode)
     graphBgHigh = Color(0xFFE3D45A),         // soft yellow
     graphBgLow = Color(0xFFEF6060),          // soft red
     // Loop mode colors (same in both modes)

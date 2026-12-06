@@ -213,7 +213,7 @@ private fun TT.Reason?.toIconColor(): Color = ttReasonColor(AapsTheme.generalCol
  * which cannot be used here because it needs an injected Translator and this is a leaf composable.
  * Null for no reason at all, so nothing is announced rather than a bare "unknown".
  */
-private fun TT.Reason?.toDescription(): TextRef? = when (this) {
+internal fun TT.Reason?.toDescription(): TextRef? = when (this) {
     TT.Reason.CUSTOM       -> CoreUiStrings.custom
     TT.Reason.HYPOGLYCEMIA -> CoreUiStrings.hypo
     TT.Reason.EATING_SOON  -> CoreUiStrings.eatingsoon

@@ -1,5 +1,6 @@
 package app.aaps.ui.compose.overview.chips.dialogs
 
+import app.aaps.core.data.model.TT
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.aps.APSResult
@@ -10,6 +11,7 @@ import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.objects.extensions.target
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.ui.UiStrings
+import app.aaps.ui.compose.overview.chips.toDescription
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.fraction
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.niceRange
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.round
@@ -52,12 +54,26 @@ class TargetDetailsBuilder(
         val to = details?.adjustedTargetBG
         val adjustment =
             if (details?.targetAdjusted == true && from != null && to != null && ratio != null && ratio > 0.0)
-                adjustment(from, to, ratio, history(now))
+                adjustment(from, to, ratio)
             else null
-        return TargetDetailsUiState(lines = lines, adjustment = adjustment)
+        // The running temp target in a box, with its name (the reason it was set)
+        val box = tempTarget?.let { tt ->
+            StateBoxState(
+                title = rh.gs(UiStrings.chip_details_tt_active, tt.reason.toDescription()?.let { rh.gs(it) } ?: tt.reason.text),
+                reason = rh.gs(UiStrings.chip_details_tt_until, pu.fromMgdlToStringWithUnits(tt.target()), dateUtil.timeString(tt.timestamp + tt.duration)),
+                tone = StateTone.NEUTRAL
+            )
+        }
+        return TargetDetailsUiState(
+            lines = lines,
+            adjustment = adjustment,
+            tempTarget = box,
+            tempTargetReason = tempTarget?.reason,
+            history = history(now)
+        )
     }
 
-    internal fun adjustment(fromMgdl: Double, toMgdl: Double, ratio: Double, history: TargetHistory?): TargetAdjustment {
+    internal fun adjustment(fromMgdl: Double, toMgdl: Double, ratio: Double): TargetAdjustment {
         val df = source.decimalFormatter
         val low = minOf(FLOOR_MGDL, fromMgdl, toMgdl) - MARGIN_MGDL
         val high = maxOf(FLOOR_MGDL, fromMgdl, toMgdl) + MARGIN_MGDL
@@ -81,22 +97,32 @@ class TargetDetailsBuilder(
             floorTarget = source.bg(FLOOR_MGDL),
             fixed = source.bg(FIXED_MGDL),
             ratio = ratioText,
-            history = history,
             approx = shownText != algorithmTarget
         )
     }
 
     /** Profile target and target in the algorithm of the stored loop results of the last 24 h. */
-    private suspend fun history(now: Long): TargetHistory? = history(persistenceLayer.getApsResults(now - T.hours(24).msecs(), now), now)
+    private suspend fun history(now: Long): TargetHistory? {
+        val start = now - T.hours(24).msecs()
+        // A temp target that started before the window is not in the "from time" list
+        val tempTargets = (listOfNotNull(persistenceLayer.getTemporaryTargetActiveAt(start)) + persistenceLayer.getTemporaryTargetDataFromTime(start, true))
+            .filter { it.isValid }.distinctBy { it.id }
+        return history(persistenceLayer.getApsResults(start, now), now, tempTargets)
+    }
 
-    internal fun history(results: List<APSResult>, now: Long): TargetHistory? {
+    internal fun history(results: List<APSResult>, now: Long, tempTargets: List<TT> = emptyList()): TargetHistory? {
         val start = now - T.hours(24).msecs()
         val sorted = results.sortedBy { it.date }
-        val algorithm = sorted.filter { it.targetBG > 0.0 }.map { it.date to it.targetBG }
-        if (algorithm.size < 2) return null
-        val profile = sorted.mapNotNull { r -> (r.rawData() as? RT)?.details?.profileTargetBG?.let { r.date to it } }
-        // The range is made from the two targets only; the floor line is left out when it is outside it
-        val values = algorithm.map { it.second } + profile.map { it.second }
+        fun tempTargetAt(time: Long): TT? = tempTargets.lastOrNull { time >= it.timestamp && time < it.timestamp + it.duration }
+        // While a temp target runs, profile target and target in the algorithm are the same: one line of its own
+        val all = sorted.filter { it.targetBG > 0.0 }
+        if (all.size < 2) return null
+        val algorithm = all.filter { tempTargetAt(it.date) == null }.map { it.date to it.targetBG }
+        val profile = sorted.filter { tempTargetAt(it.date) == null }.mapNotNull { r -> (r.rawData() as? RT)?.details?.profileTargetBG?.let { r.date to it } }
+        val tempParts = all.mapNotNull { r -> tempTargetAt(r.date)?.let { it to (r.date to r.targetBG) } }
+            .groupBy({ it.first }, { it.second })
+        // The range is made from the targets only; the floor line is left out when it is outside it
+        val values = all.map { it.targetBG } + profile.map { it.second }
         val (range, ticks) = niceRange(source.bgValue(values.min()), source.bgValue(values.max()), 3)
         val lo = range.start
         val hi = range.endInclusive
@@ -121,9 +147,16 @@ class TargetDetailsBuilder(
             }
             return parts
         }
+        val nowTempTarget = tempTargetAt(all.last().date)
         return TargetHistory(
+            bgUnit = source.bgUnit,
+            profileTarget = profile.lastOrNull()?.let { source.bg(it.second) }.orEmpty(),
+            currentTarget = source.bg(all.last().targetBG),
+            floorTarget = source.bg(FLOOR_MGDL),
+            currentReason = nowTempTarget?.reason,
             profile = steps(profile),
             algorithm = steps(algorithm),
+            tempTargets = tempParts.flatMap { (tt, list) -> steps(list).map { TempTargetPart(it, tt.reason) } },
             floorY = if (floor in lo..hi) fraction(floor, lo, hi) else null,
             xTicks = source.timeTicks(start, now, now, 12),
             yTicks = source.valueTicks(ticks, lo, hi) { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }

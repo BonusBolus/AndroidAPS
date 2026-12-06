@@ -9,6 +9,7 @@ import app.aaps.core.interfaces.aps.IobTotal
 import app.aaps.core.interfaces.aps.MealData
 import app.aaps.core.interfaces.aps.OapsProfile
 import app.aaps.core.interfaces.aps.RT
+import app.aaps.core.interfaces.aps.RtDetails
 import app.aaps.shared.tests.TestBaseWithProfile
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -346,6 +347,79 @@ class DetermineBasalSMBTest : TestBaseWithProfile() {
         // Same input, same result: storing the copies does not change the run
         assertThat(runWithSmb().rate).isEqualTo(rt.rate)
         assertThat(runWithSmb().units).isEqualTo(rt.units)
+    }
+
+    /** The SMB hold back values are the ones the low temp of 0.03 U/h was made from. */
+    @Test
+    fun `display details of the SMB hold back`() {
+        val rt = runWithSmb()
+        val d = rt.details!!
+        // Same result as `a zero temp shorter than 30 minutes keeps only the basal that was not withheld`
+        assertThat(rt.rate).isEqualTo(0.03)
+        assertThat(rt.duration).isEqualTo(30)
+        assertThat(d.microBolusAllowed).isTrue()
+        assertThat(d.smbOnAlways).isTrue()
+        assertThat(d.maxDelta).isEqualTo(5.0)
+        assertThat(d.smbHoldBackInsulin).isNotNull()
+        assertThat(d.smbHoldBackMinutes).isEqualTo(29)
+        assertThat(d.smbLowTempRate).isEqualTo(rt.rate)
+        assertThat(d.keptRunningTemp).isNull()
+    }
+
+    /** ZT stays at 150 (no insulin activity) and its end is not cut: nothing to show. */
+    @Test
+    fun `raw prediction is null when the curve was not changed`() {
+        val rt = runAt(150.0, 5.0)
+        assertThat(rt.details!!.predZtRaw).isNull()
+        assertThat(rt.predBGs!!.ZT!!.toSet()).containsExactly(150)
+    }
+
+    /** BG 60 falling 5 per 5 min: the IOB curve goes under 39 and is stored as 39. */
+    @Test
+    fun `raw prediction keeps the values below 39`() {
+        val rt = runAt(60.0, -5.0)
+        val raw = rt.details!!.predIobRaw!!
+        assertThat(raw.min()).isLessThan(39.0)
+        assertThat(rt.predBGs!!.IOB!!.min()).isEqualTo(39)
+        assertThat(raw.first()).isEqualTo(60.0)
+    }
+
+    /** A temp that is close to the request is left running, and the details say so. */
+    @Test
+    fun `kept running temp is shown`() {
+        val rT = RT(algorithm = APSResult.Algorithm.SMB, runningDynamicIsf = false, details = RtDetails())
+        val result = sut.setTempBasal(1.0, 30, profile(), rT, CurrentTemp(duration = 30, rate = 1.0, minutesrunning = 0))
+        assertThat(result.reason.toString()).contains("no temp required")
+        assertThat(result.rate).isNull()
+        assertThat(result.duration).isNull()
+        assertThat(result.details!!.keptRunningTemp).isTrue()
+
+        val changed = sut.setTempBasal(2.0, 30, profile(), RT(algorithm = APSResult.Algorithm.SMB, runningDynamicIsf = false, details = RtDetails()), CurrentTemp(0, 0.0, null))
+        assertThat(changed.rate).isEqualTo(2.0)
+        assertThat(changed.details!!.keptRunningTemp).isNull()
+    }
+
+    /** Each enable_smb rule sets only its own flag, and the result is the same as without details. */
+    @Test
+    fun `enable_smb names the rule that decided`() {
+        fun check(profile: OapsProfile, meal: MealData, target: Double, expected: Boolean, flag: (RtDetails) -> Boolean?) {
+            val d = RtDetails()
+            assertThat(sut.enable_smb(profile, true, meal, target, d)).isEqualTo(expected)
+            assertThat(sut.enable_smb(profile, true, meal, target)).isEqualTo(expected)
+            assertThat(flag(d)).isTrue()
+            val all = listOf(d.smbOnAlways, d.smbOnCob, d.smbOnAfterCarbs, d.smbOnLowTt, d.smbOffHighTt)
+            assertThat(all.count { it == true }).isEqualTo(1)
+        }
+        check(profile().copy(enableSMB_always = true), noMeal(), 100.0, true) { it.smbOnAlways }
+        check(profile().copy(enableSMB_with_COB = true), noMeal().copy(mealCOB = 10.0), 100.0, true) { it.smbOnCob }
+        check(profile().copy(enableSMB_after_carbs = true), noMeal().copy(carbs = 10.0), 100.0, true) { it.smbOnAfterCarbs }
+        check(profile().copy(enableSMB_with_temptarget = true, temptargetSet = true), noMeal(), 80.0, true) { it.smbOnLowTt }
+        check(profile().copy(enableSMB_always = true, temptargetSet = true), noMeal(), 140.0, false) { it.smbOffHighTt }
+
+        // No rule: no flag
+        val d = RtDetails()
+        assertThat(sut.enable_smb(profile(), true, noMeal(), 100.0, d)).isFalse()
+        assertThat(listOf(d.smbOnAlways, d.smbOnCob, d.smbOnAfterCarbs, d.smbOnLowTt, d.smbOffHighTt).all { it == null }).isTrue()
     }
 
     // --- enable_smb and the temp target thresholds ---------------------------------------------

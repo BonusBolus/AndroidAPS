@@ -10,6 +10,7 @@ import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.fr
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.niceRange
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.round
 import dev.zacsweers.metro.Inject
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
@@ -90,7 +91,8 @@ class IobDetailsBuilder(
                 )
             },
             zeroY = fraction(0.0, lo, hi),
-            xTicks = source.timeTicks(start, end, start, 1),
+            // At most about 4 time labels, more do not fit next to each other
+            xTicks = source.timeTicks(start, end, start, ceil((end - start) / HOUR_MS / MAX_TIME_TICKS).toInt().coerceAtLeast(1)),
             yTicks = source.valueTicks(ticks, lo, hi) { source.decimalFormatter.to1Decimal(it) }
         )
     }
@@ -99,5 +101,10 @@ class IobDetailsBuilder(
 
         /** Room at both ends of the bars, as a share of their span. */
         private const val MARGIN = 0.08
+
+        private const val HOUR_MS = 3_600_000.0
+
+        /** The time axis gets about this many labels at most. */
+        private const val MAX_TIME_TICKS = 4.0
     }
 }

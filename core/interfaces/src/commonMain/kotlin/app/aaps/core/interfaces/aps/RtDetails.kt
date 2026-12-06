@@ -164,7 +164,38 @@ data class RtDetails(
     var smbIntervalMinutes: Int? = null,
     var smbTooSoon: Boolean? = null,
     /** Time of the last bolus the SMB interval counts from, in ms. Null when there was none (time 0). */
-    var lastBolusTime: Long? = null
+    var lastBolusTime: Long? = null,
+    /** The microBolusAllowed input of determine_basal: false when SMB was not allowed before enable_smb. */
+    var microBolusAllowed: Boolean? = null,
+    // Which enable_smb rule decided. Only the one that returned is true, the others stay null.
+    /** SMB on because "enable SMB always" is set. */
+    var smbOnAlways: Boolean? = null,
+    /** SMB on because there is COB. */
+    var smbOnCob: Boolean? = null,
+    /** SMB on because carbs were entered in the last 6 h. */
+    var smbOnAfterCarbs: Boolean? = null,
+    /** SMB on because a low temp target (below 100 mg/dL) is set. */
+    var smbOnLowTt: Boolean? = null,
+    /** SMB off because a high temp target is set and SMB with a high temp target is not allowed. */
+    var smbOffHighTt: Boolean? = null,
+    /** The max delta of the "maxDelta > 20 % of BG" check: max(delta, short avg delta, long avg delta), in mg/dL per 5 min. */
+    var maxDelta: Double? = null,
+    /** The insulin the SMB low temp holds back, in U: (target − (naive eventual BG + minIOBPredBG) ÷ 2) ÷ sens. */
+    var smbHoldBackInsulin: Double? = null,
+    /** The minutes of basal that insulin is, before the "too small for an SMB" rule and the rounding to 30 min. */
+    var smbHoldBackMinutes: Int? = null,
+    /** The rate of the 30 min SMB low temp in U/h, set only when less than 30 minutes are held back. */
+    var smbLowTempRate: Double? = null,
+    /** True when the run ended and left the running temp basal (or no temp) as it was. */
+    var keptRunningTemp: Boolean? = null,
+
+    // The predictions before the clamp to 39..401 mg/dL and before the flat end is cut off, rounded to
+    // whole mg/dL. Set only when that changed the curve, so the device status stays small. Null when a
+    // value was not finite, or when that curve was not stored.
+    var predIobRaw: List<Double>? = null,
+    var predZtRaw: List<Double>? = null,
+    var predCobRaw: List<Double>? = null,
+    var predUamRaw: List<Double>? = null
 )
 
 /** Which part of determine_basal set the temp basal. Null in [RtDetails] for every other part. */

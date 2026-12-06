@@ -15,6 +15,19 @@
   max IOB with negative IOB, the not given part, the guard text, markers that are not on the drawn line).
   Clearer look: green only when an SMB was given, limits in a neutral colour, red only for stops, the state box
   at the top, a triangle for the lowest value after start, and short notes for the guard and negative IOB.
+- Colours, app-wide: IOB, bolus, SMB and basal each have their own blue. In the chip dialogs SMB and basal are
+  a little lighter. Grey for values not used, stripes for values below 0.
+- SMB dialog: the checks in the order of the code (① settings … ⑦ SMB interval) with a decision line where the
+  run decided; steps after it are grey. Fixed scales for the SMB bars (with pump steps) and two max IOB bars.
+- Temp basal dialog: state box, predictions, then steps ① low BG guard … ⑥ running temp. The route the loop
+  used is bold, the other grey and crossed out. A strip shows the new temp over the next 2 h, then the decision
+  line and the basal chart.
+- Prediction chart: values below 2.5 mmol/L go into a strip at the bottom, a Full range toggle shows the
+  curves before the algorithm cut them, marks nest by size, and close marks in the strip are joined with a count.
+- COB dialog: absorbed meals of the last 6 h (toggle), hours by clock hour, clickable legend and equation.
+- Target dialog: a state box when a temp target runs; the temp target is drawn in its own colour in the 24 h chart.
+- Algorithm: determine_basal stores the SMB setting flags, max delta, the SMB hold-back values, whether the
+  running temp was kept and the raw prediction curves (RtDetails). Display only: no calculation changed.
 ## UI
 
 - Overview: show the profile glucose target and the current sensitivity-adjusted target, with the active target highlighted. Use a direction arrow for the adjusted target.

@@ -45,7 +45,7 @@ fun SmbChip(
     modifier: Modifier = Modifier
 ) {
     if (maxMinutes <= 0) return
-    val color = if (allowed) AapsTheme.elementColors.insulin else MaterialTheme.colorScheme.error
+    val color = if (allowed) AapsTheme.elementColors.smb else MaterialTheme.colorScheme.error
     val haptic = LocalHapticFeedback.current
     // Same guard as the running mode chip: no 48 dp minimum, so the chip is not padded and centred.
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {

@@ -1,6 +1,15 @@
 package app.aaps.ui.compose.overview.chips.dialogs
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.draw.clip
@@ -14,6 +23,7 @@ import app.aaps.ui.compose.overview.graphs.IN_RANGE_SHADE_ALPHA
 import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.compose.common.Fill
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -21,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.text.font.FontWeight
@@ -34,12 +45,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.ui.CoreUiStrings
@@ -114,8 +127,21 @@ data class TbrDetailsUiState(
     /** The SMB really given in this run, with unit, e.g. "0.30 U". Empty when none was given. */
     val smbGiven: String = "",
     /** Where max basal comes from, shown when the max basal value is tapped. Master only, null otherwise. */
-    val maxBasalSource: MaxBasalSource? = null
+    val maxBasalSource: MaxBasalSource? = null,
+    /** Whether the run kept the running temp or set a new one. Empty when not known. */
+    val runningTemp: String = "",
+    /** The new temp over the next 2 h. Null when no new temp has a rate and a duration. */
+    val result: TbrResult? = null,
+    /** The colour of the decision line: the state title is its text. */
+    val decisionTone: DecisionTone = DecisionTone.NEUTRAL
 )
+
+/**
+ * The new temp as a strip over the next 120 min: [rateFraction] is its height, [durationFraction] its length,
+ * [basalFraction] the dashed line of the basal in the algorithm. All 0..1. [text]: "0.45 U/h for 30 min".
+ */
+@Immutable
+data class TbrResult(val rateFraction: Float, val basalFraction: Float?, val durationFraction: Float, val text: String)
 
 /** The colour of a state box: green (allowed), red (blocked, low stop), the temp basal colour (a temp) or grey. */
 enum class StateTone { GOOD, BAD, ACTIVE, NEUTRAL }
@@ -386,7 +412,11 @@ data class TbrSmbLowTemp(
     /** True when the run went on to the same high temp as without SMB. */
     val sameAsNoSmb: Boolean = false,
     /** Why there is no low temp although the average is below target. Empty otherwise. */
-    val note: String = ""
+    val note: String = "",
+    /** "Held back: 0.50 U = 60 min of profile basal". Empty when not stored. */
+    val heldBack: String = "",
+    /** "Low temp for 30 min: 0.45 U/h", when less than 30 min are held back. Empty otherwise. */
+    val lowTempRate: String = ""
 )
 
 /** The BG predictions chart. All positions are fractions of the plot; an empty list is a missing curve. */
@@ -423,7 +453,13 @@ data class PredictionChart(
     val lowY: Float? = null,
     val low: String = "",
     /** How the low limit is made, shown when it is tapped. Null when not known. */
-    val lowSource: SmbLowSource? = null
+    val lowSource: SmbLowSource? = null,
+    /** Top of the striped strip under the floor (2.5 mmol/L), 0..1: marks below the floor sit in it. Null when none is. */
+    val floorY: Float? = null,
+    /** True for the full range view: no floor, the lines before the clamp, a taller chart. */
+    val fullRange: Boolean = false,
+    /** The full range view of the same run. Null when it would show nothing more. */
+    val full: PredictionChart? = null
 )
 
 /** Naive eventual BG: `BG − IOB × ISF ≈ naive`. Plain numbers in the BG unit and U. */
@@ -438,7 +474,9 @@ data class NaiveEventual(
     /** The ISF used, e.g. "5.6". */
     val isf: String,
     /** The naive eventual BG, e.g. "1.6". */
-    val value: String
+    val value: String,
+    /** True when it is below the floor of the chart: drawn in the strip. */
+    val belowFloor: Boolean = false
 )
 
 /** Which prediction a curve or marker belongs to; picks its colour. */
@@ -469,20 +507,25 @@ data class PredictionMarker(
     /** The full name, for the popup, e.g. "COB: lowest after 90 min". */
     val name: String = "",
     /** True when the drawn line does not have this value: the mark is at the end, at its own height. */
-    val offLine: Boolean = false
+    val offLine: Boolean = false,
+    /** True when it is below the floor of the chart: drawn in the strip. */
+    val belowFloor: Boolean = false,
+    /** True when the algorithm stored 39 mg/dL (2.2 mmol/L) here: the true value can be lower. */
+    val storedClamped: Boolean = false
 )
 
-/** A start line of the lowest values of Pred ↓, with its short [label] and its popup [info]. */
+/** A start line of the lowest values of Pred ↓, with its short [label] and its popup [info]. [uam]: the line of UAM, else of IOB and COB. */
 @Immutable
-data class PredictionStart(val x: Float, val label: String, val info: String)
+data class PredictionStart(val x: Float, val label: String, val info: String, val uam: Boolean = false)
 
 /** Faint shade of the rate option the loop did not use. */
 private const val OPTION_FAINT_ALPHA = 0.3f
 
 /**
- * Temp basal dialog: the basal bars, the SMB state, the two rate options, the predictions, the state of this
- * run, the guard, the insulin needed, the "No SMB" and "With SMB" panels and the basal chart. Every block is
- * always there; a block that does not apply to this run says so.
+ * Temp basal dialog: the state of this run, the predictions, then the steps of the code (① low BG guard,
+ * ② eventual BG, ③ checks that keep the basal, ④ insulin needed, ⑤ the two routes, ⑥ the running temp), the new
+ * temp as a strip, the decision line and the basal chart. Every step is always there; one that does not apply
+ * to this run says so.
  */
 @Composable
 fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
@@ -494,8 +537,53 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
     var option by remember { mutableStateOf<Pair<String, TbrOption>?>(null) }
     var showLow by remember { mutableStateOf(false) }
     ChipDetailsDialog(title = stringResource(CoreUiStrings.temp_basal), lines = state.lines, onDismiss = onDismiss) {
+        // What the loop did and why, before the details
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+            state.state?.let { StateBox(it) }
+            if (!state.tempSet && !state.cancelled) EquationNote(stringResource(UiStrings.chip_details_not_set_note))
+            if (state.cancelled) EquationNote(stringResource(UiStrings.chip_details_temp_cancelled))
+        }
+        state.prediction?.let { chart -> PredictionSection(chart, onInfo = { info = it }) }
+        // ① The low BG guard: below it the loop sets a zero temp
+        TbrStep {
+            CheckRow("1", stringResource(UiStrings.chip_details_tbr_step_guard), state.guard?.let { state.lowGuard == null })
+            state.guard?.let {
+                GuardRow(
+                    guardBg = it.guardBg,
+                    low = it.low,
+                    allowed = it.allowed,
+                    below = it.below,
+                    result = it.result,
+                    onLowClick = if (state.prediction?.lowSource != null) ({ showLow = true }) else null
+                )
+            }
+            state.lowGuard?.let { LowGuardSteps(it) }
+        }
+        // ② Eventual BG below min BG: a low temp
+        TbrStep {
+            CheckRow("2", stringResource(UiStrings.chip_details_tbr_step_eventual), if (state.lowTemp != null) false else null)
+            state.lowTemp?.let { LowTempRate(it) }
+        }
+        // ③ The checks that keep the basal: then there is no sum
+        TbrStep {
+            CheckRow("3", stringResource(UiStrings.chip_details_tbr_step_basal), null)
+            if (state.rate == null && state.lowTemp == null && state.noSmbNote.isNotEmpty()) EquationNote(state.noSmbNote)
+        }
+        // ④ The insulin needed
+        TbrStep {
+            CheckRow("4", stringResource(UiStrings.chip_details_needed), null)
+            state.needed?.let { NeededCard(it) }
+        }
+        // ⑤ The two routes: the one the loop used is bold, the other grey and crossed out
+        TbrStep {
+            CheckRow("5", stringResource(UiStrings.chip_details_tbr_step_routes), null)
+            if (state.smbLine.isNotEmpty()) EquationNote(state.smbLine, toneColor(state.smbTone))
+            val noSmbLabel = noSmbLabel()
+            val withSmbLabel = stringResource(UiStrings.chip_details_with_smb)
+            val basal = basalColor()
+            val basalText = basalTextColor()
             StackedBarRows(state.maxBasalFraction, limit) {
+                // The profile basal is only a reference: grey, never crossed out
                 state.profileBasal?.let { BarRow(stringResource(CoreUiStrings.profile), it, tempBasal.copy(alpha = PROFILE_ALPHA)) }
                 // A tap on "Algorithm" shows how the basal in the algorithm is made
                 state.algorithmBasal?.let {
@@ -507,13 +595,6 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
                         onLabelClickLabel = stringResource(UiStrings.chip_details_basal_how)
                     )
                 }
-            }
-            SoftDivider()
-            if (state.smbLine.isNotEmpty()) EquationNote(state.smbLine, toneColor(state.smbTone))
-            // The two rate options: the one the loop used is solid and says "used", the other faint
-            val noSmbLabel = stringResource(UiStrings.chip_details_no_smb)
-            val withSmbLabel = stringResource(UiStrings.chip_details_with_smb)
-            StackedBarRows(state.maxBasalFraction, limit) {
                 listOf(noSmbLabel to state.noSmb, withSmbLabel to state.withSmb).forEach { (label, it) ->
                     BarRow(
                         label = label,
@@ -521,12 +602,13 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
                             ?: stringResource(UiStrings.chip_details_none_value),
                         segments = buildList {
                             val bar = it.bar ?: return@buildList
-                            add(TrackSegment(0f, bar.fraction, if (it.active) tempBasal else tempBasal.copy(alpha = OPTION_FAINT_ALPHA)))
-                            state.notGiven?.takeIf { _ -> it.active }?.let { ng -> add(TrackSegment(state.maxBasalFraction ?: 1f, ng.requestedFraction, tempBasal, outline = true)) }
+                            add(TrackSegment(0f, bar.fraction, if (it.active) basal else basal.copy(alpha = OPTION_FAINT_ALPHA)))
+                            state.notGiven?.takeIf { _ -> it.active }?.let { ng -> add(TrackSegment(state.maxBasalFraction ?: 1f, ng.requestedFraction, basal, outline = true)) }
                         },
-                        valueBold = it.active,
                         onLabelClick = { option = label to it },
-                        onLabelClickLabel = stringResource(UiStrings.chip_details_what_is, label)
+                        onLabelClickLabel = stringResource(UiStrings.chip_details_what_is, label),
+                        emphasis = basalText,
+                        struck = !it.active
                     )
                 }
             }
@@ -541,45 +623,40 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
                     )
                 }
             }
-            if (!state.tempSet && !state.cancelled) EquationNote(stringResource(UiStrings.chip_details_not_set_note))
-            if (state.cancelled) EquationNote(stringResource(UiStrings.chip_details_temp_cancelled))
-            // What the loop did and why, right under the result
-            state.state?.let { StateBox(it) }
-        }
-        state.prediction?.let { chart -> PredictionSection(chart, onInfo = { info = it }) }
-        Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
-            HorizontalDivider()
-            state.guard?.let {
-                GuardRow(
-                    guardBg = it.guardBg,
-                    low = it.low,
-                    allowed = it.allowed,
-                    below = it.below,
-                    result = it.result,
-                    onLowClick = if (state.prediction?.lowSource != null) ({ showLow = true }) else null
-                )
+            // The sum of each route; the one not used is grey
+            Column(
+                modifier = Modifier.alpha(if (state.noSmb.active) 1f else UNUSED_ROUTE_ALPHA),
+                verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
+            ) {
+                SectionHeader(noSmbLabel, basalText)
+                val rate = state.rate
+                when {
+                    rate != null                 -> RateSumBar(rate, state, onBasalClick = if (state.basalSum != null) ({ showBasalSum = true }) else null)
+                    state.noSmbNote.isNotEmpty() -> EquationNote(state.noSmbNote)
+                    else                         -> EquationNote(stringResource(UiStrings.chip_details_not_calculated))
+                }
             }
-            state.lowGuard?.let { LowGuardSteps(it) }
-            state.needed?.let { NeededCard(it) }
-        }
-        // "No SMB": the rate from the insulin needed
-        Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            SectionHeader(noSmbLabel(), tempBasal)
-            val rate = state.rate
-            val lowTemp = state.lowTemp
-            when {
-                rate != null    -> RateSumBar(rate, state, onBasalClick = if (state.basalSum != null) ({ showBasalSum = true }) else null)
-                lowTemp != null -> LowTempRate(lowTemp)
-                else            -> EquationNote(state.noSmbNote)
+            Column(
+                modifier = Modifier.alpha(if (state.withSmb.active) 1f else UNUSED_ROUTE_ALPHA),
+                verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
+            ) {
+                SectionHeader(withSmbLabel, basalText)
+                state.smbLowTemp?.let {
+                    SmbLowTempBar(it, smbGiven = state.smbGiven.isNotEmpty())
+                    if (it.heldBack.isNotEmpty()) EquationNote(it.heldBack)
+                    if (it.lowTempRate.isNotEmpty()) EquationNote(it.lowTempRate)
+                } ?: EquationNote(state.withSmbNote)
             }
         }
-        // "With SMB": what the SMB part does with the basal
-        Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            SectionHeader(stringResource(UiStrings.chip_details_with_smb), tempBasal)
-            state.smbLowTemp?.let { SmbLowTempBar(it, smbGiven = state.smbGiven.isNotEmpty()) } ?: EquationNote(state.withSmbNote)
+        // ⑥ Keep the running temp or set the new one
+        TbrStep {
+            CheckRow("6", stringResource(UiStrings.chip_details_tbr_step_running), null)
+            if (state.runningTemp.isNotEmpty()) EquationNote(state.runningTemp)
         }
-        if (state.reason.isNotEmpty()) ReasonBox(state.reason)
+        state.result?.let { ResultStrip(it) }
+        state.state?.let { DecisionLine(it.title, state.decisionTone) }
         state.basal?.let { BasalSection(it) }
+        if (state.reason.isNotEmpty()) ReasonBox(state.reason)
     }
     info?.let { PredictionInfoDialog(it, state.prediction?.naive, onDismiss = { info = null }) }
     state.maxBasalSource?.let { if (showMaxBasal) MaxBasalDialog(it, onDismiss = { showMaxBasal = false }) }
@@ -588,6 +665,52 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
     option?.let { (title, it) ->
         InfoDialog(title, onDismiss = { option = null }) {
             it.info.forEach { line -> EquationNote(line) }
+        }
+    }
+}
+
+/** One step of the temp basal chain. */
+@Composable
+private fun TbrStep(content: @Composable ColumnScope.() -> Unit) =
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium), content = content)
+
+/** Shade of the route the loop did not use. */
+private const val UNUSED_ROUTE_ALPHA = 0.45f
+
+/** Height of the strip of the new temp. */
+private val RESULT_STRIP_HEIGHT = 36.dp
+
+/**
+ * The new temp over the next 2 h: a block as high as the rate and as long as the duration. The dashed line is
+ * the basal in the algorithm; below it, the part the temp holds back is grey and dashed.
+ */
+@Composable
+private fun ResultStrip(result: TbrResult) {
+    val fill = basalColor()
+    val line = MaterialTheme.colorScheme.onSurface
+    val grey = notUsedColor()
+    val track = MaterialTheme.colorScheme.surfaceContainerLow
+    Column(
+        verticalArrangement = Arrangement.spacedBy(AapsSpacing.small),
+        modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = result.text }
+    ) {
+        SectionHeader(stringResource(UiStrings.chip_details_tbr_result), basalTextColor(), value = result.text)
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(RESULT_STRIP_HEIGHT)
+                .clip(MaterialTheme.shapes.small)
+                .background(track)
+        ) {
+            val width = size.width * result.durationFraction
+            val left = if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f
+            val top = size.height * (1f - result.rateFraction)
+            drawRect(fill, Offset(left, top), Size(width, size.height - top))
+            result.basalFraction?.let { b ->
+                val y = size.height * (1f - b)
+                if (y < top) drawRect(grey, Offset(left, y), Size(width, top - y), style = Stroke(CHART_STROKE.toPx(), pathEffect = dashEffect()))
+                drawLine(line, Offset(0f, y), Offset(size.width, y), CHART_STROKE.toPx(), pathEffect = dashEffect())
+            }
         }
     }
 }
@@ -604,10 +727,10 @@ internal fun toneColor(tone: StateTone): Color = when (tone) {
     StateTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
-/** What happened in this run and why: a tinted box with a check (good), a cross (bad) or no sign. */
+/** What happened in this run and why: a tinted box with a check (good), a cross (bad) or no sign. [color] replaces the colour of the tone. */
 @Composable
-internal fun StateBox(state: StateBoxState) {
-    val tint = toneColor(state.tone)
+internal fun StateBox(state: StateBoxState, color: Color? = null) {
+    val tint = color ?: toneColor(state.tone)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium),
@@ -1148,75 +1271,155 @@ private fun MarkerKind.texts(): Pair<TextRef, TextRef> = when (this) {
     MarkerKind.LOWEST_AFTER_START -> UiStrings.chip_details_legend_lowest_after to UiStrings.chip_details_legend_lowest_after_info
 }
 
+/** Alpha of the stripes of the strip under the floor. */
+private const val STRIP_ALPHA = 0.5f
+
+/** The full range chart is this much taller: the lines can go far below the floor. */
+private const val FULL_RANGE_HEIGHT = 1.3f
+
+/** Marks in the strip under the floor closer than this (share of the width) are joined into one with a count. */
+private const val STRIP_JOIN = 0.06f
+
+/** Marks nest instead of moving apart: the diamond is the largest, the dot the smallest, the triangle on top. */
+private val NAIVE_SIZE = 8.dp
+private val LOWEST_SIZE = 6.dp
+private val EVENTUAL_SIZE = 3.5.dp
+private val AFTER_START_SIZE = 5.dp
+
+/** The size of a marker kind, see [NAIVE_SIZE]. */
+private fun MarkerKind.size(): Dp = when (this) {
+    MarkerKind.EVENTUAL           -> EVENTUAL_SIZE
+    MarkerKind.LOWEST             -> LOWEST_SIZE
+    MarkerKind.LOWEST_AFTER_START -> AFTER_START_SIZE
+}
+
+/** The drawing order: the largest first, so the smaller ones sit inside; the triangle last, on top. */
+private fun MarkerKind.layer(): Int = when (this) {
+    MarkerKind.LOWEST             -> 0
+    MarkerKind.EVENTUAL           -> 1
+    MarkerKind.LOWEST_AFTER_START -> 2
+}
+
 /**
- * The predicted BG chart with target, in-range shade, the start lines and the marked points. Above it a short
- * legend of the three marker symbols, under it the prediction lines. A tap on a symbol, a line name, a marker,
- * a start line, the target or the low limit opens its explanation.
+ * The predicted BG chart with target, in-range shade, the start lines and the marked points. Above it the key
+ * of the marker symbols, under it the lines of the chart (low, target, start lines) and the prediction lines.
+ * A tap on a symbol, a name, the title or the chart opens its explanation; a tap in the chart lists every mark
+ * near it. "Full range" shows the lines without the floor.
  */
 @Composable
 internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) -> Unit) {
+    var fullRange by rememberSaveable { mutableStateOf(false) }
+    val shown = if (fullRange) chart.full ?: chart else chart
     val colors = PredictionCurve.entries.associateWith { predictionColor(it) }
-    val curves = mapOf(PredictionCurve.IOB to chart.iob, PredictionCurve.ZT to chart.zt, PredictionCurve.COB to chart.cob, PredictionCurve.UAM to chart.uam)
+    val curves = mapOf(PredictionCurve.IOB to shown.iob, PredictionCurve.ZT to shown.zt, PredictionCurve.COB to shown.cob, PredictionCurve.UAM to shown.uam)
     val target = AapsTheme.elementColors.tempTarget
     val range = AapsTheme.generalColors.graphBgInRange
     val start = MaterialTheme.colorScheme.onSurface
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    val naive = chart.naive
+    val uamStart = colors.getValue(PredictionCurve.UAM)
+    val naive = shown.naive
     val lowColor = MaterialTheme.colorScheme.error
     var legend by remember { mutableStateOf<MarkerKind?>(null) }
-    var marker by remember { mutableStateOf<PredictionMarker?>(null) }
+    var picked by remember { mutableStateOf<List<Int>>(emptyList()) }
     var startLine by remember { mutableStateOf<PredictionStart?>(null) }
     var showTarget by remember { mutableStateOf(false) }
     var showLow by remember { mutableStateOf(false) }
+    // Marks in the strip that are close together are drawn as one, with their count
+    val stripGroups = remember(shown) {
+        val below = shown.markers.indices.filter { shown.markers[it].belowFloor }.sortedBy { shown.markers[it].point.x }
+        val groups = mutableListOf<MutableList<Int>>()
+        below.forEach { i ->
+            val last = groups.lastOrNull()
+            if (last != null && shown.markers[i].point.x - shown.markers[last.first()].point.x < STRIP_JOIN) last.add(i) else groups.add(mutableListOf(i))
+        }
+        groups.flatMap { g -> g.map { it to g } }.toMap()
+    }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         HorizontalDivider()
-        SectionHeader(stringResource(UiStrings.chip_details_predicted_bg), quiet)
-        // The three marker symbols, each with its explanation
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+            Box(modifier = Modifier.weight(1f)) {
+                SectionHeader(
+                    stringResource(UiStrings.chip_details_predicted_bg),
+                    quiet,
+                    info = stringResource(UiStrings.chip_details_prediction_key) + "\n\n" + stringResource(UiStrings.chip_details_curve_missing)
+                )
+            }
+            if (chart.full != null) FilterChip(
+                selected = fullRange,
+                onClick = { fullRange = !fullRange },
+                label = { Text(stringResource(UiStrings.chip_details_full_range), style = MaterialTheme.typography.labelSmall) }
+            )
+        }
+        // Row 1: the marker symbols, each with its explanation; they wrap on a narrow screen
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
             MarkerKind.entries.forEach { kind ->
                 val name = stringResource(kind.texts().first)
                 LegendItem(name, quiet, kind.swatch(), onClick = { legend = kind }, onClickLabel = stringResource(UiStrings.chip_details_what_is, name))
+            }
+            if (naive != null) {
+                val name = stringResource(UiStrings.chip_details_naive)
+                LegendItem(name, infoColor(PredictionInfo.NAIVE), SwatchStyle.DIAMOND, onClick = { onInfo(PredictionInfo.NAIVE) }, onClickLabel = stringResource(UiStrings.chip_details_what_is, name))
             }
         }
         // The prediction dots of the overview BG graph, its faint in-range shade and the target as a dashed line
         val lines = remember(colors) { colors.mapValues { (_, color) -> createPredictionLine(color) } }
         DetailsChart(
             series = curves.map { (curve, points) -> ChartSeries(points, lines.getValue(curve)) },
-            xTicks = chart.xTicks,
-            yTicks = chart.yTicks,
-            description = stringResource(UiStrings.a11y_prediction, chart.xTicks.lastOrNull()?.label.orEmpty(), chart.lowest, chart.eventual, chart.target),
-            shades = listOf(ChartShade(chart.rangeLowY, chart.rangeHighY, range.copy(alpha = IN_RANGE_SHADE_ALPHA))),
-            hLines = listOfNotNull(
-                ChartHLine(chart.targetY, target, label = chart.target, tapId = TAP_TARGET),
-                chart.lowY?.let { ChartHLine(it, lowColor, label = chart.low, tapId = TAP_LOW) }
+            xTicks = shown.xTicks,
+            yTicks = shown.yTicks,
+            description = stringResource(UiStrings.a11y_prediction, shown.xTicks.lastOrNull()?.label.orEmpty(), shown.lowest, shown.eventual, shown.target),
+            shades = listOfNotNull(
+                ChartShade(shown.rangeLowY, shown.rangeHighY, range.copy(alpha = IN_RANGE_SHADE_ALPHA)),
+                shown.floorY?.let { ChartShade(0f, it, quiet.copy(alpha = STRIP_ALPHA), striped = true) }
             ),
-            vLines = chart.starts.mapIndexed { i, s -> ChartVLine(s.x, quiet, label = s.label, tapId = TAP_START + i) },
+            hLines = listOfNotNull(
+                ChartHLine(shown.targetY, target, tapId = TAP_TARGET),
+                shown.lowY?.let { ChartHLine(it, lowColor, tapId = TAP_LOW) }
+            ),
+            vLines = shown.starts.mapIndexed { i, s -> ChartVLine(s.x, if (s.uam) uamStart else quiet, tapId = TAP_START + i, dotted = s.uam) },
             marks = buildList {
                 curves.values.firstOrNull { it.isNotEmpty() }?.first()?.let { add(ChartMark(it, start, size = 4.dp)) }
-                chart.markers.forEachIndexed { i, m ->
+                // The diamond first: the other marks sit inside it
+                naive?.let { add(ChartMark(it.point, start, MarkStyle.DIAMOND, size = NAIVE_SIZE, tapId = TAP_NAIVE)) }
+                shown.markers.indices.sortedBy { shown.markers[it].kind.layer() }.forEach { i ->
+                    val m = shown.markers[i]
+                    val group = stripGroups[i]
+                    // A joined group of the strip: all at the place of its first mark, the count on the first one
+                    val point = group?.let { ChartPoint(shown.markers[it.first()].point.x, m.point.y) } ?: m.point
                     add(
                         ChartMark(
-                            point = m.point,
+                            point = point,
                             color = colors.getValue(m.curve),
                             style = m.kind.mark(),
-                            size = if (m.kind == MarkerKind.EVENTUAL) 4.dp else 5.dp,
+                            size = m.kind.size(),
                             second = m.second?.let { colors.getValue(it) },
-                            tapId = i
+                            tapId = i,
+                            text = if (group != null && group.size > 1 && group.first() == i) stringResource(UiStrings.chip_details_mark_count, group.size) else ""
                         )
                     )
                 }
-                naive?.let { add(ChartMark(it.point, start, MarkStyle.DIAMOND, tapId = TAP_NAIVE)) }
             },
-            onTap = { id ->
+            height = if (shown.fullRange) DETAILS_CHART_HEIGHT * FULL_RANGE_HEIGHT else DETAILS_CHART_HEIGHT,
+            // One part opens its own popup, more parts are listed together
+            onTapAll = { ids ->
+                val one = ids.singleOrNull()
                 when {
-                    id == TAP_TARGET -> showTarget = true
-                    id == TAP_LOW    -> showLow = true
-                    id == TAP_NAIVE  -> onInfo(PredictionInfo.NAIVE)
-                    id >= TAP_START  -> startLine = chart.starts.getOrNull(id - TAP_START)
-                    else             -> marker = chart.markers.getOrNull(id)
+                    one == TAP_TARGET               -> showTarget = true
+                    one == TAP_LOW                  -> showLow = true
+                    one == TAP_NAIVE                -> onInfo(PredictionInfo.NAIVE)
+                    one != null && one >= TAP_START -> startLine = shown.starts.getOrNull(one - TAP_START)
+                    else                            -> picked = ids
                 }
             }
         )
+        // Row 2: the lines of the chart, each with its explanation
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+            if (shown.lowY != null) LegendItem(stringResource(UiStrings.chip_details_low_line, shown.low), lowColor, SwatchStyle.DASHED_LINE, onClick = { showLow = true })
+            LegendItem(stringResource(UiStrings.chip_details_target_line, shown.target), target, SwatchStyle.DASHED_LINE, onClick = { showTarget = true })
+            shown.starts.forEach { s ->
+                LegendItem(s.label, if (s.uam) uamStart else quiet, if (s.uam) SwatchStyle.DOTTED_LINE else SwatchStyle.DASHED_LINE, onClick = { startLine = s })
+            }
+        }
         // The prediction lines, each with its explanation on a tap
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
             PredictionCurve.entries.filter { curves.getValue(it).isNotEmpty() }.forEach { curve ->
@@ -1230,35 +1433,43 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
                     onClickLabel = stringResource(UiStrings.chip_details_what_is, name)
                 )
             }
-            if (naive != null) {
-                val name = stringResource(UiStrings.chip_details_naive)
-                LegendItem(
-                    text = name,
-                    color = infoColor(PredictionInfo.NAIVE),
-                    style = SwatchStyle.DIAMOND,
-                    onClick = { onInfo(PredictionInfo.NAIVE) },
-                    onClickLabel = stringResource(UiStrings.chip_details_what_is, name)
-                )
-            }
         }
-        // What the two marks of the lowest values decide
-        EquationNote(stringResource(UiStrings.chip_details_prediction_key))
     }
     legend?.let { kind -> InfoDialog(stringResource(kind.texts().first), onDismiss = { legend = null }) { EquationNote(stringResource(kind.texts().second)) } }
-    marker?.let { m ->
-        InfoDialog(m.name, onDismiss = { marker = null }) {
-            EquationBox {
-                EquationRow {
-                    EquationTerm(m.value, stringResource(curveName(m.curve)), colors.getValue(m.curve), result = true)
-                    m.second?.let { EquationTerm(m.value, stringResource(curveName(it)), colors.getValue(it), result = true) }
+    if (picked.isNotEmpty()) InfoDialog(stringResource(UiStrings.chip_details_marks_here), onDismiss = { picked = emptyList() }) {
+            picked.forEach { id ->
+                when {
+                    id == TAP_TARGET -> EquationNote(stringResource(UiStrings.chip_details_target_line, shown.target))
+                    id == TAP_LOW    -> EquationNote(stringResource(UiStrings.chip_details_low_line, shown.low))
+                    id == TAP_NAIVE  -> naive?.let { EquationNote(stringResource(UiStrings.chip_details_naive_value, it.value)) }
+                    id >= TAP_START  -> shown.starts.getOrNull(id - TAP_START)?.let { EquationNote(it.label) }
+                    else             -> shown.markers.getOrNull(id)?.let { m -> MarkerDetails(m, colors) }
                 }
-                if (m.offLine) EquationNote(stringResource(UiStrings.chip_details_marker_off_line))
             }
         }
+    startLine?.let { s ->
+        InfoDialog(s.label, onDismiss = { startLine = null }) {
+            EquationNote(s.info)
+            EquationNote(stringResource(UiStrings.chip_details_curve_missing))
+        }
     }
-    startLine?.let { s -> InfoDialog(s.label, onDismiss = { startLine = null }) { EquationNote(s.info) } }
-    if (showTarget) InfoDialog(stringResource(CoreUiStrings.target_label), onDismiss = { showTarget = false }) { EquationNote(chart.targetInfo) }
-    chart.lowSource?.let { if (showLow) LowSourceDialog(it, onDismiss = { showLow = false }) }
+    if (showTarget) InfoDialog(stringResource(CoreUiStrings.target_label), onDismiss = { showTarget = false }) { EquationNote(shown.targetInfo) }
+    shown.lowSource?.let { if (showLow) LowSourceDialog(it, onDismiss = { showLow = false }) }
+}
+
+/** One marker in the list of a tap: its name, its value and what to know about where it is drawn. */
+@Composable
+private fun MarkerDetails(m: PredictionMarker, colors: Map<PredictionCurve, Color>) {
+    EquationBox {
+        EquationNote(m.name)
+        EquationRow {
+            EquationTerm(m.value, stringResource(curveName(m.curve)), colors.getValue(m.curve), result = true)
+            m.second?.let { EquationTerm(m.value, stringResource(curveName(it)), colors.getValue(it), result = true) }
+        }
+        if (m.offLine) EquationNote(stringResource(UiStrings.chip_details_marker_off_line))
+        if (m.storedClamped) EquationNote(stringResource(UiStrings.chip_details_marker_clamped))
+        if (m.belowFloor) EquationNote(stringResource(UiStrings.chip_details_marker_below_floor))
+    }
 }
 
 /** The short name of a prediction line, e.g. "COB". */

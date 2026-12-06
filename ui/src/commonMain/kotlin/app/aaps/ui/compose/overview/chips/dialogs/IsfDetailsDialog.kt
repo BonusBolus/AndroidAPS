@@ -28,9 +28,6 @@ import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.overview.graphs.createSeriesLine
 import app.aaps.ui.compose.overview.graphs.rememberSeriesColors
 
-/** Alpha of the shade for the 7-day TDD bar and the 24 h ISF line. */
-private const val SHADE_ALPHA = 0.6f
-
 /** What the Variable ISF dialog shows. All values are display-ready. */
 @Immutable
 data class IsfDetailsUiState(
@@ -143,7 +140,7 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
                     SectionHeader(stringResource(UiStrings.chip_details_tdd), insulin, value = dynamic.tdd)
                     BarRow(stringResource(UiStrings.chip_details_last_8h), dynamic.tddLast8h, insulin)
                     BarRow(stringResource(UiStrings.chip_details_1d), dynamic.tdd1d, insulin)
-                    BarRow(stringResource(UiStrings.chip_details_7d_avg), dynamic.tdd7dAvg, insulin.copy(alpha = SHADE_ALPHA))
+                    BarRow(stringResource(UiStrings.chip_details_7d_avg), dynamic.tdd7dAvg, insulin)
                 }
                 EquationBox {
                     EquationRow(compact = true) {

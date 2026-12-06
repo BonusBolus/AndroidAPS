@@ -10,6 +10,8 @@ import androidx.compose.ui.graphics.Color
  */
 data class ElementColors(
     val insulin: Color,
+    /** SMB (small loop boluses): a lighter, more azure blue than [insulin], so the two are told apart. */
+    val smb: Color,
     val carbs: Color,
     val extendedBolus: Color,
     val tempBasal: Color,
@@ -66,10 +68,11 @@ data class ElementColors(
  * Colors match the light theme values from colors.xml.
  */
 val LightElementColors = ElementColors(
-    insulin = Color(0xFF1E88E5),         // insulin - bolus
+    insulin = Color(0xFF1565C0),         // insulin - bolus (blue 800)
+    smb = Color(0xFF0288D1),             // SMB (light blue 700)
     carbs = Color(0xFFE19701),           // colorCarbsButton
     extendedBolus = Color(0xFFCF8BFE),   // extendedBolus
-    tempBasal = Color(0xFF00FFFF),       // actionBasal
+    tempBasal = Color(0xFF00ACC1),       // basal (cyan 600): the cyan of actionBasal, dark enough for white
     tempTarget = Color(0xFF6BD16B),      // tempTargetConfirmation
     profileSwitch = Color(0xFF000000),   // profileSwitch (black for light mode)
     runningMode = Color(0xFFFFB400),     // hardcoded in drawable
@@ -121,10 +124,11 @@ val LightElementColors = ElementColors(
  * Colors match the dark theme values from colors.xml (night folder).
  */
 val DarkElementColors = ElementColors(
-    insulin = Color(0xFF67DFE8),         // insulin - bolus
+    insulin = Color(0xFF42A5F5),         // insulin - bolus (blue 400; the old cyan looked like temp basal)
+    smb = Color(0xFF4FC3F7),             // SMB (light blue 300)
     carbs = Color(0xFFFFAE01),           // colorCarbsButton (night)
     extendedBolus = Color(0xFFCF8BFE),   // extendedBolus (night)
-    tempBasal = Color(0xFF00FFFF),       // actionBasal
+    tempBasal = Color(0xFF80DEEA),       // basal (cyan 200)
     tempTarget = Color(0xFF77DD77),      // tempTargetConfirmation (night)
     profileSwitch = Color(0xFFFFFFFF),   // profileSwitch (white for dark mode)
     runningMode = Color(0xFFFFB400),     // hardcoded in drawable

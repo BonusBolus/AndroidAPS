@@ -1,5 +1,6 @@
 package app.aaps.ui.compose.overview.chips.dialogs
 
+import app.aaps.core.data.model.TT
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
@@ -158,14 +159,19 @@ internal object ChipDetailsSamples {
             algorithmTarget = "4.8",
             floorTarget = "4.4",
             fixed = "3.3",
-            ratio = "1.49",
-            history = TargetHistory(
-                profile = listOf(listOf(ChartPoint(0f, 0.8f), ChartPoint(1f, 0.8f))),
-                algorithm = listOf((0..12).map { ChartPoint(it / 12f, 0.55f - 0.15f * it / 12) }),
-                floorY = 0.2f,
-                xTicks = listOf(ScaleTick(0f, "−24h"), ScaleTick(0.5f, "−12h"), ScaleTick(1f, "now")),
-                yTicks = listOf(ScaleTick(0f, "4"), ScaleTick(0.5f, "5"), ScaleTick(1f, "6"))
-            )
+            ratio = "1.49"
+        ),
+        history = TargetHistory(
+            profile = listOf(listOf(ChartPoint(0f, 0.8f), ChartPoint(0.4f, 0.8f)), listOf(ChartPoint(0.6f, 0.8f), ChartPoint(1f, 0.8f))),
+            algorithm = listOf((0..4).map { ChartPoint(it / 10f, 0.55f - 0.05f * it / 4) }, (6..10).map { ChartPoint(it / 10f, 0.5f - 0.1f * (it - 6) / 4) }),
+            tempTargets = listOf(TempTargetPart(listOf(ChartPoint(0.42f, 0.95f), ChartPoint(0.58f, 0.95f)), TT.Reason.ACTIVITY)),
+            floorY = 0.2f,
+            xTicks = listOf(ScaleTick(0f, "−24h"), ScaleTick(0.5f, "−12h"), ScaleTick(1f, "now")),
+            yTicks = listOf(ScaleTick(0f, "4"), ScaleTick(0.5f, "5"), ScaleTick(1f, "6")),
+            bgUnit = "mmol/L",
+            profileTarget = "5.6",
+            currentTarget = "4.8",
+            floorTarget = "4.4"
         )
     )
 
@@ -188,6 +194,26 @@ internal object ChipDetailsSamples {
     /** Temp target running: no adjustment, only the lines. */
     val targetUnchanged = TargetDetailsUiState(
         lines = listOf(DialogLine("Profile target: 5.6"), DialogLine("Target in algorithm: 4.4 (temp target)", emphasis = LineEmphasis.VALUE))
+    )
+
+    /** Temp target running, with the box and the 24 h chart. */
+    val targetTempTarget = TargetDetailsUiState(
+        lines = listOf(DialogLine("Temp Target: 4.4 mmol/L"), DialogLine("Target in algorithm: 4.4 mmol/L", emphasis = LineEmphasis.VALUE)),
+        tempTarget = StateBoxState("Temp target active: Eating soon", "4.4 mmol/L until 14:30", StateTone.NEUTRAL),
+        tempTargetReason = TT.Reason.EATING_SOON,
+        history = TargetHistory(
+            profile = listOf(listOf(ChartPoint(0f, 0.6f), ChartPoint(0.9f, 0.6f))),
+            algorithm = listOf((0..9).map { ChartPoint(it / 10f, 0.6f) }),
+            tempTargets = listOf(TempTargetPart(listOf(ChartPoint(0.92f, 0.2f), ChartPoint(1f, 0.2f)), TT.Reason.EATING_SOON)),
+            floorY = 0.1f,
+            xTicks = listOf(ScaleTick(0f, "−24h"), ScaleTick(0.5f, "−12h"), ScaleTick(1f, "now")),
+            yTicks = listOf(ScaleTick(0f, "4"), ScaleTick(0.5f, "5"), ScaleTick(1f, "6")),
+            bgUnit = "mmol/L",
+            profileTarget = "5.6",
+            currentTarget = "4.4",
+            floorTarget = "4.4",
+            currentReason = TT.Reason.EATING_SOON
+        )
     )
 
     private val iobBolus = listOf(0.70f, 0.62f, 0.42f, 0.23f, 0.09f, 0.01f)
@@ -322,8 +348,7 @@ internal object ChipDetailsSamples {
         lines = listOf(
             DialogLine("Carbs: 60 g"),
             DialogLine("COB: 26(10) g", emphasis = LineEmphasis.VALUE),
-            DialogLine("Absorption now: 13 g/h"),
-            DialogLine("Min carb impact: 0.44 mmol/L / 5 min")
+            DialogLine("Absorption now: 13 g/h")
         ),
         cob = "26(10) g",
         meals = listOf(
@@ -337,7 +362,8 @@ internal object ChipDetailsSamples {
                     x = i / (cobDeviations.size - 1f),
                     deviationY = devY(cobDeviations[i]),
                     minUsed = cobDeviations[i] < 0.44,
-                    absorptionY = devY(0.0) + (1f - devY(0.0)) * (maxOf(cobDeviations[i], 0.44) / 1.5).toFloat()
+                    absorptionY = devY(0.0) + (1f - devY(0.0)) * (maxOf(cobDeviations[i], 0.44) / 1.5).toFloat(),
+                    minAbsorptionY = devY(0.0) + (1f - devY(0.0)) * (0.44 / 1.5).toFloat()
                 )
             },
             zeroY = devY(0.0),
@@ -346,8 +372,8 @@ internal object ChipDetailsSamples {
             deviationTicks = listOf(ScaleTick(devY(0.0), "0"), ScaleTick(devY(1.0), "1"))
         ),
         hours = listOf(
-            CobHour("12:05", BarValue("10 g/h", 0.4f), 0.38f),
-            CobHour("13:05", BarValue("25 g/h", 1f), 0.38f)
+            CobHour("12:25 · 35 min", BarValue("10 g/h", 0.4f), 0.38f),
+            CobHour("13:00", BarValue("25 g/h", 1f), 0.3f)
         ),
         deviation = "0.56",
         minDeviation = "0.44",
@@ -392,6 +418,12 @@ internal fun TargetDetailsDialogMgdlPreview() {
 @Composable
 internal fun TargetDetailsDialogUnchangedPreview() {
     MaterialTheme { TargetDetailsDialog(ChipDetailsSamples.targetUnchanged, onDismiss = {}) }
+}
+
+@Preview(showBackground = true)
+@Composable
+internal fun TargetDetailsDialogTempTargetPreview() {
+    MaterialTheme { TargetDetailsDialog(ChipDetailsSamples.targetTempTarget, onDismiss = {}) }
 }
 
 @Preview(showBackground = true)
