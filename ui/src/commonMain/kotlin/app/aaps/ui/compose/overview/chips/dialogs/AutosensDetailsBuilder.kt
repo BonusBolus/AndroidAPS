@@ -152,8 +152,6 @@ class AutosensDetailsBuilder(
             approx = df.to2Decimal(limited) != ratioText || (result.dataFactor ?: 1.0) != 1.0,
             isfIsAverage = isfIsAverage,
             dataNote = result.dataFactor?.takeIf { it < 1.0 }?.let { source.rh.gs(UiStrings.chip_details_too_little_data, (it * 100).roundToInt()) }.orEmpty(),
-            // The share is (values − 12) ÷ 36, as AbstractSensitivityPlugin.fillResult: back to the number of values
-            dataValues = result.dataFactor?.takeIf { it < 1.0 }?.let { (FULL_VALUES - DATA_RAMP * (1 - it)).roundToInt() },
             limits = limits(ratio8h, ratio24h, result.ratio)
         )
     }
@@ -300,10 +298,6 @@ class AutosensDetailsBuilder(
         private const val SCALE_MARGIN = 0.05
         private const val SCALE_LOW = 0.7
         private const val SCALE_HIGH = 1.2
-
-        /** Deviation values for the full ratio (4 h of 5 min values), and the values over which the ratio ramps up (12 to 48). */
-        private const val FULL_VALUES = 48.0
-        private const val DATA_RAMP = 36.0
 
         /** The sensResult the APS plugins write when autosens is off. */
         private const val AUTOSENS_DISABLED = "autosens disabled"

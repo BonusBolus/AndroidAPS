@@ -125,8 +125,7 @@ class TbrDetailsBuilder(
                 approx = df.to2Decimal(round(algorithmBasal, 2) + 2 * round(insulinReq, 2)) != df.to2Decimal(requested),
                 twiceNeeded = df.to2Decimal(2 * insulinReq),
                 basalFraction = fraction(algorithmBasal, 0.0, top),
-                // Not cut at 0: a rate below 0 is drawn below the zero line
-                rateFraction = (requested / top).toFloat().coerceAtMost(1f)
+                rateFraction = fraction(requested.coerceAtLeast(0.0), 0.0, top)
             ) else null
         val algorithmRate = rt?.rate
         val algorithmDuration = rt?.duration
@@ -153,28 +152,6 @@ class TbrDetailsBuilder(
                     else                                                                                   -> rh.gs(UiStrings.chip_details_smb_hold_zero)
                 }
                 val (avgText, targetText) = source.bgPair(avg, target)
-                // How much basal the SMB path holds back, as DetermineBasalSMB works it out (display only):
-                // ( target − avg ) ÷ ISF = U, 60 × U ÷ current basal = minutes
-                val sens = d.sens?.takeIf { it > 0.0 }
-                val hold = if (below && sens != null && basal != null && basal > 0.0 && algorithmBasal != null) {
-                    val worst = (target - avg) / sens
-                    val minutes = (60 * worst / basal).roundToInt()
-                    val given = if (lowTempSet) algorithmRate else null
-                    SmbHold(
-                        target = targetText,
-                        average = avgText,
-                        isf = source.bg(sens),
-                        worstCase = df.to2Decimal(worst),
-                        basal = approxText(df.to2Decimal(basal), basalApprox),
-                        minutes = minutes.toString(),
-                        short = minutes in 1..29,
-                        algorithmBasal = df.to2Decimal(algorithmBasal),
-                        rate = given?.let { df.to2Decimal(it) }.orEmpty(),
-                        duration = if (lowTempSet) algorithmDuration?.let { rh.gs(CoreUiStrings.format_mins, it) }.orEmpty() else "",
-                        basalFraction = fraction(algorithmBasal, 0.0, top),
-                        rateFraction = given?.let { fraction(it, 0.0, top) }
-                    )
-                } else null
                 TbrSmbLowTemp(
                     naive = source.bg(naive),
                     minIob = source.bg(minIob),
@@ -190,26 +167,24 @@ class TbrDetailsBuilder(
                     lowTempSet = lowTempSet,
                     // The run went on to the same high temp as without SMB: only then is it the same
                     sameAsNoSmb = !lowTempSet && noSmb?.fromSum == true,
-                    note = note,
-                    hold = hold
+                    note = note
                 )
             } else null
         } else null
         val guard = d?.minGuardBG?.let { g -> d.threshold?.let { th -> guardRow(g, th, zeroTemp = d.lowGuardZeroTemp == true) } }
         val lowGuard = if (d?.lowGuardZeroTemp == true && rt.rate != null) lowGuard(rt, basal, basalApprox) else null
-        val lowTemp = if (d?.lowTempInsulinReq != null && lowGuard == null) lowTemp(rt, basal, top) else null
+        val lowTemp = if (d?.lowTempInsulinReq != null && lowGuard == null) lowTemp(rt, basal) else null
         // "Not given" only when the high temp asked for more than max basal (the SMB low temp also stores the
         // rate asked for, but does not use it), and no SMB went out in this run: an SMB gives that insulin anyway
         val notGiven = if (capped && path == TempBasalPath.HIGH_TEMP && smbGiven == null) TbrNotGiven(fraction(requested, 0.0, top), source.insulinUnits((requested - maxSafe) * 0.5)) else null
         val smbBox = smbStateBox(rh, d, smbGiven?.takeIf { it > 0.0 }?.let { source.insulinUnits(it) })
-        val state = tbrState(run, runningTempText)
+        val state = tbrState(run)
         return TbrDetailsUiState(
             lines = lines,
             profileBasal = basal?.let { bar(it) },
             algorithmBasal = algorithmBasal?.let { bar(it) },
             tempSet = tempSet,
             cancelled = cancelled,
-            zeroTemp = rate != null && rate <= 0.0,
             smbLine = smbBox.title,
             smbTone = smbBox.tone,
             noSmb = TbrOption(
@@ -325,7 +300,7 @@ class TbrDetailsBuilder(
     }
 
     /** What the temp basal of this run is, and why: the state box. */
-    private fun tbrState(run: LoopRunInfo?, runningTempText: String? = null): StateBoxState {
+    private fun tbrState(run: LoopRunInfo?): StateBoxState {
         val rh = source.rh
         val rt = run?.rt
         val d = rt?.details
@@ -348,14 +323,9 @@ class TbrDetailsBuilder(
         return when {
             d == null || rt.bg == null -> box(UiStrings.chip_details_state_no_bg_title, UiStrings.chip_details_no_bg_run, StateTone.NEUTRAL)
             run.cancel                 -> box(UiStrings.chip_details_state_cancel_title, reason, StateTone.NEUTRAL)
-            // No new temp: say what goes on running
-            rate == null               -> StateBoxState(
-                runningTempText?.let { rh.gs(UiStrings.chip_details_state_keep_running, it) } ?: rh.gs(UiStrings.chip_details_state_keep_profile),
-                rh.gs(reason ?: UiStrings.chip_details_state_keep_reason),
-                StateTone.NEUTRAL
-            )
-            // A zero temp gives no basal: red, not the blue of insulin given
-            rate <= 0.0                -> box(UiStrings.chip_details_state_zero_title, reason, StateTone.BAD)
+            rate == null               -> box(UiStrings.chip_details_state_keep_title, reason ?: UiStrings.chip_details_state_keep_reason, StateTone.NEUTRAL)
+            d.lowGuardZeroTemp == true -> box(UiStrings.chip_details_state_zero_title, reason, StateTone.BAD)
+            rate <= 0.0                -> box(UiStrings.chip_details_state_zero_title, reason, StateTone.ACTIVE)
             basal != null && rate < basal -> box(UiStrings.chip_details_state_low_title, reason, StateTone.ACTIVE)
             basal != null && rate > basal -> box(UiStrings.chip_details_state_high_title, reason, StateTone.ACTIVE)
             else                       -> box(UiStrings.chip_details_state_basal_title, reason, StateTone.NEUTRAL)
@@ -571,7 +541,7 @@ class TbrDetailsBuilder(
      * The low temp when eventual BG is below min BG: `2 × ( eventual − target ) ÷ ISF = needed` (negative), then
      * `basal + 2 × needed = rate`. A rate of 0 or less is a zero temp.
      */
-    internal fun lowTemp(rt: RT, algorithmBasal: Double?, top: Double = 1.0): TbrLowTemp? {
+    internal fun lowTemp(rt: RT, algorithmBasal: Double?): TbrLowTemp? {
         val d = rt.details ?: return null
         val eventual = rt.eventualBG ?: return null
         val target = rt.targetBG ?: return null
@@ -595,10 +565,7 @@ class TbrDetailsBuilder(
             rateApprox = df.to2Decimal(round(basal, 2) + 2 * round(insulinReq, 2)) != df.to2Decimal(requested),
             result = df.to2Decimal(result),
             duration = rt.duration?.let { source.rh.gs(CoreUiStrings.format_mins, it) }.orEmpty(),
-            zeroTemp = requested <= 0.0,
-            basalFraction = fraction(basal, 0.0, top),
-            rateFraction = (requested / top).toFloat().coerceAtMost(1f),
-            resultFraction = fraction(result, 0.0, top)
+            zeroTemp = requested <= 0.0
         )
     }
 
@@ -889,10 +856,8 @@ internal fun smbStateBox(rh: TextResolver, d: RtDetails?, given: String? = null)
             }
         )
     }
-    // Blue: an SMB was given; green: it may be given; red: blocked
     val tone = when {
-        gave                       -> StateTone.ACTIVE
-        state == SmbState.ALLOWED  -> StateTone.GOOD
+        gave                       -> StateTone.GOOD
         state == SmbState.BLOCKED  -> StateTone.BAD
         else                       -> StateTone.NEUTRAL
     }

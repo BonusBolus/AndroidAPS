@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.semantics
 import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
+import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
@@ -18,6 +19,9 @@ import androidx.compose.ui.unit.dp
 import app.aaps.ui.UiStrings
 import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.compose.common.Fill
+
+/** Basal IOB is drawn as a lighter shade of the insulin colour. */
+private const val BASAL_ALPHA = 0.5f
 
 /** Alpha of the filled areas of the IOB curve. */
 private const val AREA_ALPHA = 0.55f
@@ -81,15 +85,14 @@ data class IobCurvePoint(val x: Float, val bolusY: Float, val totalY: Float, val
 /** IOB dialog: bolus and basal IOB now and in the next hours. */
 @Composable
 fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
-    // The colours of the overview graph: bolus triangles and basal area; IOB its own indigo
-    val bolusColor = smbColor()
-    val basalColor = basalColor()
-    val totalColor = iobColor()
+    val bolusColor = AapsTheme.elementColors.insulin
+    val basalColor = bolusColor.copy(alpha = BASAL_ALPHA)
+    val totalColor = MaterialTheme.colorScheme.onSurface
     val bolusLabel = stringResource(InterfacesStrings.bolus)
     val basalLabel = stringResource(CoreUiStrings.basal)
     ChipDetailsDialog(title = stringResource(CoreUiStrings.iob), lines = state.lines, onDismiss = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            SectionHeader(stringResource(UiStrings.chip_details_now), totalColor, value = state.totalText)
+            SectionHeader(stringResource(UiStrings.chip_details_now), bolusColor, value = state.totalText)
             val zeroColor = MaterialTheme.colorScheme.onSurfaceVariant
             val nowDescription = stringResource(UiStrings.a11y_iob_now, state.bolus, state.basal, state.total)
             val now = state.now
@@ -104,7 +107,7 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
             if (now.basalEnd < now.zero) EquationNote(stringResource(UiStrings.chip_details_negative_basal_iob))
         }
         state.curve?.let { curve -> Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-            SectionHeader(stringResource(UiStrings.chip_details_next_hours), totalColor, unit = stringResource(CoreUiStrings.insulin_unit_shortname))
+            SectionHeader(stringResource(UiStrings.chip_details_next_hours), bolusColor, unit = stringResource(CoreUiStrings.insulin_unit_shortname))
             // Areas standing on 0, as the overview IOB graph: the positive parts stacked above 0 (positive basal
             // IOB is the band above the bolus), negative basal IOB below 0. The total line is drawn last, on top.
             val totalArea = remember(basalColor) { areaLine(basalColor) }
@@ -135,10 +138,9 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
             EquationRow {
                 EquationTerm(state.bolus, bolusLabel, bolusColor)
                 EquationOp(Op.PLUS)
-                // Basal text in the full colour: the basal fill is too light to read
-                EquationTerm(state.basal, basalLabel, bolusColor)
+                EquationTerm(state.basal, basalLabel, basalColor)
                 EquationOp(if (state.approx) Op.APPROX else Op.EQUALS)
-                EquationTerm(state.total, stringResource(CoreUiStrings.iob), totalColor, result = true)
+                EquationTerm(state.total, stringResource(CoreUiStrings.iob), bolusColor, result = true)
             }
         }
     }

@@ -46,7 +46,6 @@ import androidx.compose.ui.graphics.Color
  * @property bgLow Color for BG readings below low mark (matches lowColor attr)
  * @property originalBgValue Color for regular CGM BG readings (white/outlined dots)
  * @property iobPrediction Color for IOB-based BG predictions (blue)
- * @property iobDetail Colour of IOB in the chip detail dialogs: indigo, so it differs from the bolus (insulin) blue
  * @property cobPrediction Color for COB-based BG predictions (orange)
  * @property aCobPrediction Color for absorbed COB predictions (lighter orange)
  * @property uamPrediction Color for UAM (unannounced meals) predictions (yellow)
@@ -81,7 +80,6 @@ data class GeneralColors(
     val bgVeryHigh: Color,
     val originalBgValue: Color,
     val iobPrediction: Color,
-    val iobDetail: Color,
     val cobPrediction: Color,
     val aCobPrediction: Color,
     val uamPrediction: Color,
@@ -147,7 +145,6 @@ val LightGeneralColors = GeneralColors(
     bgVeryHigh = Color(0xFFD84315),          // deep orange-red for very high BG (Dexcom TIR 5-range)
     originalBgValue = Color(0xFFFFFFFF),     // white for regular CGM readings (matches originalBgValueColor attr)
     iobPrediction = Color(0xFF1E88E5),       // blue for IOB predictions (matches iobColor attr)
-    iobDetail = Color(0xFF3949AB),           // indigo, IOB in the chip detail dialogs
     cobPrediction = Color(0xFFFB8C00),       // orange for COB predictions (matches cobColor attr)
     aCobPrediction = Color(0x80FB8C00),      // lighter orange for absorbed COB (50% alpha)
     uamPrediction = Color(0xFFC9BD60),       // yellow-ish for UAM predictions (matches uamColor attr)
@@ -209,7 +206,6 @@ val DarkGeneralColors = GeneralColors(
     bgVeryHigh = Color(0xFFFB8C00),          // orange for very high BG (dark mode, differentiates from yellow bgHigh)
     originalBgValue = Color(0xFFFFFFFF),     // white for regular CGM readings (same in both modes)
     iobPrediction = Color(0xFF64B5F6),       // lighter blue for IOB predictions (dark mode)
-    iobDetail = Color(0xFF9FA8DA),           // light indigo, IOB in the chip detail dialogs (dark mode)
     cobPrediction = Color(0xFFFFB74D),       // lighter orange for COB predictions (dark mode)
     aCobPrediction = Color(0x80FFB74D),      // lighter orange for absorbed COB (50% alpha, dark mode)
     uamPrediction = Color(0xFFE6D39A),       // lighter yellow for UAM predictions (dark mode)

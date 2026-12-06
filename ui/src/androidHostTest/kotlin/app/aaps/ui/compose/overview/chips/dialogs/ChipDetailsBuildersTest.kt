@@ -325,8 +325,8 @@ internal class ChipDetailsBuildersTest {
         assertThat(s.notGiven).isNull()
         assertThat(s.smbGiven).isEqualTo("0.30 U")
         assertThat(s.smbLine).isEqualTo("SMB given: 0.30 U")
-        // Blue: an SMB really went out
-        assertThat(s.smbTone).isEqualTo(StateTone.ACTIVE)
+        // Green only when an SMB really went out
+        assertThat(s.smbTone).isEqualTo(StateTone.GOOD)
         assertThat(s.state!!.reason).isEqualTo("With the SMB, basal is held back.")
         assertThat(s.reason).isEmpty()
     }
@@ -337,8 +337,7 @@ internal class ChipDetailsBuildersTest {
         val s = tbr().build(run(rt(smbDetails, rate = 0.0, duration = 30, units = 0.3), smbGiven = null), 1.0, null, null)
         assertThat(s.smbGiven).isEmpty()
         assertThat(s.smbLine).isEqualTo("SMB allowed")
-        // Green: an SMB may be given, but none went out
-        assertThat(s.smbTone).isEqualTo(StateTone.GOOD)
+        assertThat(s.smbTone).isEqualTo(StateTone.NEUTRAL)
     }
 
     @Test
@@ -489,8 +488,6 @@ internal class ChipDetailsBuildersTest {
         assertThat(state(highTemp, rate = 2.0).title).isEqualTo("High temp")
         assertThat(state(highTemp, rate = 0.5).reason).isEqualTo("The insulin needed is below 0.")
         assertThat(state(RtDetails(algorithmBasal = 1.0, lowGuardZeroTemp = true), rate = 0.0).tone).isEqualTo(StateTone.BAD)
-        // Any zero temp gives no basal: red, not the blue of insulin given
-        assertThat(state(RtDetails(algorithmBasal = 1.0, lowTempInsulinReq = -1.0), rate = 0.0).tone).isEqualTo(StateTone.BAD)
     }
 
     @Test
@@ -775,34 +772,8 @@ internal class ChipDetailsBuildersTest {
         val d = smbRan.copy(insulinReqUncapped = 3.2, maxIobLimited = false)
         val room = smb().build(run(smbRt(d).also { it.IOB = -0.6; it.insulinReq = 3.2 }), emptyList(), 0L).iobRoom!!
         assertThat(room.cut).isFalse()
-        // The needed 3.2 U fits in the room of 3.6 U
-        assertThat(room.neededEnd!!).isLessThan(room.roomEnd)
+        assertThat(room.roomEnd).isGreaterThan(room.maxIob)
         assertThat(room.negativeRoom).isEqualTo("IOB below 0: 0.60 U more room")
-    }
-
-    @Test
-    fun `the bars from needed to smb share one scale with 0 on it`() {
-        val c = smb().build(run(smbRt(smbRan), smbGiven = 0.3), emptyList(), 0L).chain!!
-        // 0 is a little right of the start, needed is the longest bar, max SMB 0.30 is inside the scale
-        assertThat(c.zeroFraction).isGreaterThan(0f)
-        assertThat(c.neededFraction).isGreaterThan(c.halfFraction)
-        assertThat(c.smbFraction).isGreaterThan(c.zeroFraction)
-        assertThat(c.maxFraction).isNotNull()
-        assertThat(c.given).isTrue()
-        // A needed below 0 goes to the left of 0
-        val d = smbRan.copy(insulinReqUncapped = -0.6, microBolusUnrounded = -0.3, microBolus = -0.3)
-        val negative = smb().build(run(smbRt(d, units = null).also { it.insulinReq = -0.6 }), emptyList(), 0L).chain!!
-        assertThat(negative.neededFraction).isLessThan(negative.zeroFraction)
-        assertThat(negative.given).isFalse()
-    }
-
-    @Test
-    fun `a zero temp is flagged and a kept temp names what runs on`() {
-        assertThat(tbr().build(run(rt(highTemp, rate = 0.0, duration = 30)), 1.0, null, null).zeroTemp).isTrue()
-        assertThat(tbr().build(run(rt(highTemp, rate = 1.5, duration = 30)), 1.0, null, null).zeroTemp).isFalse()
-        val kept = tbr().build(run(rt(RtDetails(algorithmBasal = 1.0))), 1.0, "0.80 U/h", null).state!!
-        assertThat(kept.title).isEqualTo("Running temp stays: 0.80 U/h")
-        assertThat(tbr().build(run(rt(RtDetails(algorithmBasal = 1.0))), 1.0, null, null).state!!.title).isEqualTo("No temp: the profile basal runs")
     }
 
     @Test
@@ -824,9 +795,8 @@ internal class ChipDetailsBuildersTest {
         assertThat(s.lines.map { it.text }).contains("SMB asked for: 0.30 U, not given")
         assertThat(s.tempLine).isEmpty()
         assertThat(s.state!!.title).isEqualTo("SMB allowed")
-        // Allowed but not given is green (may be given), not the blue of a dose; the top line is red
-        assertThat(s.state!!.tone).isEqualTo(StateTone.GOOD)
-        assertThat(s.lines.first { it.text == "SMB asked for: 0.30 U, not given" }.tone).isEqualTo(StateTone.BAD)
+        // Allowed but not given is not green: it is not a dose
+        assertThat(s.state!!.tone).isEqualTo(StateTone.NEUTRAL)
     }
 
     @Test
