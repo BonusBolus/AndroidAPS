@@ -300,13 +300,21 @@ internal object ChipDetailsSamples {
         noSmb = TbrOption(BarValue("2.0", 0.8f), active = true, info = listOf("Basal + 2 × needed, up to max basal.")),
         withSmb = TbrOption(info = listOf("SMB off")),
         state = StateBoxState("High temp", "More insulin is needed.", StateTone.ACTIVE),
-        withSmbNote = "SMB is off for this run (settings or conditions).",
+        decisionEarly = false,
         maxBasalFraction = 0.8f,
         maxBasal = "2.0 U/h",
         prediction = prediction,
         needed = TbrNeeded(lowest = "9.6", target = "4.8", isf = "5.6", insulinReq = "0.86", insulinReqText = "0.86 U"),
         rate = TbrRate(basal = "0.89", insulinReq = "0.86", rate = "2.61", cappedAt = "2.0", twiceNeeded = "1.72", basalFraction = 0.36f, rateFraction = 0.96f),
-        guard = TbrGuard(guardBg = "6.4", low = "3.5", result = "No stop for low BG"),
+        guardBar = SmbGuardBar(
+            points = listOf(GuardBarMark(0.55f, "6.4", PredictionCurve.IOB, partOfGuard = true)),
+            lowFraction = 0.1f, low = "3.5", guardFraction = 0.55f, guard = "6.4", allowed = true,
+            guardFrom = listOf(PredictionCurve.IOB), minBgFraction = 0.4f, minBg = "5.6", eventualFraction = 1f, eventual = "16.0", eventualOff = true
+        ),
+        delta = DeltaCheck(
+            maxDelta = DeltaRow(value = "0.12", limit = "1.40", zero = 0.12f, valueFraction = 0.18f, limitFraction = 0.8f),
+            minDelta = DeltaRow(value = "0.05", limit = "-0.10", zero = 0.6f, valueFraction = 0.65f, limitFraction = 0.5f)
+        ),
         basal = basal(newTemp = 2.0, noSmb = null)
     )
 
@@ -318,11 +326,11 @@ internal object ChipDetailsSamples {
         noSmb = TbrOption(BarValue("≈ 2.0", 0.8f), info = listOf("Basal + 2 × needed, up to max basal.")),
         withSmb = TbrOption(BarValue("0.00", 0f), active = true, info = listOf("With SMB: SMB 0.30 U is given anyway.")),
         state = StateBoxState("Zero temp", "With the SMB, basal is held back.", StateTone.ACTIVE),
-        withSmbNote = "",
         smbGiven = "0.30 U",
         smbLowTemp = TbrSmbLowTemp(
             naive = "1.6", minIob = "3.2", target = "4.8", rate = "0.00", duration = "30 min",
-            average = "2.4", naiveFraction = 0.08f, minIobFraction = 0.46f, averageFraction = 0.27f, targetFraction = 0.83f
+            average = "2.4", naiveFraction = 0.08f, minIobFraction = 0.46f, averageFraction = 0.27f, targetFraction = 0.83f,
+            hold = TbrHoldBack(isf = "6.2", insulin = "0.23", basal = "0.60", minutes = "23", lowRate = "0.14")
         ),
         basal = basal(newTemp = 0.0, noSmb = 2.0)
     )
@@ -332,10 +340,14 @@ internal object ChipDetailsSamples {
         lines = listOf(DialogLine("Profile basal: 0.60 U/h"), DialogLine("Temp basal: 0.00 U/h", emphasis = LineEmphasis.VALUE)),
         noSmb = TbrOption(BarValue("0.00", 0f), active = true),
         state = StateBoxState("Zero temp", "BG or the guard is below the low limit.", StateTone.BAD),
-        guard = TbrGuard(guardBg = "3.6", low = "3.9", allowed = false, result = "zero temp"),
+        guardBar = SmbGuardBar(
+            points = listOf(GuardBarMark(0.3f, "3.6", PredictionCurve.IOB, partOfGuard = true)),
+            lowFraction = 0.36f, low = "3.9", guardFraction = 0.3f, guard = "3.6", allowed = false,
+            guardFrom = listOf(PredictionCurve.IOB), minBgFraction = 0.7f, minBg = "5.6", eventualFraction = 0.5f, eventual = "4.4", eventualOk = false
+        ),
+        decisionEarly = true,
         needed = null,
         rate = null,
-        noSmbNote = "BG or the guard is below the low limit.",
         reason = "minGuardBG 3.6 < 3.9"
     )
 

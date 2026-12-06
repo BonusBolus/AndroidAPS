@@ -464,7 +464,6 @@
     <string name="chip_details_guard_is_iob">Guard = IOB lowest (no carbs, UAM off).</string>
     <string name="chip_details_zt_not_guard">ZT is not part of the guard.</string>
     <string name="a11y_guard_bar" comment="Screen-reader text of the guard line. %1$s=guard, %2$s=low limit, %3$s=list of lowest predicted values. Example: Guard 6.4, low limit 3.5. Lowest values: ZT 2.8, UAM 6.1, COB 6.7">Guard %1$s, low limit %2$s. Lowest values: %3$s</string>
-    <string name="chip_details_needed_to_smb">From needed to SMB</string>
     <string name="chip_details_iob_part" comment="Label under the max IOB bar. %1$s=IOB with unit. Example: IOB 0.92 U">IOB %1$s</string>
     <string name="chip_details_smb_part" comment="Label under the max IOB bar: what this SMB adds. %1$s=insulin with unit. Example: + SMB 0.30 U">+ SMB %1$s</string>
     <string name="chip_details_basal_how">Basal calculation</string>
@@ -491,7 +490,7 @@
     <string name="a11y_target_history" comment="Screen-reader text of the 24 hour target chart. %1$s=profile target, %2$s=target in the algorithm now, %3$s=lowest possible target. Example: Last 24 hours. Profile target 5.6, target in the algorithm now 4.8. It can not go below 4.4">Last 24 hours. Profile target %1$s, target in the algorithm now %2$s. It can not go below %3$s</string>
     <string name="a11y_prediction" comment="Screen-reader text of the prediction chart. %1$s=time span, %2$s=lowest predicted BG, %3$s=eventual BG, %4$s=target. Example: Predicted BG for +4h. Lowest 9.6, eventual 16.0, target 4.8">Predicted BG for %1$s. Lowest %2$s, eventual %3$s, target %4$s</string>
     <string name="chip_details_range" comment="A range from a low to a high value. %1$s=low, %2$s=high. Example: 0.70–1.20">%1$s–%2$s</string>
-    <string name="chip_details_basal_last_3h">Basal, last 3 h</string>
+    <string name="chip_details_basal_window" comment="Title of the basal chart: from 3 hours ago to 2 hours from now">Basal, −3 h to +2 h</string>
     <string name="chip_details_no_smb_value" comment="Label of the dashed rate it would be without SMB. %1$s=rate. Example: no SMB 2.0">no SMB %1$s</string>
     <string name="chip_details_new_temp" comment="Legend of the new temp basal. %1$s=rate with unit, %2$s=duration. Example: New: 0 U/h · 30 min">New: %1$s · %2$s</string>
     <string name="chip_details_what_is" comment="Screen-reader action of a legend name that opens an explanation. %1$s=name of the line. Example: What is IOB line">What is %1$s</string>
@@ -511,7 +510,7 @@
     <string name="chip_details_naive_line">Naive eventual BG</string>
     <string name="chip_details_naive_line_1">BG − IOB × ISF: where BG ends from the insulin on board alone.</string>
     <string name="chip_details_naive_line_2">No carbs, no rise or fall of now.</string>
-    <string name="a11y_basal_chart" comment="Screen-reader text of the basal chart. %1$s=new rate with unit, %2$s=duration. Example: Basal of the last 3 hours. From now 0 U/h for 30 min">Basal of the last 3 hours. From now %1$s for %2$s</string>
+    <string name="a11y_basal_window" comment="Screen-reader text of the basal chart. %1$s=new rate with unit, %2$s=duration. Example: Basal from 3 hours ago to 2 hours from now. From now 0 U/h for 30 min">Basal from 3 hours ago to 2 hours from now. From now %1$s for %2$s</string>
     <string name="chip_details_grams_per_5_min" comment="Unit: grams of carbs per 5 minutes">g / 5 min</string>
     <string name="a11y_cob_deviations" comment="Screen-reader text of the deviation chart of the COB dialog. %1$s=min carb impact. Example: BG deviations since the first meal, per 5 minutes. Below 0.44, 0.44 is used">BG deviations since the first meal, per 5 minutes. Below %1$s, %1$s is used</string>
     <string name="chip_details_not_given" comment="The insulin the temp basal could not give because of max basal. %1$s=insulin with unit. Example: not given: 0.31 U">not given: %1$s</string>
@@ -542,13 +541,9 @@
     <string name="chip_details_current_basal" comment="Label under the basal rate of now">Current basal</string>
     <string name="chip_details_smb_allowed">SMB allowed</string>
     <string name="chip_details_smb_blocked">SMB blocked</string>
-    <string name="chip_details_no_low_stop">No stop for low BG</string>
     <string name="chip_details_guard_label" comment="Label under the lowest BG of the guard (minGuardBG) in a sum">Guard</string>
     <string name="chip_details_low_label" comment="Label under the low BG limit in a sum">Low limit</string>
     <string name="chip_details_uam_minutes">UAM minutes: IOB is more than COB ÷ IC.</string>
-    <string name="chip_details_smb_given" comment="%1$s=SMB with unit. Example: SMB given: 0.30 U">SMB given: %1$s</string>
-    <string name="chip_details_smb_asked_not_given" comment="The algorithm asked for an SMB, but none was given in this run. %1$s=SMB with unit. Example: SMB asked for: 0.30 U, not given">SMB asked for: %1$s, not given</string>
-    <string name="chip_details_smb_none">No SMB in this run</string>
     <string name="chip_details_smb_off">SMB is off for this run (settings or conditions).</string>
     <string name="chip_details_smb_max_delta">BG rises fast (max delta above 20% of BG): SMB blocked.</string>
     <string name="chip_details_smb_too_soon" comment="%1$d=SMB interval in minutes. Example: Too soon after the last bolus (SMB interval 3 min).">Too soon after the last bolus (SMB interval %1$d min).</string>
@@ -599,10 +594,8 @@
     <string name="chip_details_tdd_ratio" comment="Label under the TDD ratio of dynamic ISF in a sum">TDD ratio</string>
     <string name="chip_details_ratio_label" comment="Label under a ratio in a sum">Ratio</string>
     <string name="chip_details_guard_value" comment="Label of the SMB guard line in the prediction chart. %1$s=BG. Example: guard 6.4">guard %1$s</string>
-    <string name="chip_details_low_value" comment="Label of the low BG limit line in the prediction chart. %1$s=BG. Example: low 3.5">low %1$s</string>
     <string name="chip_details_guard_passed" comment="Screen-reader text of a check mark: the low BG guard is passed">Guard passed</string>
     <string name="chip_details_guard_failed" comment="Screen-reader text of a cross: the low BG guard is not passed">Guard not passed</string>
-    <string name="chip_details_guard_not_checked">Not checked: SMB was already off</string>
     <string name="chip_details_bg_term_how" comment="Screen-reader action of the BG value in the ISF sum: shows how it is made">Show how the BG part is made</string>
     <string name="chip_details_bg_term_title">BG part of the variable ISF</string>
     <string name="chip_details_bg_term_text_1">The higher the BG, the larger this part, and the smaller the variable ISF: insulin works stronger at high BG.</string>
@@ -637,44 +630,25 @@
     <string name="chip_details_pred_low_result" comment="%1$s = BG in the BG unit. Example: Pred ↓ = 115. The steps below show how it is made.">Pred ↓ = %1$s. The steps below show how it is made.</string>
     <string name="chip_details_guard_note">Guard: the lowest predicted BG. It is compared with the low limit.</string>
     <string name="chip_details_prediction_key">▼ Pred ↓ sets the insulin needed. ○ The guard decides about SMB and a stop for low BG.</string>
-    <string name="chip_details_rounded_down" comment="An SMB amount after rounding down to the pump step. %1$s = amount. Example: 0.25 (rounded down)">%1$s (rounded down)</string>
     <string name="chip_details_rounded_away" comment="Legend: the part of an SMB the pump steps rounded away. %1$s=insulin. Example: Rounded down 0.04">Rounded down %1$s</string>
     <string name="chip_details_pump_steps" comment="Label of a bar: the SMB in whole pump steps">Pump steps</string>
-    <string name="chip_details_steps_value" comment="%1$s=SMB, %2$s=number of pump steps, %3$s=one step. Example: 0.30 = 6 × 0.05">%1$s = %2$s × %3$s</string>
-    <string name="chip_details_tbr_step_guard">Low BG guard</string>
-    <string name="chip_details_tbr_step_eventual">Eventual BG against min BG</string>
-    <string name="chip_details_tbr_step_basal">Is a temp needed?</string>
-    <string name="chip_details_tbr_step_routes">Without SMB or with SMB</string>
-    <string name="chip_details_tbr_step_running">Running temp</string>
-    <string name="chip_details_tbr_running_kept">The running temp stays. It is close enough to the new rate.</string>
-    <string name="chip_details_tbr_running_replaced">The new temp replaces the running temp.</string>
-    <string name="chip_details_tbr_held_back" comment="Insulin the SMB low temp holds back. %1$s=insulin, %2$s=minutes. Example: Held back: 0.50 U = 60 min of profile basal">Held back: %1$s = %2$s of profile basal</string>
-    <string name="chip_details_tbr_low_temp_rate" comment="%1$s=rate with unit. Example: Low temp for 30 min: 0.45 U/h">Low temp for 30 min: %1$s</string>
-    <string name="chip_details_tbr_result" comment="Title of a strip that shows the new temp basal over the next 2 hours">Next 2 h</string>
-    <string name="chip_details_tbr_result_value" comment="%1$s=rate with unit, %2$s=duration with unit. Example: 0.45 U/h for 30 min">%1$s for %2$s</string>
-    <string name="chip_details_step_settings">Settings and conditions</string>
-    <string name="chip_details_step_safety">Safety: guard and max delta</string>
-    <string name="chip_details_smb_interval">SMB interval</string>
-    <string name="chip_details_not_calculated">Not calculated in this run</string>
-    <string name="chip_details_cond_loop_allows">Loop allows SMB</string>
-    <string name="chip_details_cond_loop_blocks">Loop does not allow SMB now (open loop, objective or pump)</string>
-    <string name="chip_details_cond_high_tt">High temp target</string>
-    <string name="chip_details_cond_always">SMB always on</string>
-    <string name="chip_details_cond_cob">SMB with COB</string>
-    <string name="chip_details_cond_after_carbs">SMB after carbs</string>
-    <string name="chip_details_cond_low_tt">SMB with a low temp target</string>
-    <string name="chip_details_cond_none">No rule switches SMB on now</string>
-    <string name="chip_details_check_max_delta_ok" comment="%1$s=max BG change per 5 min, %2$s=20 percent of BG, both in the BG unit. Example: Max delta 0.3 ≤ 1.4 (20 % of BG)">Max delta %1$s ≤ %2$s (20 %% of BG)</string>
-    <string name="chip_details_check_max_delta_high" comment="%1$s=max BG change per 5 min, %2$s=20 percent of BG, both in the BG unit. Example: Max delta 1.6 &gt; 1.4 (20 % of BG)">Max delta %1$s &gt; %2$s (20 %% of BG)</string>
-    <string name="chip_details_check_eventual_ok" comment="%1$s=eventual BG, %2$s=min BG. Example: Eventual BG 8.7 ≥ min BG 5.6">Eventual BG %1$s ≥ min BG %2$s</string>
-    <string name="chip_details_check_eventual_low" comment="%1$s=eventual BG, %2$s=min BG. Example: Eventual BG 4.9 &lt; min BG 5.6">Eventual BG %1$s &lt; min BG %2$s</string>
-    <string name="chip_details_check_iob_ok" comment="%1$s=IOB, %2$s=max IOB, in U. Example: IOB 1.10 ≤ max IOB 5.00">IOB %1$s ≤ max IOB %2$s</string>
-    <string name="chip_details_check_iob_high" comment="%1$s=IOB, %2$s=max IOB, in U. Example: IOB 5.40 &gt; max IOB 5.00">IOB %1$s &gt; max IOB %2$s</string>
     <string name="chip_details_decision_no_insulin">No insulin needed</string>
     <string name="chip_details_decision_too_small">Too small for one pump step</string>
     <string name="chip_details_decision_wait">Wait for the SMB interval</string>
     <string name="chip_details_smb_off_setting">SMB is off in the settings</string>
-    <string name="chip_details_needed_below_zero">Needed is below 0: no insulin is needed, so no SMB.</string>
+    <string name="chip_details_marker_end" comment="Label of eventual BG on the BG line. %1$s=BG. Example: → 8.7">→ %1$s</string>
+    <string name="chip_details_marker_end_value" comment="Popup title of the end of a prediction line. %1$s=line name, %2$s=BG. Example: COB → 16.2">%1$s → %2$s</string>
+    <string name="chip_details_key_end" translatable="false">→</string>
+    <string name="chip_details_key_low" translatable="false">↓</string>
+    <string name="chip_details_delta_label" translatable="false">Δ</string>
+    <string name="chip_details_min_delta_label" comment="Short label of the smallest BG change per 5 min, next to a bar. Δ is the sign of change">Δ min</string>
+    <string name="chip_details_delta_limit" comment="Legend of the limit line of the BG change. %1$s=20 percent of BG in the BG unit. Example: max 1.40 (20% of BG)">max %1$s (20%% of BG)</string>
+    <string name="chip_details_delta_expected" comment="Legend of the expected BG change per 5 min. %1$s=value in the BG unit. Example: expected -0.12">expected %1$s</string>
+    <string name="chip_details_delta_info_title">Max delta</string>
+    <string name="chip_details_delta_info">The fastest BG change per 5 min: the largest of the last change and the short and long average change. When it is more than 20 percent of BG, the loop gives no SMB, because such a jump is often sensor noise.</string>
+    <string name="chip_details_min_delta_info_title">Min delta</string>
+    <string name="chip_details_min_delta_info">The slowest BG change per 5 min: the smallest of the last change and the short and long average change. When SMB is not on and it is below the expected change, BG is lower than the insulin explains: the loop keeps the basal.</string>
+    <string name="chip_details_held_back_label" comment="Short label under a number in a sum: insulin the SMB low temp holds back">held back</string>
     <string name="chip_details_smb_given_title" comment="%1$s = insulin with unit. Example: SMB given: 0.30 U">SMB given: %1$s</string>
     <string name="chip_details_option_used" comment="Value of the rate bar the loop used. %1$s = rate. Example: 0.00 · used">%1$s · used</string>
     <string name="chip_details_smb_state_not_reached">SMB skipped</string>
@@ -721,8 +695,6 @@
     <string name="chip_details_same_as_no_smb">same as without SMB</string>
     <string name="chip_details_smb_below_step">No low temp: the SMB is smaller than one pump step.</string>
     <string name="chip_details_smb_hold_zero">No low temp: the time to hold basal back rounds to 0 min.</string>
-    <string name="chip_details_zero_temp_bg_low">zero temp: BG is below the low limit</string>
-    <string name="chip_details_no_zero_temp_rising">no zero temp: IOB is very low and BG rises faster than expected</string>
     <string name="chip_details_negative_iob_room" comment="Legend of the max IOB bar. %1$s=insulin with unit. Example: IOB below 0: 0.60 U more room">IOB below 0: %1$s more room</string>
     <string name="chip_details_marker_off_line">The drawn line does not have this value: the step at 4 h is not drawn, and the line stays between 39 and 401 mg/dL. The mark is at the end, at its own height.</string>
     <string name="chip_details_target_info_floor" comment="%1$s = target, %2$s = min BG, %3$s = max BG, plain numbers in the BG unit">Target %1$s: the lowest target the loop allows. The middle of min BG %2$s and max BG %3$s is lower.</string>

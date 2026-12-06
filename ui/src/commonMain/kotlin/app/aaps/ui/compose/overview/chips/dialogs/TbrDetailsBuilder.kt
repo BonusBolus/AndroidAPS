@@ -169,15 +169,25 @@ class TbrDetailsBuilder(
                     // The run went on to the same high temp as without SMB: only then is it the same
                     sameAsNoSmb = !lowTempSet && noSmb?.fromSum == true,
                     note = note,
-                    // Stored before the "too small for an SMB" rule: only a low temp that was set really holds it back
-                    heldBack = if (!lowTempSet) "" else d.smbHoldBackInsulin?.let { u ->
-                        d.smbHoldBackMinutes?.let { m -> rh.gs(UiStrings.chip_details_tbr_held_back, source.insulinUnits(u), rh.gs(CoreUiStrings.format_mins, m)) }
-                    }.orEmpty(),
-                    lowTempRate = d.smbLowTempRate?.let { rh.gs(UiStrings.chip_details_tbr_low_temp_rate, source.rateUnits(it)) }.orEmpty()
+                    // The sums of the hold back, as `DetermineBasalSMB`: only when the low temp was set
+                    hold = if (!lowTempSet) null else d.smbHoldBackInsulin?.let { u ->
+                        val minutes = d.smbHoldBackMinutes
+                        val isf = d.sens
+                        val current = basal
+                        if (minutes == null || isf == null || current == null) null
+                        else TbrHoldBack(
+                            isf = source.bg(isf),
+                            insulin = df.to2Decimal(u),
+                            basal = df.to2Decimal(current),
+                            minutes = minutes.toString(),
+                            // Under 30 min: a lower rate for 30 min; else a zero temp for 30 or 60 min
+                            lowRate = if (minutes < SMB_LOW_TEMP_MINUTES) d.smbLowTempRate?.let { df.to2Decimal(it) } else null,
+                            zeroTemp = if (minutes >= SMB_LOW_TEMP_MINUTES) algorithmDuration?.let { rh.gs(CoreUiStrings.format_mins, it) } else null
+                        )
+                    }
                 )
             } else null
         } else null
-        val guard = d?.minGuardBG?.let { g -> d.threshold?.let { th -> guardRow(g, th, zeroTemp = d.lowGuardZeroTemp == true) } }
         val lowGuard = if (d?.lowGuardZeroTemp == true && rt.rate != null) lowGuard(rt, basal, basalApprox) else null
         val lowTemp = if (d?.lowTempInsulinReq != null && lowGuard == null) lowTemp(rt, basal) else null
         // "Not given" only when the high temp asked for more than max basal (the SMB low temp also stores the
@@ -185,17 +195,6 @@ class TbrDetailsBuilder(
         val notGiven = if (capped && path == TempBasalPath.HIGH_TEMP && smbGiven == null) TbrNotGiven(fraction(requested, 0.0, top), source.insulinUnits((requested - maxSafe) * 0.5)) else null
         val smbBox = smbStateBox(rh, d, smbGiven?.takeIf { it > 0.0 }?.let { source.insulinUnits(it) })
         val state = tbrState(run)
-        // The new temp over the next 2 h: its height is the rate, the dashed line the basal in the algorithm
-        val stripBasal = algorithmBasal ?: basal
-        val result = if (rate != null && duration != null && duration > 0) {
-            val scale = max(rate, stripBasal ?: 0.0).coerceAtLeast(0.1) * BAR_HEADROOM
-            TbrResult(
-                rateFraction = fraction(rate, 0.0, scale),
-                basalFraction = stripBasal?.let { fraction(it, 0.0, scale) },
-                durationFraction = fraction(duration.toDouble(), 0.0, RESULT_MINUTES),
-                text = rh.gs(UiStrings.chip_details_tbr_result_value, source.rateUnits(rate), rh.gs(CoreUiStrings.format_mins, duration))
-            )
-        } else null
         return TbrDetailsUiState(
             lines = lines,
             profileBasal = basal?.let { bar(it) },
@@ -225,10 +224,14 @@ class TbrDetailsBuilder(
             state = state,
             needed = needed,
             rate = rateSum,
-            noSmbNote = if (rateSum == null) noSmbInfo(rt, smbActive).firstOrNull().orEmpty() else "",
             smbLowTemp = smbLowTemp,
-            withSmbNote = if (smbLowTemp == null) smbBox.reason.ifEmpty { smbBox.title } else "",
-            guard = guard,
+            guardBar = d?.let { guardBar(rt, it) },
+            // Min delta keeps the basal only when SMB is not on
+            delta = d?.let { deltaCheck(rt, it, withMin = it.smbEnabled != true) },
+            mix = d?.let { mix(it) },
+            // The run returned before the insulin needed: low BG, eventual BG below min BG, or the basal kept
+            decisionEarly = d == null || rt.bg == null || d.lowGuardZeroTemp == true || d.naiveBelow40 == true || d.basalRising == true ||
+                d.lowTempInsulinReq != null || d.basalDeltaBelowExpected == true || d.basalInRange == true || d.basalIobAboveMax == true,
             lowGuard = lowGuard,
             lowTemp = lowTemp,
             basal = if (runTime == null || basal == null) null
@@ -238,8 +241,6 @@ class TbrDetailsBuilder(
             notGiven = notGiven,
             smbGiven = smbGiven?.let { source.insulinUnits(it) }.orEmpty(),
             maxBasalSource = run?.oapsProfile?.let { maxBasalSource(it, maxSafe) },
-            runningTemp = d?.keptRunningTemp?.let { rh.gs(if (it) UiStrings.chip_details_tbr_running_kept else UiStrings.chip_details_tbr_running_replaced) }.orEmpty(),
-            result = result,
             // Red: the low BG guard stopped the basal; green: a new temp; grey: nothing changes
             decisionTone = when {
                 state.tone == StateTone.BAD    -> DecisionTone.STOP
@@ -282,23 +283,6 @@ class TbrDetailsBuilder(
 
     /** "≈ text" when [approx]. */
     private fun approxText(text: String, approx: Boolean) = if (approx) source.rh.gs(UiStrings.chip_details_approx_value, text) else text
-
-    /**
-     * The low BG guard row. The sign comes from the numbers; the result from what the run did: [zeroTemp] is the
-     * zero temp of low glucose suspend, also when BG and not the guard was below the low limit. With the guard
-     * below the limit and no zero temp, the run skipped it (IOB very low and BG rising faster than expected).
-     */
-    internal fun guardRow(guard: Double, low: Double, zeroTemp: Boolean): TbrGuard {
-        val below = guard < low
-        val (guardText, lowText) = source.bgPair(guard, low)
-        val result = when {
-            zeroTemp && below -> UiStrings.chip_details_zero_temp
-            zeroTemp          -> UiStrings.chip_details_zero_temp_bg_low
-            below             -> UiStrings.chip_details_no_zero_temp_rising
-            else              -> UiStrings.chip_details_no_low_stop
-        }
-        return TbrGuard(guardText, lowText, allowed = !zeroTemp, below = below, result = source.rh.gs(result))
-    }
 
     /** Why the "No SMB" rate is what it is, one line. */
     private fun noSmbInfo(rt: RT?, smbActive: Boolean): List<String> {
@@ -517,6 +501,119 @@ class TbrDetailsBuilder(
     }
 
     private fun percent(v: Double) = source.rh.gs(CoreUiStrings.units_format_percent, (v * 100).roundToInt())
+
+    /**
+     * The BG checks on one line: the lowest values of the predictions, the guard (minGuardBG, as
+     * `DetermineBasalSMB` blends it), the low limit, min BG and eventual BG. Eventual BG far above the rest is put
+     * at the end after a break mark, so it does not squeeze the other values. Null when the run did not store them.
+     */
+    internal fun guardBar(rt: RT, d: RtDetails): SmbGuardBar? {
+        val guard = d.minGuardBG ?: return null
+        val low = d.threshold ?: return null
+        val usesCob = d.guardUsesCob ?: return null
+        val usesUam = d.guardUsesUam ?: return null
+        val rh = source.rh
+        val points = buildList {
+            d.minIOBGuardBG?.takeIf { !usesCob && !usesUam }?.let { add(GuardBarPoint(it, PredictionCurve.IOB)) }
+            d.minUAMGuardBG?.takeIf { usesUam }?.let { add(GuardBarPoint(it, PredictionCurve.UAM)) }
+            d.minCOBGuardBG?.takeIf { usesCob }?.let { add(GuardBarPoint(it, PredictionCurve.COB)) }
+        }
+        val minBg = d.thresholdMinBg
+        val eventual = rt.eventualBG
+        val base = points.map { it.mgdl } + listOfNotNull(guard, low, minBg)
+        val span = (base.max() - base.min()).coerceAtLeast(EVENTUAL_OFF_SPAN_MGDL)
+        // Far above the other values: drawn at the end of the line
+        val eventualOff = eventual != null && eventual > base.max() + span
+        val values = base + listOfNotNull(eventual?.takeIf { !eventualOff })
+        val lo = values.min()
+        val hi = values.max()
+        val margin = ((hi - lo) * 0.1).coerceAtLeast(5.0)
+        fun at(mgdl: Double) = fraction(mgdl, lo - margin, hi + margin)
+        val fractionCob = d.guardCarbsFraction
+        return SmbGuardBar(
+            points = points.map { GuardBarMark(at(it.mgdl), source.bg(it.mgdl), it.curve, partOfGuard = true) },
+            lowFraction = at(low),
+            low = source.bg(low),
+            guardFraction = at(guard),
+            guard = source.bg(guard),
+            allowed = guard >= low,
+            carbsLeft = fractionCob?.let { rh.gs(UiStrings.chip_details_carbs_left, percent(it)) }.orEmpty(),
+            rest = fractionCob?.let { rh.gs(UiStrings.chip_details_uam_share, percent(1 - it)) }.orEmpty(),
+            carbsFraction = fractionCob?.toFloat()?.coerceIn(0f, 1f),
+            guardFrom = points.map { it.curve }.sortedBy { it != PredictionCurve.COB },
+            minBgFraction = minBg?.let { at(it) },
+            minBg = minBg?.let { source.bg(it) }.orEmpty(),
+            eventualFraction = eventual?.let { if (eventualOff) 1f else at(it) },
+            eventual = eventual?.let { source.bg(it) }.orEmpty(),
+            eventualOff = eventualOff,
+            eventualOk = eventual == null || minBg == null || eventual >= minBg
+        )
+    }
+
+    /** What minGuardBG is made of, as `DetermineBasalSMB` blends it. Null when the run did not store it. */
+    internal fun mix(d: RtDetails): SmbGuardMix? {
+        val guard = d.minGuardBG ?: return null
+        val usesCob = d.guardUsesCob ?: return null
+        val usesUam = d.guardUsesUam ?: return null
+        val cob = d.minCOBGuardBG?.takeIf { usesCob }
+        val uam = d.minUAMGuardBG?.takeIf { usesUam }
+        val share = d.guardCarbsFraction?.takeIf { cob != null && uam != null }
+        val parts = when {
+            cob != null || uam != null -> listOfNotNull(cob?.let { PredictionCurve.COB to source.bg(it) }, uam?.let { PredictionCurve.UAM to source.bg(it) })
+            else                       -> listOfNotNull(d.minIOBGuardBG?.let { PredictionCurve.IOB to source.bg(it) })
+        }
+        if (parts.isEmpty() || (parts.size == 2 && share == null)) return null
+        return SmbGuardMix(
+            parts = parts,
+            carbsShare = share?.let { percent(it) },
+            restShare = share?.let { percent(1 - it) },
+            guard = source.bg(guard),
+            iobOnly = cob == null && uam == null,
+            uamOnly = cob == null && uam != null,
+            ztNote = d.minZTGuardBG != null
+        )
+    }
+
+    /**
+     * The delta rows: max delta against 20 % of BG (`maxDelta > 0.20 × bg` switches SMB off), and with [withMin]
+     * min delta against the expected delta (below it the run keeps the basal when SMB is not on). Null when not stored.
+     */
+    internal fun deltaCheck(rt: RT, d: RtDetails, withMin: Boolean): DeltaCheck? {
+        val bg = rt.bg
+        val max = d.maxDelta?.takeIf { bg != null }?.let { delta ->
+            val limit = MAX_DELTA_SHARE * bg!!
+            deltaRow(delta, limit, bad = delta > limit)
+        }
+        val minDelta = d.minDelta
+        val expected = d.expectedDelta
+        val min = if (withMin && minDelta != null && expected != null) deltaRow(minDelta, expected, bad = minDelta < expected) else null
+        if (max == null && min == null) return null
+        return DeltaCheck(max, min)
+    }
+
+    /** One delta on its own scale: 0 at 12 % and the limit at 80 % when the limit is above 0, else around both. */
+    private fun deltaRow(value: Double, limit: Double, bad: Boolean): DeltaRow {
+        val (zero, raw: (Double) -> Double) = if (limit > 0.0) {
+            DELTA_ZERO to { u: Double -> DELTA_ZERO + (DELTA_LIMIT_AT - DELTA_ZERO) * u / limit }
+        } else {
+            val lo = minOf(0.0, value, limit)
+            val hi = maxOf(0.0, value, limit)
+            val margin = ((hi - lo) * 0.1).coerceAtLeast(1.0)
+            val at = { u: Double -> (u - (lo - margin)) / (hi - lo + 2 * margin) }
+            at(0.0) to at
+        }
+        return DeltaRow(
+            value = source.deviation(value),
+            limit = source.deviation(limit),
+            zero = zero.toFloat(),
+            valueFraction = raw(value).coerceIn(0.0, 1.0).toFloat(),
+            limitFraction = raw(limit).coerceIn(0.0, 1.0).toFloat(),
+            broken = raw(value) > 1.0,
+            bad = bad
+        )
+    }
+
+    private data class GuardBarPoint(val mgdl: Double, val curve: PredictionCurve)
 
     /** `min BG − 0.5 × ( min BG − 40 )`, then the LGS setting when it is higher. Null when the run did not store it. */
     internal fun lowSource(d: RtDetails): SmbLowSource? {
@@ -808,7 +905,8 @@ class TbrDetailsBuilder(
         if (graph == null) return null
         val newTemp = rate?.takeIf { duration != null && duration > 0 }
         val start = now - T.hours(3).msecs()
-        val end = now + T.mins((if (newTemp != null) duration else null)?.toLong() ?: 30L).msecs()
+        val end = now + T.hours(2).msecs()
+        val newTempEnd = now + T.mins(duration?.toLong() ?: 0L).msecs()
         fun window(points: List<GraphDataPoint>, until: Long): List<GraphDataPoint> {
             // The step before the window holds its value into the window
             val before = points.lastOrNull { it.timestamp <= start }?.let { GraphDataPoint(start, it.value) }
@@ -828,7 +926,7 @@ class TbrDetailsBuilder(
             profile = points(profile),
             delivered = points(delivered),
             nowX = fraction(now.toDouble(), start.toDouble(), end.toDouble()),
-            newTempEndX = 1f,
+            newTempEndX = fraction(newTempEnd.toDouble(), start.toDouble(), end.toDouble()),
             newTempY = newTemp?.let { fraction(it, 0.0, range.endInclusive) },
             newTempRate = newTemp?.let { source.rateUnits(it) }.orEmpty(),
             newTempDuration = if (newTemp != null && duration != null) source.rh.gs(CoreUiStrings.format_mins, duration) else "",
@@ -844,8 +942,8 @@ class TbrDetailsBuilder(
         /** The bars end a little above the largest rate. */
         private const val BAR_HEADROOM = 1.15
 
-        /** The result strip shows the next 120 minutes. */
-        private const val RESULT_MINUTES = 120.0
+        /** The SMB hold back: under 30 min a lower rate for 30 min, else a zero temp. */
+        private const val SMB_LOW_TEMP_MINUTES = 30
 
         /** The 40 mg/dL of `min_bg − 0.5 × (min_bg − 40)` in `DetermineBasalSMB`. */
         private const val THRESHOLD_FLOOR_MGDL = 40.0
@@ -858,6 +956,16 @@ class TbrDetailsBuilder(
 
         /** The strip under the floor takes this share of the scale above it. */
         private const val STRIP_SHARE = 0.12
+
+        /** SMB is off when the max delta is more than 20 % of BG (`maxDelta > 0.20 * bg`). */
+        private const val MAX_DELTA_SHARE = 0.2
+
+        /** A delta row: 0 at 12 % of the width, the limit at 80 %. */
+        private const val DELTA_ZERO = 0.12
+        private const val DELTA_LIMIT_AT = 0.8
+
+        /** Eventual BG more than this (or the spread of the other values, if larger) above them is off the guard line. */
+        private const val EVENTUAL_OFF_SPAN_MGDL = 36.0
 
         /** determine_basal stores the predictions from 39 mg/dL on. */
         private const val CLAMP_MGDL = 39.0

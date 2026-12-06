@@ -49,15 +49,9 @@ class SmbDetailsBuilder(
             // The outcome is in the state box, not twice: only the time of the run here
             else add(source.runLine(run.time))
         }
-        // The guard is checked only when the settings allowed SMB in this run; otherwise it is shown as not checked
-        val guard = d?.minGuardBG?.let { g ->
-            d.threshold?.let { th ->
-                val (guardText, lowText) = source.bgPair(g, th)
-                SmbGuard(guardText, lowText, allowed = g >= th, checked = d.smbEnabled == true)
-            }
-        }
         val needed = rt?.let { tbrDetailsBuilder.needed(it) }
-        val chain = if (rt != null && needed != null) chain(rt, d, run.oapsProfile?.current_basal) else null
+        val gave = given != null && given > 0.0
+        val chain = if (rt != null && needed != null) chain(rt, d, run.oapsProfile?.current_basal, gave) else null
         val iob = rt?.IOB
         val maxIob = d?.maxIob
         val iobRoom = if (iob != null && maxIob != null && maxIob > 0.0) {
@@ -101,19 +95,23 @@ class SmbDetailsBuilder(
         val tempLine = if (given != null && run.tempSet && tempRate != null && tempDuration != null && !run.cancel)
             rh.gs(UiStrings.chip_details_smb_temp_line, source.rateUnits(tempRate), rh.gs(CoreUiStrings.format_mins, tempDuration))
         else ""
+        val box = smbStateBox(rh, d, given?.takeIf { it > 0.0 }?.let { source.insulinUnits(it) })
+        val (at, text, tone) = if (run == null) Triple(SmbDecisionAt.TOP, "", DecisionTone.NEUTRAL) else decision(d, gave, chain, box.title)
         return SmbDetailsUiState(
             lines = lines,
             wait = wait(d, run?.time),
-            state = smbStateBox(rh, d, given?.takeIf { it > 0.0 }?.let { source.insulinUnits(it) }),
+            state = box,
             prediction = rt?.let { tbrDetailsBuilder.prediction(it, run.time) },
-            guard = guard,
-            guardBar = d?.let { guardBar(it) },
-            mix = d?.let { mix(it) },
+            guardBar = d?.let { tbrDetailsBuilder.guardBar(rt, it) },
+            delta = d?.let { tbrDetailsBuilder.deltaCheck(rt, it, withMin = false) },
+            mix = d?.let { tbrDetailsBuilder.mix(it) },
             lowSource = d?.let { tbrDetailsBuilder.lowSource(it) },
             needed = needed,
             chain = chain,
             iobRoom = iobRoom,
-            steps = rt?.let { steps(it, d, given, chain) },
+            decisionAt = at,
+            decision = text,
+            decisionTone = tone,
             timeline = timeline(smbs, now),
             tempLine = tempLine,
             reason = if (d == null) rt?.reason?.toString().orEmpty() else ""
@@ -125,17 +123,20 @@ class SmbDetailsBuilder(
      * micro bolus line of `DetermineBasalSMB`. The needed bar is always the full width. Without an SMB part in
      * the run only the needed bar is filled.
      */
-    private fun chain(rt: RT, d: RtDetails?, currentBasal: Double?): SmbChain? {
+    private fun chain(rt: RT, d: RtDetails?, currentBasal: Double?, given: Boolean): SmbChain? {
         val state = smbState(d)
         // The SMB is made from insulinReq after the max IOB limit
         val needed = (if (state == SmbState.ALLOWED) rt.insulinReq else null) ?: tbrDetailsBuilder.neededUnits(rt) ?: return null
         val df = source.decimalFormatter
-        val ran = state == SmbState.ALLOWED && needed > 0.0
+        // With needed above 0 the sum is worked out: from the run when the SMB part ran, else as it would be (only
+        // when max SMB is known: without it the SMB would look larger than the loop could give)
+        val ran = needed > 0.0
+        val stored = state == SmbState.ALLOWED
         val maxBolus = d?.maxBolus
-        val limited = d?.microBolusUnrounded
         val step = d?.bolusIncrement?.takeIf { it > 0.0 }
-        val smb = d?.microBolus
         val half = needed / 2
+        val limited = (if (stored) d?.microBolusUnrounded else null) ?: (if (ran && maxBolus != null) min(half, maxBolus) else null)
+        val smb = (if (stored) d?.microBolus else null) ?: if (ran && limited != null) (step?.let { floor(limited / it + 1e-9) * it } ?: limited) else null
         // One fixed scale for all bars: 0 at 12 %, max SMB at 80 % (without max SMB: needed at 80 %).
         // A value past the end is cut there with a break mark.
         val unit = (maxBolus?.takeIf { it > 0.0 } ?: abs(needed).takeIf { it > 0.0 } ?: 1.0)
@@ -143,9 +144,9 @@ class SmbDetailsBuilder(
         fun at(u: Double) = raw(u).coerceIn(0.0, 1.0).toFloat()
         val rounded = if (ran && limited != null && smb != null && limited - smb > 1e-6) limited - smb else 0.0
         return SmbChain(
-            state = state,
             needed = df.to2Decimal(needed),
             negative = needed <= 0.0,
+            given = given,
             half = if (ran || needed < 0.0) df.to2Decimal(half) else "",
             maxSmb = maxBolus?.let { df.to2Decimal(it) }.orEmpty(),
             limited = if (ran && limited != null) df.to2Decimal(limited) else "",
@@ -173,58 +174,23 @@ class SmbDetailsBuilder(
     }
 
     /**
-     * The checks of the SMB part in the order of `DetermineBasalSMB`: ① settings and conditions, ② guard and max
-     * delta, ③ eventual BG against min BG, ④ IOB against max IOB, ⑤ insulin needed, ⑥ the way to the SMB, ⑦ the
-     * SMB interval; and after which step the run decided.
+     * After which part of the dialog the run decided, in the order of `DetermineBasalSMB`: the short text and the
+     * tone of the line. [title] is the title of the state box, used where it says it best.
      */
-    internal fun steps(rt: RT, d: RtDetails?, given: Double?, chain: SmbChain?): SmbSteps {
+    internal fun decision(d: RtDetails?, given: Boolean, chain: SmbChain?, title: String): Triple<SmbDecisionAt, String, DecisionTone> {
         val rh = source.rh
-        val df = source.decimalFormatter
         val state = smbState(d)
-        val settings = buildList {
-            d?.microBolusAllowed?.let { add(SmbCheck(rh.gs(if (it) UiStrings.chip_details_cond_loop_allows else UiStrings.chip_details_cond_loop_blocks), it)) }
-            if (d?.smbOffHighTt == true) add(SmbCheck(rh.gs(UiStrings.chip_details_cond_high_tt), false))
-            if (d?.smbOnAlways == true) add(SmbCheck(rh.gs(UiStrings.chip_details_cond_always), true))
-            if (d?.smbOnCob == true) add(SmbCheck(rh.gs(UiStrings.chip_details_cond_cob), true))
-            if (d?.smbOnAfterCarbs == true) add(SmbCheck(rh.gs(UiStrings.chip_details_cond_after_carbs), true))
-            if (d?.smbOnLowTt == true) add(SmbCheck(rh.gs(UiStrings.chip_details_cond_low_tt), true))
-            // On, but no rule switched it on in this run
-            if (d?.microBolusAllowed == true && d.smbEnabled == false && d.smbOffHighTt != true)
-                add(SmbCheck(rh.gs(UiStrings.chip_details_cond_none), false))
+        return when {
+            d == null                                -> Triple(SmbDecisionAt.TOP, title, DecisionTone.NEUTRAL)
+            state == SmbState.OFF                    -> Triple(SmbDecisionAt.TOP, title, DecisionTone.STOP)
+            state == SmbState.BLOCKED                -> Triple(SmbDecisionAt.CHECKS, title, DecisionTone.STOP)
+            state == SmbState.NOT_REACHED            -> Triple(if (d.basalIobAboveMax == true) SmbDecisionAt.IOB else SmbDecisionAt.CHECKS, title, DecisionTone.STOP)
+            chain?.negative == true                  -> Triple(SmbDecisionAt.SMB, rh.gs(UiStrings.chip_details_decision_no_insulin), DecisionTone.STOP)
+            chain != null && chain.step.isNotEmpty() && chain.stepCount == 0 -> Triple(SmbDecisionAt.SMB, rh.gs(UiStrings.chip_details_decision_too_small), DecisionTone.STOP)
+            d.smbTooSoon == true                     -> Triple(SmbDecisionAt.END, rh.gs(UiStrings.chip_details_decision_wait), DecisionTone.STOP)
+            given                                    -> Triple(SmbDecisionAt.END, title, DecisionTone.GO)
+            else                                     -> Triple(SmbDecisionAt.END, title, DecisionTone.NEUTRAL)
         }
-        val bg = rt.bg
-        val maxDelta = d?.maxDelta?.takeIf { bg != null }?.let { delta ->
-            val limit = MAX_DELTA_SHARE * bg!!
-            val ok = delta <= limit
-            SmbCheck(rh.gs(if (ok) UiStrings.chip_details_check_max_delta_ok else UiStrings.chip_details_check_max_delta_high, source.deviation(delta), source.deviation(limit)), ok)
-        }
-        val eventual = rt.eventualBG
-        val minBg = d?.thresholdMinBg
-        val eventualCheck = if (eventual != null && minBg != null) {
-            val ok = eventual >= minBg
-            val (e, m) = source.bgPair(eventual, minBg)
-            SmbCheck(rh.gs(if (ok) UiStrings.chip_details_check_eventual_ok else UiStrings.chip_details_check_eventual_low, e, m), ok)
-        } else null
-        val iob = rt.IOB
-        val maxIob = d?.maxIob
-        val iobCheck = if (iob != null && maxIob != null) {
-            val ok = iob <= maxIob
-            SmbCheck(rh.gs(if (ok) UiStrings.chip_details_check_iob_ok else UiStrings.chip_details_check_iob_high, df.to2Decimal(iob), df.to2Decimal(maxIob)), ok)
-        } else null
-        val box = smbStateBox(rh, d, given?.takeIf { it > 0.0 }?.let { source.insulinUnits(it) })
-        // After which step the run decided, and what
-        val (after, text, tone) = when {
-            d == null                       -> Triple(0, box.title, DecisionTone.NEUTRAL)
-            state == SmbState.OFF           -> Triple(1, box.title, DecisionTone.STOP)
-            state == SmbState.BLOCKED       -> Triple(2, box.title, DecisionTone.STOP)
-            state == SmbState.NOT_REACHED   -> Triple(if (d.basalIobAboveMax == true || iobCheck?.passed == false) 4 else 3, box.title, DecisionTone.STOP)
-            chain?.negative == true         -> Triple(5, rh.gs(UiStrings.chip_details_decision_no_insulin), DecisionTone.STOP)
-            chain != null && chain.smb.isNotEmpty() && chain.stepCount == 0 -> Triple(6, rh.gs(UiStrings.chip_details_decision_too_small), DecisionTone.STOP)
-            d.smbTooSoon == true            -> Triple(7, rh.gs(UiStrings.chip_details_decision_wait), DecisionTone.STOP)
-            given != null && given > 0.0    -> Triple(7, box.title, DecisionTone.GO)
-            else                            -> Triple(7, box.title, DecisionTone.NEUTRAL)
-        }
-        return SmbSteps(settings, maxDelta, eventualCheck, iobCheck, after, text, tone)
     }
 
     private fun timeline(smbs: List<Pair<Long, Double>>, now: Long): SmbTimeline {
@@ -260,9 +226,6 @@ class SmbDetailsBuilder(
         private const val IOB_ZERO = 0.15
         private const val IOB_MAX_AT = 0.8
 
-        /** SMB is off when the max delta is more than 20 % of BG (`maxDelta > 0.20 * bg`). */
-        private const val MAX_DELTA_SHARE = 0.2
-
         /** Width of one SMB column of the last hour, as a share of the hour (about 1 min). */
         private const val COLUMN_WIDTH = 0.016f
 
@@ -271,84 +234,24 @@ class SmbDetailsBuilder(
     }
 
     /**
-     * The lowest values of the predictions on one line, and what minGuardBG is made of, as `DetermineBasalSMB`
-     * blends it. Null when the run did not store them.
-     */
-    internal fun guardBar(d: RtDetails): SmbGuardBar? {
-        val guard = d.minGuardBG ?: return null
-        val low = d.threshold ?: return null
-        val usesCob = d.guardUsesCob ?: return null
-        val usesUam = d.guardUsesUam ?: return null
-        val rh = source.rh
-        val points = buildList {
-            d.minIOBGuardBG?.takeIf { !usesCob && !usesUam }?.let { add(GuardBarPoint(it, PredictionCurve.IOB, partOfGuard = true)) }
-            d.minUAMGuardBG?.takeIf { usesUam }?.let { add(GuardBarPoint(it, PredictionCurve.UAM, partOfGuard = true)) }
-            d.minCOBGuardBG?.takeIf { usesCob }?.let { add(GuardBarPoint(it, PredictionCurve.COB, partOfGuard = true)) }
-        }
-        val values = points.map { it.mgdl } + guard + low
-        val lo = values.min()
-        val hi = values.max()
-        val margin = ((hi - lo) * 0.1).coerceAtLeast(5.0)
-        fun at(mgdl: Double) = fraction(mgdl, lo - margin, hi + margin)
-        val fractionCob = d.guardCarbsFraction
-        return SmbGuardBar(
-            points = points.map { GuardBarMark(at(it.mgdl), source.bg(it.mgdl), it.curve, it.partOfGuard) },
-            lowFraction = at(low),
-            low = source.bg(low),
-            guardFraction = at(guard),
-            guard = source.bg(guard),
-            allowed = guard >= low,
-            carbsLeft = fractionCob?.let { rh.gs(UiStrings.chip_details_carbs_left, percent(it)) }.orEmpty(),
-            rest = fractionCob?.let { rh.gs(UiStrings.chip_details_uam_share, percent(1 - it)) }.orEmpty(),
-            carbsFraction = fractionCob?.toFloat()?.coerceIn(0f, 1f)
-        )
-    }
-
-    private fun percent(v: Double) = source.rh.gs(CoreUiStrings.units_format_percent, (v * 100).roundToInt())
-
-    /** What minGuardBG is made of, as `DetermineBasalSMB` blends it. Null when the run did not store it. */
-    internal fun mix(d: RtDetails): SmbGuardMix? {
-        val guard = d.minGuardBG ?: return null
-        val usesCob = d.guardUsesCob ?: return null
-        val usesUam = d.guardUsesUam ?: return null
-        val cob = d.minCOBGuardBG?.takeIf { usesCob }
-        val uam = d.minUAMGuardBG?.takeIf { usesUam }
-        val share = d.guardCarbsFraction?.takeIf { cob != null && uam != null }
-        val parts = when {
-            cob != null || uam != null -> listOfNotNull(cob?.let { PredictionCurve.COB to source.bg(it) }, uam?.let { PredictionCurve.UAM to source.bg(it) })
-            else                       -> listOfNotNull(d.minIOBGuardBG?.let { PredictionCurve.IOB to source.bg(it) })
-        }
-        if (parts.isEmpty() || (parts.size == 2 && share == null)) return null
-        return SmbGuardMix(
-            parts = parts,
-            carbsShare = share?.let { percent(it) },
-            restShare = share?.let { percent(1 - it) },
-            guard = source.bg(guard),
-            iobOnly = cob == null && uam == null,
-            uamOnly = cob == null && uam != null,
-            ztNote = d.minZTGuardBG != null
-        )
-    }
-
-    /**
      * The SMB interval: too soon after the last bolus, the SMB may go from `last bolus + interval − tolerance` on
      * ([SmbIntervalGate.tooSoon]). Always there: when it does not hold the SMB back it says so.
      */
     private fun wait(d: RtDetails?, runTime: Long?): SmbWait {
         val rh = source.rh
-        if (d?.smbTooSoon != true) return SmbWait(title = rh.gs(UiStrings.chip_details_smb_wait_not_relevant), relevant = false)
-        val interval = d.smbIntervalMinutes
-        val title = interval?.let { rh.gs(UiStrings.chip_details_smb_too_soon, it) } ?: rh.gs(UiStrings.chip_details_smb_wait_not_relevant)
-        val last = d.lastBolusTime ?: return SmbWait(title)
+        val relevant = d?.smbTooSoon == true
+        val interval = d?.smbIntervalMinutes
+        val title = interval?.takeIf { relevant }?.let { rh.gs(UiStrings.chip_details_smb_too_soon, it) } ?: rh.gs(UiStrings.chip_details_smb_wait_not_relevant)
+        // The interval and the last bolus are stored only when the run came to the interval check
+        val last = d?.lastBolusTime ?: return SmbWait(title, relevant = relevant)
         val from = last + T.mins((interval ?: 0).toLong()).msecs() - SmbIntervalGate.TOLERANCE_MS
-        if (from <= last || runTime == null) return SmbWait(title)
+        if (from <= last || runTime == null) return SmbWait(title, relevant = relevant)
         return SmbWait(
+            relevant = relevant,
             title = title,
             elapsed = fraction(runTime.toDouble(), last.toDouble(), from.toDouble()),
             lastBolus = rh.gs(UiStrings.chip_details_last_bolus_at, source.dateUtil.timeString(last)),
             smbFrom = rh.gs(UiStrings.chip_details_smb_from, source.dateUtil.timeString(from))
         )
     }
-
-    private data class GuardBarPoint(val mgdl: Double, val curve: PredictionCurve, val partOfGuard: Boolean)
 }

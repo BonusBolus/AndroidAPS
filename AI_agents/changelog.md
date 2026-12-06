@@ -24,6 +24,21 @@
   line and the basal chart.
 - Prediction chart: values below 2.5 mmol/L go into a strip at the bottom, a Full range toggle shows the
   curves before the algorithm cut them, marks nest by size, and close marks in the strip are joined with a count.
+- SMB and temp basal dialogs, data first: no written or numbered checks any more. The data shows each check;
+  a full-width decision line with a short text ("SMB blocked") goes where the run decided, the state box comes
+  right under it, and all data after it is faded. One "BG checks" block for both dialogs: the guard line (guard
+  block in the colours of its lines, low and min BG, eventual BG with a lane from min BG to eventual, green or
+  red) and the delta rows in their own purple (max delta against 20 % of BG; min delta against expected when
+  SMB is not on).
+- SMB dialog: needed, then one max IOB bar (zoomed, "Full range" toggle), then the funnel: grey when no SMB was
+  given (the sum as it would have been), needed below 0 striped with the next bars empty in red. The SMB
+  interval bar is always shown, grey when it did not hold the SMB back.
+- Temp basal dialog: profile bar grey, max basal label above its line, one zero line, 2 × needed in two
+  blocks, the With SMB route with its hold back sums. A route that did not run is an empty grey bar. The basal
+  chart now runs from 3 h ago to 2 h ahead and replaces the result strip.
+- Prediction chart: compact Full range toggle, the key shows only the arrows, low and target only their values,
+  and a marker popup starts with "COB ↓ 6.9" in the line colour.
+- Bars: an empty part is not drawn any more (its border showed as a thin stub).
 - COB dialog: absorbed meals of the last 6 h (toggle), hours by clock hour, clickable legend and equation.
 - Target dialog: a state box when a temp target runs; the temp target is drawn in its own colour in the 24 h chart.
 - Algorithm: determine_basal stores the SMB setting flags, max delta, the SMB hold-back values, whether the

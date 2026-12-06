@@ -272,7 +272,8 @@ internal class ChipDetailsBuildersTest {
         assertThat(s.rate!!.cappedAt).isEqualTo("2.00")
         assertThat(s.notGiven!!.amount).isEqualTo("0.70 U")
         assertThat(s.smbLowTemp).isNull()
-        assertThat(s.guard).isNotNull()
+        // The run made the sum: the decision line comes after the routes
+        assertThat(s.decisionEarly).isFalse()
         assertThat(s.reason).isEmpty()
         assertThat(s.tempSet).isTrue()
         assertThat(s.lines.first().text).isEqualTo("Loop run 14:05 · 3 min ago")
@@ -388,7 +389,6 @@ internal class ChipDetailsBuildersTest {
         val s = tbr().build(run(rt(m1, rate = 1.6, duration = 30).also { it.eventualBG = 140.0; it.insulinReq = 0.3 }), 1.0, null, null)
         assertThat(s.noSmb.bar!!.text).isEqualTo("≈ 1.00")
         assertThat(s.rate).isNull()
-        assertThat(s.noSmbNote).isEqualTo("BG is lower than expected (min delta below expected delta).")
     }
 
     @Test
@@ -425,21 +425,6 @@ internal class ChipDetailsBuildersTest {
         assertThat(needed.insulinReq).isEqualTo("-0.80")
         assertThat(needed.isf).isEqualTo("≈ 50")
         assertThat(tbr().neededUnits(r)).isEqualTo(-0.8)
-    }
-
-    @Test
-    fun `E3 guard row result comes from what the run did and the numbers do not contradict it`() {
-        // Guard 70 below the low limit 70.5, but the run skipped the zero temp
-        val skipped = tbr().guardRow(70.0, 70.5, zeroTemp = false)
-        assertThat(listOf(skipped.guardBg, skipped.low)).containsExactly("70.0", "70.5").inOrder()
-        assertThat(skipped.below).isTrue()
-        assertThat(skipped.allowed).isTrue()
-        assertThat(skipped.result).isEqualTo("no zero temp: IOB is very low and BG rises faster than expected")
-        // Guard above the low limit, BG below it: still a zero temp
-        val bgLow = tbr().guardRow(80.0, 70.0, zeroTemp = true)
-        assertThat(bgLow.below).isFalse()
-        assertThat(bgLow.allowed).isFalse()
-        assertThat(bgLow.result).isEqualTo("zero temp: BG is below the low limit")
     }
 
     @Test
@@ -791,7 +776,8 @@ internal class ChipDetailsBuildersTest {
         assertThat(c.approx).isFalse()
         assertThat(listOf(c.minutes, c.currentBasal)).containsExactly("30", "0.60").inOrder()
         assertThat(c.uamMinutes).isFalse()
-        assertThat(s.guard!!.allowed).isTrue()
+        assertThat(c.given).isTrue()
+        assertThat(listOf(s.decisionAt, s.decisionTone)).containsExactly(SmbDecisionAt.END, DecisionTone.GO).inOrder()
         assertThat(s.tempLine).isEqualTo("With this SMB: temp basal 0.00 U/h · 30 min")
         assertThat(s.iobRoom!!.room).isEqualTo("room 2.08 U")
         assertThat(s.reason).isEmpty()
@@ -818,6 +804,8 @@ internal class ChipDetailsBuildersTest {
         val c = smb().build(run(smbRt(d, units = null).also { it.insulinReq = -0.6 }), emptyList(), 0L).chain!!
         assertThat(c.negative).isTrue()
         assertThat(c.steps).isEmpty()
+        val s = smb().build(run(smbRt(d, units = null).also { it.insulinReq = -0.6 }), emptyList(), 0L)
+        assertThat(listOf(s.decisionAt, s.decision)).containsExactly(SmbDecisionAt.SMB, "No insulin needed").inOrder()
     }
 
     @Test
@@ -833,7 +821,7 @@ internal class ChipDetailsBuildersTest {
     fun `guard below the low limit blocks smb`() {
         val d = RtDetails(smbEnabled = true, smbBlockedByGuard = true, minGuardBG = 60.0, threshold = 70.0, maxIob = 3.0)
         val s = smb().build(run(smbRt(d, units = null)), emptyList(), 0L)
-        assertThat(s.guard!!.allowed).isFalse()
+        assertThat(listOf(s.decisionAt, s.decision)).containsExactly(SmbDecisionAt.CHECKS, "SMB blocked").inOrder()
         assertThat(s.chain).isNull()
         assertThat(listOf(s.state!!.title, s.state!!.reason)).containsExactly("SMB blocked", "The guard is below the low limit.").inOrder()
         assertThat(s.state!!.tone).isEqualTo(StateTone.BAD)
@@ -843,9 +831,11 @@ internal class ChipDetailsBuildersTest {
     fun `a blocked smb still shows the insulin needed, without the smb steps`() {
         val s = smb().build(run(smbRt(smbRan.copy(smbBlockedByGuard = true, maxBolus = null), units = null)), emptyList(), 0L)
         val c = s.chain!!
-        assertThat(c.state).isEqualTo(SmbState.BLOCKED)
+        assertThat(c.given).isFalse()
         assertThat(c.needed).isEqualTo("1.20")
-        assertThat(listOf(c.half, c.limited, c.smb)).containsExactly("", "", "").inOrder()
+        // Max SMB is not known: the half, but no SMB that the loop could not give
+        assertThat(listOf(c.half, c.limited, c.smb)).containsExactly("0.60", "", "").inOrder()
+        assertThat(s.decisionAt).isEqualTo(SmbDecisionAt.CHECKS)
     }
 
     @Test
@@ -906,17 +896,43 @@ internal class ChipDetailsBuildersTest {
     }
 
     @Test
+    fun `guard line joins min BG and eventual BG, and the delta rows check their limits`() {
+        val d = RtDetails(
+            minGuardBG = 90.0, threshold = 70.0, guardUsesCob = false, guardUsesUam = false, minIOBGuardBG = 90.0, thresholdMinBg = 100.0,
+            maxDelta = 30.0, minDelta = -2.0, expectedDelta = 1.0
+        )
+        val r = rt(d)
+        // Eventual 180 is far above 70..100: at the end of the line, after a break mark
+        val far = tbr().guardBar(r, d)!!
+        assertThat(far.eventualOff).isTrue()
+        assertThat(far.eventualOk).isTrue()
+        r.eventualBG = 95.0
+        val low = tbr().guardBar(r, d)!!
+        assertThat(low.eventualOff).isFalse()
+        assertThat(low.eventualOk).isFalse()
+        assertThat(low.eventualFraction!!).isLessThan(low.minBgFraction!!)
+        // Max delta 30 > 20 % of BG 120 = 24: SMB off; min delta −2 < expected 1: the basal is kept
+        val delta = tbr().deltaCheck(r, d, withMin = true)!!
+        assertThat(delta.maxDelta!!.bad).isTrue()
+        assertThat(delta.maxDelta!!.valueFraction).isGreaterThan(delta.maxDelta!!.limitFraction)
+        assertThat(delta.minDelta!!.bad).isTrue()
+        assertThat(tbr().deltaCheck(r, d, withMin = false)!!.minDelta).isNull()
+    }
+
+    @Test
     fun `guard bar blends COB and UAM and does not show ZT`() {
         val d = RtDetails(
             minGuardBG = 115.0, threshold = 63.0, guardUsesCob = true, guardUsesUam = true, guardCarbsFraction = 0.43,
             minCOBGuardBG = 120.0, minUAMGuardBG = 110.0, minZTGuardBG = 50.0, minIOBGuardBG = 100.0
         )
-        val bar = smb().guardBar(d)!!
+        val bar = tbr().guardBar(smbRt(d, units = null), d)!!
         assertThat(bar.points.map { it.curve }).containsExactly(PredictionCurve.UAM, PredictionCurve.COB).inOrder()
+        // The guard block in the colours of its lines, COB first
+        assertThat(bar.guardFrom).containsExactly(PredictionCurve.COB, PredictionCurve.UAM).inOrder()
         assertThat(bar.carbsLeft).isEqualTo("43% of carbs left")
         assertThat(bar.allowed).isTrue()
         assertThat(bar.lowFraction).isLessThan(bar.guardFraction)
-        val mix = smb().mix(d)!!
+        val mix = tbr().mix(d)!!
         assertThat(mix.parts).containsExactly(PredictionCurve.COB to "120", PredictionCurve.UAM to "110").inOrder()
         assertThat(listOf(mix.carbsShare, mix.restShare, mix.guard)).containsExactly("43%", "57%", "115").inOrder()
         assertThat(mix.ztNote).isTrue()

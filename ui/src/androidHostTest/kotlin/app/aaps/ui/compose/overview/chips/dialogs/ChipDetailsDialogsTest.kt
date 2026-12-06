@@ -111,18 +111,21 @@ class ChipDetailsDialogsTest {
     }
 
     @Test
-    fun `temp basal dialog shows the guard and the basal chart`() {
+    fun `temp basal dialog shows the BG checks and the basal chart`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
-        assertShown("Guard", "6.4", "≥", "3.5", "No stop for low BG", "New: 0 U/h · 30 min")
-        compose.onNodeWithContentDescription("Basal of the last 3 hours. From now 0 U/h for 30 min").assertExists()
+        // The guard line is a drawing: its values are in the screen-reader text
+        compose.onNodeWithContentDescription("Guard 6.4, low limit 3.5", substring = true).assertExists()
+        assertShown("Δ", "Δ min", "New: 0 U/h · 30 min")
+        compose.onNodeWithContentDescription("Basal from 3 hours ago to 2 hours from now. From now 0 U/h for 30 min").assertExists()
     }
 
     @Test
     fun `a prediction name opens its explanation and OK closes it`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
-        // The three marker symbols above the chart, the lines below it, each with an explanation
-        assertShown("eventual", "lowest", "lowest after start")
-        compose.onNodeWithText("lowest after start").performScrollTo().performClick()
+        // The three marker symbols above the chart with only their arrow, each with an explanation
+        assertShown("→")
+        compose.onAllNodesWithText("↓").assertCountEquals(2)
+        compose.onAllNodesWithText("↓").onLast().performScrollTo().performClick()
         compose.onNodeWithText("The lowest value after the start time", substring = true).assertExists()
         compose.onAllNodesWithText("OK").onLast().performClick()
         compose.onNodeWithText("ZT").performScrollTo().performClick()

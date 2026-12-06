@@ -1,6 +1,11 @@
 package app.aaps.ui.compose.overview.chips.dialogs
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
 import app.aaps.core.ui.compose.AapsTheme
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.font.FontStyle
@@ -275,9 +280,9 @@ internal fun notUsedColor(): Color = AapsTheme.generalColors.insulinNotUsed
 enum class DecisionTone { STOP, GO, NEUTRAL }
 
 /**
- * The line where the loop made its final decision: a full-width line with [text] in the middle. Red for a stop
- * (no SMB, a zero temp), green for a dose given or a temp set, grey when nothing changes. Steps above it count,
- * steps below it are drawn in [notUsedColor].
+ * The line where the loop made its final decision: a line from one edge of the dialog to the other with a short
+ * [text] in the middle. Red for a stop (no SMB, a zero temp), green for a dose given or a temp set, grey when
+ * nothing changes. Everything below it is drawn fainter: see [AfterDecision].
  */
 @Composable
 internal fun DecisionLine(text: String, tone: DecisionTone) {
@@ -289,55 +294,55 @@ internal fun DecisionLine(text: String, tone: DecisionTone) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            // Wider than the content: the line closes off the whole dialog
+            .layout { measurable, constraints ->
+                val extra = DIALOG_SIDE_PADDING.roundToPx()
+                val wide = constraints.maxWidth + 2 * extra
+                val placeable = measurable.measure(constraints.copy(minWidth = wide, maxWidth = wide))
+                layout(constraints.maxWidth, placeable.height) { placeable.place(-extra, 0) }
+            }
             .semantics(mergeDescendants = true) { heading() },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
     ) {
         HorizontalDivider(modifier = Modifier.weight(1f), thickness = DECISION_LINE_THICKNESS, color = color)
-        Text(text = text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = color, textAlign = TextAlign.Center, modifier = Modifier.weight(3f, fill = false))
+        Text(text = text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = color, textAlign = TextAlign.Center, maxLines = 1)
         HorizontalDivider(modifier = Modifier.weight(1f), thickness = DECISION_LINE_THICKNESS, color = color)
     }
 }
 
-private val DECISION_LINE_THICKNESS = 2.dp
+private val DECISION_LINE_THICKNESS = 3.dp
 
-/**
- * One check of the loop's chain, e.g. "② Eventual BG 156 ≥ min BG 100 ✓": a step [number] badge, the [text] and
- * the result mark. [passed] null = not checked in this run. [used] false draws it quieter (below the decision line).
- */
+/** The side padding of a Material 3 AlertDialog: the decision line runs over it to the edges. */
+private val DIALOG_SIDE_PADDING = 24.dp
+
+/** What comes after the decision: still there, but fainter, because it did not change the result. */
 @Composable
-internal fun CheckRow(number: String, text: String, passed: Boolean?, used: Boolean = true, onClick: (() -> Unit)? = null) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
-    ) {
-        NumberBadge(number)
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (used) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            textDecoration = if (onClick != null) TextDecoration.Underline else null,
-            modifier = Modifier.weight(1f)
-        )
-        if (passed != null) Text(
-            text = if (passed) CHECK_PASSED else CHECK_FAILED,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = when {
-                !used  -> MaterialTheme.colorScheme.onSurfaceVariant
-                passed -> AapsTheme.generalColors.graphBgInRange
-                else   -> MaterialTheme.colorScheme.error
-            }
-        )
-    }
-}
+internal fun AfterDecision(faded: Boolean, content: @Composable ColumnScope.() -> Unit) =
+    Column(
+        modifier = Modifier.alpha(if (faded) AFTER_DECISION_ALPHA else 1f),
+        verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraLarge),
+        content = content
+    )
 
-/** The marks of a [CheckRow]. Symbols, nothing to translate. */
-internal const val CHECK_PASSED = "✓"
-internal const val CHECK_FAILED = "✗"
+private const val AFTER_DECISION_ALPHA = 0.45f
+
+/** A small on/off chip, e.g. "Full range": less room than a filter chip. */
+@Composable
+internal fun CompactToggle(text: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = MaterialTheme.shapes.small
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .clip(shape)
+            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .border(Dp.Hairline, MaterialTheme.colorScheme.outline, shape)
+            .toggleable(value = selected, role = Role.Switch, onValueChange = { onClick() })
+            .padding(horizontal = AapsSpacing.medium, vertical = AapsSpacing.extraSmall)
+    )
+}
 
 /**
  * The frame every chip detail dialog shares: the look of `SmbInfoDialog`, the top text lines, a divider
@@ -574,6 +579,8 @@ internal fun BarTrack(
             val end = segment.end.coerceIn(0f, 1f)
             val left = size.width * minOf(start, end)
             val width = size.width * abs(end - start)
+            // An empty part draws nothing: its border would show as a thin line (a stub)
+            if (width < MIN_SEGMENT_PX) return@forEach
             val stroke = CHART_STROKE.toPx()
             // The border inside the part, so it is not cut by the edge of the track
             val inner = Offset(left + stroke / 2, stroke / 2)
@@ -631,32 +638,63 @@ internal fun BarTrack(
     }
 }
 
+/** A bar part narrower than this (in px) is not drawn. */
+private const val MIN_SEGMENT_PX = 0.5f
+
 /**
  * Bar rows under each other with one [limitFraction] line through all of their bars (max SMB, max basal,
  * min carb impact), so the limit reads as one line. The rows are [BarRow]s without their own marker;
  * [hasShare] when they have a share column.
  */
 @Composable
-internal fun StackedBarRows(limitFraction: Float?, limitColor: Color, hasShare: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun StackedBarRows(
+    limitFraction: Float?,
+    limitColor: Color,
+    hasShare: Boolean = false,
+    zeroFraction: Float? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
     val spacing = AapsSpacing.medium
+    val measurer = rememberTextMeasurer()
+    val zeroStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val zeroColor = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .drawWithContent {
                 drawContent()
-                val limit = limitFraction ?: return@drawWithContent
                 // The same split as a BarRow: label | bar | value (| share), with the spacing between them
                 val gaps = if (hasShare) 3 else 2
                 val weights = LABEL_WEIGHT + BAR_WEIGHT + VALUE_WEIGHT + if (hasShare) SHARE_WEIGHT else 0f
                 val unit = (size.width - spacing.toPx() * gaps) / weights
-                val ltr = unit * LABEL_WEIGHT + spacing.toPx() + unit * BAR_WEIGHT * limit.coerceIn(0f, 1f)
-                val x = if (layoutDirection == LayoutDirection.Rtl) size.width - ltr else ltr
-                drawLine(limitColor, Offset(x, 0f), Offset(x, size.height), CHART_STROKE.toPx(), pathEffect = dashEffect())
-            },
+                fun x(f: Float): Float {
+                    val ltr = unit * LABEL_WEIGHT + spacing.toPx() + unit * BAR_WEIGHT * f.coerceIn(0f, 1f)
+                    return if (layoutDirection == LayoutDirection.Rtl) size.width - ltr else ltr
+                }
+                val bottom = if (zeroFraction != null) size.height - ZERO_LABEL_SPACE.toPx() else size.height
+                // One zero line through all bars, with "0" under it
+                zeroFraction?.let { z ->
+                    drawLine(zeroColor, Offset(x(z), 0f), Offset(x(z), bottom), CHART_STROKE.toPx() * ZERO_LINE_SHARE)
+                    val label = measurer.measure(ZERO_LABEL, zeroStyle)
+                    drawText(label, topLeft = Offset(x(z) - label.size.width / 2f, bottom))
+                }
+                val limit = limitFraction ?: return@drawWithContent
+                drawLine(limitColor, Offset(x(limit), 0f), Offset(x(limit), bottom), CHART_STROKE.toPx(), pathEffect = dashEffect())
+            }
+            .padding(bottom = if (zeroFraction != null) ZERO_LABEL_SPACE else 0.dp),
         verticalArrangement = Arrangement.spacedBy(spacing),
         content = content
     )
 }
+
+/** Room under stacked bars for the "0" of the zero line. */
+private val ZERO_LABEL_SPACE = 14.dp
+
+/** The zero line is thinner than a limit line. */
+private const val ZERO_LINE_SHARE = 0.75f
+
+/** The label of a zero line: a number, nothing to translate. */
+internal const val ZERO_LABEL = "0"
 
 /** How a legend swatch is drawn. */
 internal enum class SwatchStyle { BOX, LIGHT_BOX, DASHED_BOX, EXTENDED, NEGATIVE, DOT, LINE, DASHED_LINE, DOTTED_LINE, RING, DIAMOND, TRIANGLE }
