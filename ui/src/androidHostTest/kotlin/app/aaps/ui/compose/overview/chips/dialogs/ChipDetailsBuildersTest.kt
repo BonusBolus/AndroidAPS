@@ -3,6 +3,7 @@ package app.aaps.ui.compose.overview.chips.dialogs
 import app.aaps.core.data.format.NumberFormat
 import app.aaps.core.data.model.CA
 import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.model.TT
 import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.AutosensData
 import app.aaps.core.interfaces.aps.AutosensResult
@@ -88,7 +89,7 @@ internal class ChipDetailsBuildersTest {
 
     // Target
 
-    private fun target(units: GlucoseUnit) = TargetDetailsBuilder(mock<PersistenceLayer>(), mock<ProfileFunction>(), mock<DateUtil>(), source(units))
+    private fun target(units: GlucoseUnit) = TargetDetailsBuilder(mock<PersistenceLayer>(), mock<ProfileFunction>(), dateUtil, source(units))
 
     @Test
     fun `target sum in mg-dL adds up`() {
@@ -223,6 +224,16 @@ internal class ChipDetailsBuildersTest {
         )
         val c = autosens().calc(data, isfIsAverage = false)!!
         assertThat(c.dataNote).isEqualTo("Too little data: 50% of the ratio used")
+        // With the deviations stored: ( 2.5 h − 1 h ) ÷ 3 h = 50 %
+        whenever(data.autosensResult).thenReturn(
+            AutosensResult(
+                ratio = 1.06, median8h = 0.5, median24h = 0.5, ratio8h = 1.12, ratio24h = 1.12, sensUsed = 50.0, maxDailyBasal = 1.0, dataFactor = 0.5,
+                deviations8h = DoubleArray(30), deviations24h = DoubleArray(30)
+            )
+        )
+        val used = autosens().calc(data, isfIsAverage = false)!!.dataUsed!!
+        assertThat(listOf(used.usedHours, used.startLabel, used.spanLabel, used.used)).containsExactly("2.5 h", "1 h", "3 h", "50%").inOrder()
+        assertThat(used.usedFull).isFalse()
         assertThat(c.approx).isTrue()
         assertThat(c.isfIsAverage).isFalse()
     }
@@ -286,7 +297,8 @@ internal class ChipDetailsBuildersTest {
         assertThat(s.decisionEarly).isFalse()
         assertThat(s.reason).isEmpty()
         assertThat(s.tempSet).isTrue()
-        assertThat(s.lines.first().text).isEqualTo("Loop run 14:05 · 3 min ago")
+        // The run time is in the loop timer, not in the top lines
+        assertThat(s.timer!!.runText).isEqualTo("Loop run 14:05")
     }
 
     @Test
@@ -431,7 +443,6 @@ internal class ChipDetailsBuildersTest {
         val needed = tbr().build(run(r), 1.0, null, null).needed!!
         // 2 × min(0, (80 − 100) ÷ 50) = −0.80
         assertThat(needed.lowPath).isTrue()
-        assertThat(needed.used).isFalse()
         assertThat(needed.insulinReq).isEqualTo("-0.80")
         assertThat(needed.isf).isEqualTo("≈ 50")
         assertThat(tbr().neededUnits(r)).isEqualTo(-0.8)
@@ -491,7 +502,6 @@ internal class ChipDetailsBuildersTest {
         val d = RtDetails(algorithmBasal = 1.0, minPredBG = 160.0, sens = 50.0, basalInRange = true)
         val needed = tbr().build(run(rt(d, rate = 1.0, duration = 30)), 1.0, null, null).needed!!
         assertThat(needed.insulinReq).isEqualTo("1.20")
-        assertThat(needed.used).isFalse()
         assertThat(needed.approx).isTrue()
     }
 
@@ -736,8 +746,8 @@ internal class ChipDetailsBuildersTest {
         val hours = cob().hours(listOf(cobData(300_000L, 4.0, 1.6, true), cobData(600_000L, 16.0, 3.2, false)))
         val hour = hours.single()
         assertThat(hour.bar.text).isEqualTo("29 g/h")
-        // Two 5-min values: a part hour from its start to its end (the test clock always says 14:05)
-        assertThat(hour.label).isEqualTo("14:05–14:05")
+        // Two 5-min values: a part hour with its start and its minutes (the test clock always says 14:05)
+        assertThat(hour.label).isEqualTo("14:05 (10 min)")
         // average (1.6 + 3.2) ÷ 2 × 12 = 28.8 g/h; min part 1.6 g each 5 min = 19.2 g/h
         assertThat(hour.minFraction!!).isWithin(1e-4f).of(19.2f / 28.8f)
     }
@@ -793,8 +803,9 @@ internal class ChipDetailsBuildersTest {
         val p: OapsProfile = mock()
         whenever(p.current_basal).thenReturn(0.6)
         val s = smb().build(run(smbRt(smbRan), smbGiven = 0.3, profile = p), emptyList(), 0L)
-        // The top lines hold only the run line; the SMB given is in the state box
-        assertThat(s.lines).hasSize(1)
+        // No top lines: the time is in the loop timer, the SMB given in the state box
+        assertThat(s.lines).isEmpty()
+        assertThat(s.timer).isNotNull()
         assertThat(s.state!!.title).contains("0.30 U")
         assertThat(s.state!!.tone).isEqualTo(StateTone.GOOD)
         val c = s.chain!!
@@ -957,13 +968,62 @@ internal class ChipDetailsBuildersTest {
         assertThat(bar.points.map { it.curve }).containsExactly(PredictionCurve.UAM, PredictionCurve.COB).inOrder()
         // The guard block in the colours of its lines, COB first
         assertThat(bar.guardFrom).containsExactly(PredictionCurve.COB, PredictionCurve.UAM).inOrder()
-        assertThat(bar.carbsLeft).isEqualTo("43% of carbs left")
+        assertThat(bar.shares.map { it.curve to it.text }).containsExactly(PredictionCurve.COB to "43% of carbs left", PredictionCurve.UAM to "UAM 57%").inOrder()
         assertThat(bar.allowed).isTrue()
         assertThat(bar.lowFraction).isLessThan(bar.guardFraction)
-        val mix = tbr().mix(d)!!
+        val mix = tbr().mix(smbRt(d, units = null), d)!!
         assertThat(mix.parts).containsExactly(PredictionCurve.COB to "120", PredictionCurve.UAM to "110").inOrder()
         assertThat(listOf(mix.carbsShare, mix.restShare, mix.guard)).containsExactly("43%", "57%", "115").inOrder()
         assertThat(mix.ztNote).isTrue()
+    }
+
+    @Test
+    fun `guard shares are always shown, also for one line alone`() {
+        val uam = RtDetails(minGuardBG = 110.0, threshold = 63.0, guardUsesCob = false, guardUsesUam = true, minUAMGuardBG = 110.0)
+        assertThat(tbr().guardBar(smbRt(uam), uam)!!.shares.map { it.curve to it.fraction }).containsExactly(PredictionCurve.UAM to 1f)
+        val iob = RtDetails(minGuardBG = 100.0, threshold = 63.0, guardUsesCob = false, guardUsesUam = false, minIOBGuardBG = 100.0)
+        assertThat(tbr().guardBar(smbRt(iob), iob)!!.shares.map { it.curve to it.text }).containsExactly(PredictionCurve.IOB to "IOB 100%")
+    }
+
+    @Test
+    fun `eventual BG comes from the line end that set it, else from naive plus dev`() {
+        val d = RtDetails(naiveEventualBG = 150.0, minDelta = 2.0)
+        // eventual BG of the run is 180: the end of the COB line
+        val byCob = smbRt(d).also { it.predBGs = Predictions(IOB = listOf(150, 140), COB = listOf(150, 180), UAM = listOf(150, 170)) }
+        assertThat(tbr().eventualFrom(byCob)).isEqualTo(PredictionCurve.COB)
+        val cobSum = tbr().eventualSum(byCob, d)!!
+        assertThat(cobSum.dev).isEmpty()
+        assertThat(listOf(cobSum.cob, cobSum.uam, cobSum.eventual)).containsExactly("180", "170", "180").inOrder()
+        // No line ends at 180: naive + dev; the UAM end above eventual BG was not used, so it is not in the sum
+        val byNaive = smbRt(d).also { it.predBGs = Predictions(IOB = listOf(150, 140), UAM = listOf(150, 200)) }
+        assertThat(tbr().eventualFrom(byNaive)).isNull()
+        val naiveSum = tbr().eventualSum(byNaive, d)!!
+        assertThat(naiveSum.dev).isNotEmpty()
+        assertThat(naiveSum.uam).isNull()
+        assertThat(naiveSum.bgi).isNotEmpty()
+    }
+
+    @Test
+    fun `an SMB below one pump step says so in the state box`() {
+        val tiny = smbRan.copy(microBolusUnrounded = 0.04, microBolus = 0.0)
+        val s = smb().build(run(smbRt(tiny, units = null).also { it.insulinReq = 0.08 }), emptyList(), 0L)
+        assertThat(s.state!!.title).contains("0.04")
+        assertThat(s.state!!.reason).contains("0.05")
+    }
+
+    @Test
+    fun `target line is one line across a gap and a temp target is one dot`() {
+        val hour = 3_600_000L
+        fun result(t: Long, target: Double) = mock<APSResult>().also {
+            whenever(it.date).thenReturn(t)
+            whenever(it.targetBG).thenReturn(target)
+        }
+        val results = listOf(result(hour, 100.0), result(3 * hour, 100.0), result(5 * hour, 140.0), result(5 * hour + 300_000, 140.0), result(7 * hour, 100.0))
+        val tt = TT(timestamp = 5 * hour - 60_000, reason = TT.Reason.ACTIVITY, highTarget = 140.0, lowTarget = 140.0, duration = hour)
+        val h = target(GlucoseUnit.MGDL).history(results, 24 * hour, listOf(tt))!!
+        assertThat(h.algorithm).hasSize(1)
+        assertThat(h.tempTargets).hasSize(1)
+        assertThat(h.tempTargets.single().reason).isEqualTo(TT.Reason.ACTIVITY)
     }
 
     @Test
@@ -1002,5 +1062,27 @@ internal class ChipDetailsBuildersTest {
         assertThat(low.approx).isFalse()
         assertThat(low.zeroTemp).isTrue()
         assertThat(s.reason).isEmpty()
+    }
+
+    @Test
+    fun `hold back bars show asked and pump in all states`() {
+        val b = tbr()
+        // Under 30 min: 12 min asked, the pump gets 0.60 of basal for 30 min
+        val c = b.holdBars(RtDetails(algorithmBasal = 1.0, smbHoldBackInsulin = 0.2, smbHoldBackMinutes = 12), 1.0, true, 0.6, 30)!!
+        assertThat(listOf(c.askedFraction, c.pumpFraction, c.pumpRateFraction)).containsExactly(0.2f, 0.5f, 0.6f).inOrder()
+        assertThat(c.askedDropped).isFalse()
+        // Below one pump step: asked, not set, so the pump bar is full basal
+        val small = b.holdBars(RtDetails(algorithmBasal = 1.0, smbHoldBackInsulin = 0.39, smbHoldBackMinutes = 23), 1.0, false, 2.0, 30)!!
+        assertThat(small.askedDropped).isTrue()
+        assertThat(listOf(small.pumpFraction, small.pumpRateFraction)).containsExactly(0f, 1f).inOrder()
+        // 96 min asked: past the bar, the pump stops for 60 min
+        val long = b.holdBars(RtDetails(algorithmBasal = 1.0, smbHoldBackInsulin = 1.6, smbHoldBackMinutes = 96), 1.0, true, 0.0, 60)!!
+        assertThat(long.askedFraction).isEqualTo(1f)
+        assertThat(long.askedOff).isNotNull()
+        assertThat(listOf(long.pumpFraction, long.pumpRateFraction)).containsExactly(1f, 0f).inOrder()
+        // Above target: nothing asked, nothing held back
+        val none = b.holdBars(RtDetails(algorithmBasal = 1.0, smbHoldBackInsulin = -0.05, smbHoldBackMinutes = -3), 1.0, false, null, null)!!
+        assertThat(listOf(none.askedFraction, none.pumpFraction)).containsExactly(0f, 0f).inOrder()
+        assertThat(none.askedDropped).isFalse()
     }
 }

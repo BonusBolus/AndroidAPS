@@ -79,7 +79,6 @@ class TbrDetailsBuilder(
         val smbGiven = run?.smbGiven
         val runTime = run?.time
         val lines = buildList {
-            runTime?.let { add(source.runLine(it)) }
             basal?.let { add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.base_basal_rate_label), source.rateUnits(it)))) }
             d?.algorithmBasal?.let { add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_basal_in_algorithm), source.rateUnits(it)))) }
             runningTempText?.let { add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.temp_basal), it), LineEmphasis.VALUE)) }
@@ -169,6 +168,7 @@ class TbrDetailsBuilder(
                     // The run went on to the same high temp as without SMB: only then is it the same
                     sameAsNoSmb = !lowTempSet && noSmb?.fromSum == true,
                     note = note,
+                    bars = holdBars(d, basal, lowTempSet, algorithmRate, algorithmDuration),
                     // The sums of the hold back, as `DetermineBasalSMB`: only when the low temp was set
                     hold = if (!lowTempSet) null else d.smbHoldBackInsulin?.let { u ->
                         val minutes = d.smbHoldBackMinutes
@@ -197,6 +197,7 @@ class TbrDetailsBuilder(
         val state = tbrState(run)
         return TbrDetailsUiState(
             lines = lines,
+            timer = runTime?.let { source.loopTimer(it, dateUtil.now()) },
             profileBasal = basal?.let { bar(it) },
             algorithmBasal = algorithmBasal?.let { bar(it) },
             tempSet = tempSet,
@@ -228,7 +229,7 @@ class TbrDetailsBuilder(
             guardBar = d?.let { guardBar(rt, it) },
             // Min delta keeps the basal only when SMB is not on
             delta = d?.let { deltaCheck(rt, it, withMin = it.smbEnabled != true) },
-            mix = d?.let { mix(it) },
+            mix = if (rt != null && d != null) mix(rt, d) else null,
             // The run returned before the insulin needed: low BG, eventual BG below min BG, or the basal kept
             decisionEarly = d == null || rt.bg == null || d.lowGuardZeroTemp == true || d.naiveBelow40 == true || d.basalRising == true ||
                 d.lowTempInsulinReq != null || d.basalDeltaBelowExpected == true || d.basalInRange == true || d.basalIobAboveMax == true,
@@ -366,8 +367,7 @@ class TbrDetailsBuilder(
                 approx = true,
                 lowPath = true,
                 deltaFactor = factor?.let { df.to2Decimal(it) },
-                lowestIsEventual = true,
-                used = false
+                lowestIsEventual = true
             )
         }
         d.lowTempInsulinReq?.let { req ->
@@ -404,7 +404,6 @@ class TbrDetailsBuilder(
             approx = computed == null || df.to2Decimal(shown) != df.to2Decimal(insulinReq),
             maxIobCap = capped?.let { df.to2Decimal(it) },
             lowestIsEventual = eventual < minPred,
-            used = computed != null,
             predLow = predLow(d, rt)
         )
     }
@@ -530,6 +529,17 @@ class TbrDetailsBuilder(
         val margin = ((hi - lo) * 0.1).coerceAtLeast(5.0)
         fun at(mgdl: Double) = fraction(mgdl, lo - margin, hi + margin)
         val fractionCob = d.guardCarbsFraction
+        // The guard is always one of four mixes: COB and UAM blended, COB alone, UAM alone, or IOB alone
+        val shares = when {
+            usesCob && usesUam && fractionCob != null -> listOf(
+                GuardShare(PredictionCurve.COB, fractionCob.toFloat().coerceIn(0f, 1f), rh.gs(UiStrings.chip_details_carbs_left, percent(fractionCob))),
+                GuardShare(PredictionCurve.UAM, (1 - fractionCob).toFloat().coerceIn(0f, 1f), rh.gs(UiStrings.chip_details_uam_share, percent(1 - fractionCob)))
+            )
+            usesCob && !usesUam                       -> listOf(GuardShare(PredictionCurve.COB, 1f, rh.gs(UiStrings.chip_details_carbs_left, percent(1.0))))
+            usesUam && !usesCob                       -> listOf(GuardShare(PredictionCurve.UAM, 1f, rh.gs(UiStrings.chip_details_uam_share, percent(1.0))))
+            !usesCob && !usesUam                      -> listOf(GuardShare(PredictionCurve.IOB, 1f, rh.gs(UiStrings.chip_details_iob_share, percent(1.0))))
+            else                                      -> emptyList()
+        }
         return SmbGuardBar(
             points = points.map { GuardBarMark(at(it.mgdl), source.bg(it.mgdl), it.curve, partOfGuard = true) },
             lowFraction = at(low),
@@ -537,21 +547,59 @@ class TbrDetailsBuilder(
             guardFraction = at(guard),
             guard = source.bg(guard),
             allowed = guard >= low,
-            carbsLeft = fractionCob?.let { rh.gs(UiStrings.chip_details_carbs_left, percent(it)) }.orEmpty(),
-            rest = fractionCob?.let { rh.gs(UiStrings.chip_details_uam_share, percent(1 - it)) }.orEmpty(),
-            carbsFraction = fractionCob?.toFloat()?.coerceIn(0f, 1f),
+            shares = shares,
             guardFrom = points.map { it.curve }.sortedBy { it != PredictionCurve.COB },
             minBgFraction = minBg?.let { at(it) },
             minBg = minBg?.let { source.bg(it) }.orEmpty(),
             eventualFraction = eventual?.let { if (eventualOff) 1f else at(it) },
             eventual = eventual?.let { source.bg(it) }.orEmpty(),
             eventualOff = eventualOff,
+            eventualFrom = eventualFrom(rt),
             eventualOk = eventual == null || minBg == null || eventual >= minBg
         )
     }
 
+    /**
+     * The line end that set eventual BG, or null when `naive + dev` set it. `DetermineBasalSMB` starts from
+     * `naive_eventualBG + deviation` and raises it to the rounded end of the COB and the UAM line. The stored
+     * lines end at that rounded value, so an equal end means that line set it.
+     */
+    internal fun eventualFrom(rt: RT): PredictionCurve? {
+        val eventual = rt.eventualBG ?: return null
+        fun ends(line: List<Int>?) = line?.lastOrNull()?.let { abs(it - eventual) < SAME_BG_MGDL } == true
+        return when {
+            ends(rt.predBGs?.COB) -> PredictionCurve.COB
+            ends(rt.predBGs?.UAM) -> PredictionCurve.UAM
+            else                  -> null
+        }
+    }
+
+    /**
+     * `eventual = max( naive + dev , COB → , UAM → )`. A line end is only in the sum when it is not above eventual
+     * BG: else the run did not raise eventual BG to it. dev is known only when `naive + dev` set eventual BG.
+     */
+    internal fun eventualSum(rt: RT, d: RtDetails): SmbEventual? {
+        val eventual = rt.eventualBG ?: return null
+        val naive = d.naiveEventualBG ?: return null
+        fun end(line: List<Int>?) = line?.lastOrNull()?.toDouble()?.takeIf { it <= eventual + SAME_BG_MGDL }
+        val from = eventualFrom(rt)
+        val dev = if (from == null) eventual - naive else null
+        val minDelta = d.minDelta
+        return SmbEventual(
+            naive = source.bg(naive),
+            dev = dev?.let { source.deviation(it) }.orEmpty(),
+            cob = end(rt.predBGs?.COB)?.let { source.bg(it) },
+            uam = end(rt.predBGs?.UAM)?.let { source.bg(it) },
+            eventual = source.bg(eventual),
+            from = from,
+            minDelta = minDelta?.let { source.deviation(it) }.orEmpty(),
+            // dev = 6 × ( min delta − BGI ), so BGI = min delta − dev ÷ 6; only when min delta itself was used (dev ≥ 0)
+            bgi = if (dev != null && minDelta != null && dev >= 0.0) source.deviation(minDelta - dev / 6) else ""
+        )
+    }
+
     /** What minGuardBG is made of, as `DetermineBasalSMB` blends it. Null when the run did not store it. */
-    internal fun mix(d: RtDetails): SmbGuardMix? {
+    internal fun mix(rt: RT, d: RtDetails): SmbGuardMix? {
         val guard = d.minGuardBG ?: return null
         val usesCob = d.guardUsesCob ?: return null
         val usesUam = d.guardUsesUam ?: return null
@@ -570,7 +618,8 @@ class TbrDetailsBuilder(
             guard = source.bg(guard),
             iobOnly = cob == null && uam == null,
             uamOnly = cob == null && uam != null,
-            ztNote = d.minZTGuardBG != null
+            ztNote = d.minZTGuardBG != null,
+            eventual = eventualSum(rt, d)
         )
     }
 
@@ -582,7 +631,7 @@ class TbrDetailsBuilder(
         val bg = rt.bg
         val max = d.maxDelta?.takeIf { bg != null }?.let { delta ->
             val limit = MAX_DELTA_SHARE * bg!!
-            deltaRow(delta, limit, bad = delta > limit)
+            deltaRow(delta, limit, bad = delta > limit).copy(bg = source.bg(bg))
         }
         val minDelta = d.minDelta
         val expected = d.expectedDelta
@@ -656,6 +705,35 @@ class TbrDetailsBuilder(
             // On a client the master's current basal is not known: the client's profile basal, "≈"
             basal = currentBasal?.let { approxText(df.to2Decimal(it), basalApprox) }.orEmpty(),
             duration = source.rh.gs(CoreUiStrings.format_mins, minutes)
+        )
+    }
+
+    /**
+     * The SMB hold back as two bars of 0..60 min: what was asked (`smbHoldBackInsulin`, `smbHoldBackMinutes`) and
+     * what the pump got (the low temp of this run, only when the SMB path set it). Null when a value is not stored.
+     */
+    internal fun holdBars(d: RtDetails, profileBasal: Double?, lowTempSet: Boolean, rate: Double?, duration: Int?): TbrHoldBars? {
+        val askedInsulin = d.smbHoldBackInsulin?.coerceAtLeast(0.0) ?: return null
+        val askedMinutes = d.smbHoldBackMinutes?.coerceAtLeast(0) ?: return null
+        // The low temp rate is made from the basal in the algorithm, the minutes from the profile basal
+        val basal = (d.algorithmBasal ?: profileBasal)?.takeIf { it > 0.0 } ?: return null
+        val rh = source.rh
+        val pumpMinutes = if (lowTempSet) duration ?: 0 else 0
+        val pumpRate = if (pumpMinutes > 0) rate ?: basal else basal
+        val pumpInsulin = (basal - pumpRate).coerceAtLeast(0.0) * pumpMinutes / 60
+        return TbrHoldBars(
+            askedFraction = askedMinutes.coerceAtMost(HOLD_BAR_MINUTES) / HOLD_BAR_MINUTES.toFloat(),
+            askedMinutes = askedMinutes,
+            asked = if (askedMinutes > 0) rh.gs(UiStrings.chip_details_hold_value, source.insulinUnits(askedInsulin), rh.gs(CoreUiStrings.format_mins, askedMinutes))
+            else source.insulinUnits(0.0),
+            askedOff = if (askedMinutes > HOLD_BAR_MINUTES) rh.gs(UiStrings.chip_details_more_arrow, rh.gs(CoreUiStrings.format_mins, askedMinutes)) else null,
+            // Asked but not set: the SMB is under one pump step, so no hold back
+            askedDropped = askedMinutes > 0 && !lowTempSet,
+            pumpFraction = pumpMinutes.coerceAtMost(HOLD_BAR_MINUTES) / HOLD_BAR_MINUTES.toFloat(),
+            pumpRateFraction = (pumpRate / basal).coerceIn(0.0, 1.0).toFloat(),
+            pump = if (pumpMinutes > 0)
+                rh.gs(UiStrings.chip_details_hold_pump, source.insulinUnits(pumpInsulin), rh.gs(CoreUiStrings.pump_base_basal_rate, pumpRate), rh.gs(CoreUiStrings.format_mins, pumpMinutes))
+            else source.insulinUnits(0.0)
         )
     }
 
@@ -763,8 +841,17 @@ class TbrDetailsBuilder(
             PredictionCurve.UAM                      -> uamFrom?.let { it / MINUTES_PER_POINT }
             PredictionCurve.ZT                       -> null
         }
-        /** A marked point: [index] on the drawn line, null when the line does not have the value (drawn at the end). */
-        data class Raw(val index: Int?, val mgdl: Double, val kind: MarkerKind, val curve: PredictionCurve)
+        /**
+         * A marked point: [index] on the drawn line, null when no line has the value (drawn at the end). [at] is its
+         * real point (also past the drawn line), for its time; [pastEnd] when it is later than the drawn line.
+         */
+        data class Raw(val index: Int?, val mgdl: Double, val kind: MarkerKind, val curve: PredictionCurve, val at: Int? = index, val pastEnd: Boolean = false)
+        val rawLines = mapOf(
+            PredictionCurve.IOB to d?.predIobRaw,
+            PredictionCurve.ZT to d?.predZtRaw,
+            PredictionCurve.COB to d?.predCobRaw,
+            PredictionCurve.UAM to d?.predUamRaw
+        )
         /**
          * The point of the stored [value] on the line from [from] on. The algorithm may take it from a point that
          * is not drawn (the step at 4 h, a value cut at 39 or 401, a cut flat end): then no point, never a point
@@ -777,7 +864,11 @@ class TbrDetailsBuilder(
                 return Raw(i, line[i].toDouble(), kind, curve)
             }
             val i = (from..line.lastIndex).firstOrNull { line[it].toDouble() == round(value, 0) }
-            return Raw(i, value, kind, curve)
+            if (i != null) return Raw(i, value, kind, curve)
+            // Not on the drawn line (cut at 39, or past its end): the uncut copy has it at its real time
+            val uncut = rawLines[curve] ?: return Raw(null, value, kind, curve)
+            val r = (from..uncut.lastIndex).firstOrNull { uncut[it].roundToInt().toDouble() == round(value, 0) } ?: return Raw(null, value, kind, curve)
+            return Raw(min(r, length - 1), value, kind, curve, at = r, pastEnd = r > length - 1)
         }
         val raw = buildList {
             curves.forEach { (curve, line) ->
@@ -809,7 +900,8 @@ class TbrDetailsBuilder(
                 kind = first.kind,
                 curve = first.curve,
                 second = same.getOrNull(1)?.curve,
-                offLine = first.index == null,
+                offLine = first.index == null || first.pastEnd,
+                time = first.at?.let { dateUtil.timeString((rt.timestamp ?: runTime) + it * T.mins(MINUTES_PER_POINT.toLong()).msecs()) }.orEmpty(),
                 belowFloor = isBelow(first.mgdl),
                 // The end and the lowest after the start are stored clamped: never below 39
                 storedClamped = first.kind != MarkerKind.LOWEST && first.mgdl <= CLAMP_MGDL,
@@ -945,6 +1037,9 @@ class TbrDetailsBuilder(
         /** The SMB hold back: under 30 min a lower rate for 30 min, else a zero temp. */
         private const val SMB_LOW_TEMP_MINUTES = 30
 
+        /** The SMB low temp is at most 60 min: the length of the hold back bars. */
+        private const val HOLD_BAR_MINUTES = 60
+
         /** The 40 mg/dL of `min_bg − 0.5 × (min_bg − 40)` in `DetermineBasalSMB`. */
         private const val THRESHOLD_FLOOR_MGDL = 40.0
 
@@ -966,6 +1061,9 @@ class TbrDetailsBuilder(
 
         /** Eventual BG more than this (or the spread of the other values, if larger) above them is off the guard line. */
         private const val EVENTUAL_OFF_SPAN_MGDL = 36.0
+
+        /** Two BG values in mg/dL closer than this are the same rounded value. */
+        private const val SAME_BG_MGDL = 0.5
 
         /** determine_basal stores the predictions from 39 mg/dL on. */
         private const val CLAMP_MGDL = 39.0

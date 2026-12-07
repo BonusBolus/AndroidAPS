@@ -53,6 +53,15 @@
 - Target dialog: a state box when a temp target runs; the temp target is drawn in its own colour in the 24 h chart.
 - Algorithm: determine_basal stores the SMB setting flags, max delta, the SMB hold-back values, whether the
   running temp was kept and the raw prediction curves (RtDetails). Display only: no calculation changed.
+- SMB and temp basal dialogs: a loop timer at the top (last run, next run, late in red). Guard line labels on
+  the line with popups for low and min BG, a strong red lane when eventual BG is below min BG, the guard mix
+  bar always shown, and a "too small / no insulin" state box. The SMB bars now use one scale, so their sizes
+  match the numbers.
+- Temp basal dialog: "With SMB" is a BG line like the guard (naive, IOB ↓, average, target, red lane when
+  below target). The hold back is shown as two bars, asked and pump (0–60 min), with a red line for a zero
+  temp. A route that was not used is faded.
+- Prediction chart: close marks are joined in one badge; a tap shows the group. Target chart: one line and a
+  dot per temp target. COB: part hours as "13:25 (35 min)". Autosens: the 4 h line and the share of the ratio used.
 ## UI
 
 - Overview: show the profile glucose target and the current sensitivity-adjusted target, with the active target highlighted. Use a direction arrow for the adjusted target.

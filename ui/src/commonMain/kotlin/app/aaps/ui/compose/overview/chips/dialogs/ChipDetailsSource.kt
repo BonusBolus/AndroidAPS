@@ -92,6 +92,10 @@ class ChipDetailsSource(
     /** "Loop run 14:05 · 3 min ago". */
     fun runLine(time: Long): DialogLine = DialogLine(rh.gs(UiStrings.chip_details_loop_run, dateUtil.timeString(time), dateUtil.minAgo(rh, time)))
 
+    /** The loop timer of a run at [time]: the next run is expected 5 min later, at the next BG. */
+    fun loopTimer(time: Long, now: Long): LoopTimerState =
+        LoopTimerState(time, now, rh.gs(UiStrings.chip_details_loop_ran, dateUtil.timeString(time)), dateUtil.timeString(time + T.mins(5).msecs()))
+
     /** The line of a dialog that has nothing to show yet. */
     fun noDataLine(): DialogLine = DialogLine(rh.gs(UiStrings.chip_details_no_data))
 

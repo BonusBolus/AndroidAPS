@@ -1,6 +1,15 @@
 package app.aaps.ui.compose.overview.chips.dialogs
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.style.TextAlign
+import app.aaps.core.interfaces.InterfacesStrings
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
@@ -52,6 +61,7 @@ import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.overview.graphs.SECOND_TIER_ALPHA
+import kotlin.math.abs
 
 /** Shade of the temp basal colour for the algorithm basal bar. */
 private const val ALGORITHM_ALPHA = 0.7f
@@ -67,6 +77,8 @@ private const val NEW_TEMP_AREA_ALPHA = 0.3f
 data class TbrDetailsUiState(
     /** The top lines, e.g. "Profile basal: 0.60 U/h", "Basal in algorithm: 0.89 U/h", (bold) "Temp basal: 0.00 U/h · 30 min". */
     val lines: List<DialogLine>,
+    /** The time of this run and the next one, at the top. Null without a run. */
+    val timer: LoopTimerState? = null,
     /** Profile basal in U/h, e.g. "0.60"; fraction of a scale a bit above max basal, the same for all bars. Null without a profile. */
     val profileBasal: BarValue? = null,
     /** Profile basal × autosens ratio in U/h, e.g. "0.89". Null when the loop result does not have it. */
@@ -275,8 +287,6 @@ data class TbrNeeded(
     val deltaFactor: String? = null,
     /** True when eventual BG is lower than Pred ↓, so the sum uses eventual BG. */
     val lowestIsEventual: Boolean = false,
-    /** False when the run returned before this sum: it is worked out for the dialog and not used. */
-    val used: Boolean = true,
     /** How Pred ↓ is made, shown on a tap. Null when not known. */
     val predLow: PredLowSource? = null
 )
@@ -376,8 +386,31 @@ data class TbrSmbLowTemp(
     val sameAsNoSmb: Boolean = false,
     /** Why there is no low temp although the average is below target. Empty otherwise. */
     val note: String = "",
+    /** The hold back as asked and as the pump got it. Null when a value is not stored. */
+    val bars: TbrHoldBars? = null,
     /** The sums of the hold back. Null when no low temp was set or a value is not stored. */
     val hold: TbrHoldBack? = null
+)
+
+/**
+ * The SMB hold back as two bars of 0..60 min at the basal rate, so their area is insulin. Filled = basal given,
+ * hollow = held back. Texts are insulin with unit and minutes, e.g. "0.70 U · 38 min".
+ */
+@Immutable
+data class TbrHoldBars(
+    /** The asked minutes as 0..1 of 60 min; 0 when nothing is asked. */
+    val askedFraction: Float,
+    val askedMinutes: Int,
+    val asked: String,
+    /** The asked minutes are past 60 min, e.g. "96 min →". Null otherwise. */
+    val askedOff: String? = null,
+    /** True when it was asked but not set (the SMB is under one pump step): the asked bar is grey. */
+    val askedDropped: Boolean = false,
+    /** The low temp duration as 0..1 of 60 min; 0 when the pump got no hold back. */
+    val pumpFraction: Float,
+    /** The low temp rate as 0..1 of the basal: 0 is a zero temp. */
+    val pumpRateFraction: Float,
+    val pump: String
 )
 
 /**
@@ -489,7 +522,9 @@ data class PredictionMarker(
     /** True when it is below the floor of the chart: drawn in the strip. */
     val belowFloor: Boolean = false,
     /** True when the algorithm stored 39 mg/dL (2.2 mmol/L) here: the true value can be lower. */
-    val storedClamped: Boolean = false
+    val storedClamped: Boolean = false,
+    /** The clock time of the point, e.g. "14:35". Empty when not known. */
+    val time: String = ""
 )
 
 /** A start line of the lowest values of Pred ↓, with its short [label] and its popup [info]. [uam]: the line of UAM, else of IOB and COB. */
@@ -507,6 +542,7 @@ data class PredictionStart(val x: Float, val label: String, val info: String, va
 fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
     var info by remember { mutableStateOf<PredictionInfo?>(null) }
     ChipDetailsDialog(title = stringResource(CoreUiStrings.temp_basal), lines = state.lines, onDismiss = onDismiss) {
+        state.timer?.let { LoopTimer(it) }
         if (!state.tempSet && !state.cancelled) EquationNote(stringResource(UiStrings.chip_details_not_set_note))
         if (state.cancelled) EquationNote(stringResource(UiStrings.chip_details_temp_cancelled))
         state.prediction?.let { chart -> PredictionSection(chart, onInfo = { info = it }) }
@@ -556,18 +592,22 @@ private fun TbrRoutes(state: TbrDetailsUiState) {
         state.needed?.let { NeededCard(it) }
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
             if (state.smbLine.isNotEmpty()) EquationNote(state.smbLine, toneColor(state.smbTone))
-            // The max basal label above its line
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                state.notGiven?.let {
-                    Text(
-                        text = stringResource(UiStrings.chip_details_not_given, it.amount),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } ?: Spacer(Modifier)
-                MaxBasalText(state) { showMaxBasal = true }
+            state.notGiven?.let {
+                Text(
+                    text = stringResource(UiStrings.chip_details_not_given, it.amount),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            StackedBarRows(state.maxBasalFraction, limit, zeroFraction = 0f) {
+            // The max basal label under its line, at the bottom of the bars
+            StackedBarRows(
+                state.maxBasalFraction,
+                limit,
+                zeroFraction = 0f,
+                limitLabel = if (state.maxBasal.isEmpty()) "" else stringResource(UiStrings.chip_details_max, state.maxBasal),
+                onLimitClick = if (state.maxBasalSource != null) ({ showMaxBasal = true }) else null,
+                onLimitClickLabel = stringResource(UiStrings.chip_details_max_basal_how)
+            ) {
                 // The profile basal is only a reference: grey, never crossed out
                 state.profileBasal?.let { BarRow(stringResource(CoreUiStrings.profile), it, grey) }
                 // A tap on "Algorithm" shows how the basal in the algorithm is made
@@ -601,13 +641,18 @@ private fun TbrRoutes(state: TbrDetailsUiState) {
         }
         // The sum of each route; the one not used is grey
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            SectionHeader(noSmbLabel, if (state.noSmb.active) basalText else grey)
-            state.rate?.let { RateSumBar(it, state, used = state.noSmb.active, onBasalClick = if (state.basalSum != null) ({ showBasalSum = true }) else null) }
-                ?: BarTrack(segments = emptyList())
+            SectionHeader(noSmbLabel, if (state.noSmb.active) basalText else grey, struck = !state.noSmb.active)
+            // The route not used is faded, as the parts after the decision in the SMB dialog
+            AfterDecision(faded = !state.noSmb.active) {
+                state.rate?.let { RateSumBar(it, state, used = state.noSmb.active, onBasalClick = if (state.basalSum != null) ({ showBasalSum = true }) else null) }
+                    ?: BarTrack(segments = emptyList())
+            }
         }
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            SectionHeader(withSmbLabel, if (state.withSmb.active) basalText else grey)
-            state.smbLowTemp?.let { SmbLowTempBar(it, smbGiven = state.smbGiven.isNotEmpty()) } ?: BarTrack(segments = emptyList())
+            SectionHeader(withSmbLabel, if (state.withSmb.active) basalText else grey, struck = !state.withSmb.active)
+            AfterDecision(faded = !state.withSmb.active) {
+                state.smbLowTemp?.let { SmbLowTempBar(it, smbGiven = state.smbGiven.isNotEmpty()) } ?: BarTrack(segments = emptyList())
+            }
         }
     }
     state.maxBasalSource?.let { if (showMaxBasal) MaxBasalDialog(it, onDismiss = { showMaxBasal = false }) }
@@ -663,7 +708,6 @@ internal fun NeededCard(needed: TbrNeeded) {
     EquationBox {
         NeededRow(needed, onLowestClick = if (needed.predLow != null) ({ showPredLow = true }) else null)
         if (needed.deltaFactor != null) EquationNote(stringResource(UiStrings.chip_details_delta_factor_note))
-        if (!needed.used) EquationNote(stringResource(UiStrings.chip_details_needed_not_used))
     }
     needed.predLow?.let { if (showPredLow) PredLowDialog(it, onDismiss = { showPredLow = false }) }
 }
@@ -772,19 +816,6 @@ private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
     }
 }
 
-/** "max 2.0 U/h" under the rate bars; a tap shows how max basal is made (master only). */
-@Composable
-private fun MaxBasalText(state: TbrDetailsUiState, onClick: () -> Unit) {
-    val source = state.maxBasalSource
-    Text(
-        text = if (state.maxBasal.isEmpty()) "" else stringResource(UiStrings.chip_details_max, state.maxBasal),
-        style = MaterialTheme.typography.labelSmall,
-        color = limitColor(),
-        textDecoration = if (source != null) TextDecoration.Underline else null,
-        modifier = if (source != null) Modifier.clickable(role = Role.Button, onClickLabel = stringResource(UiStrings.chip_details_max_basal_how), onClick = onClick) else Modifier
-    )
-}
-
 /**
  * Step 2 as one bar: the basal, then 2 × needed on top, the max basal line and the part above it that is
  * not given as an empty dashed box. A tap on "Rate" shows the sum, a tap on "Basal" where the basal comes from.
@@ -810,6 +841,8 @@ private fun RateSumBar(rate: TbrRate, state: TbrDetailsUiState, used: Boolean, o
             markerFraction = max,
             markerColor = limit,
             valueBold = used,
+            // Not used (style B): grey, the value struck through
+            valueStruck = !used,
             onLabelClick = { showSum = true },
             onLabelClickLabel = stringResource(UiStrings.chip_details_rate_how)
         )
@@ -857,25 +890,8 @@ private fun RateSumBar(rate: TbrRate, state: TbrDetailsUiState, used: Boolean, o
 private fun SmbLowTempBar(low: TbrSmbLowTemp, smbGiven: Boolean) {
     val tempBasal = AapsTheme.elementColors.tempBasal
     val target = AapsTheme.elementColors.tempTarget
-    val iob = AapsTheme.generalColors.iobPrediction
-    val naive = MaterialTheme.colorScheme.onSurface
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-        BarTrack(
-            // The gap below target, in the temp basal colour: basal held back, only when the low temp was set
-            segments = if (low.lowTempSet) listOf(TrackSegment(low.averageFraction, low.targetFraction, tempBasal, outline = true)) else emptyList(),
-            moreMarkers = listOf(
-                BarMarker(low.naiveFraction, naive),
-                BarMarker(low.minIobFraction, iob),
-                BarMarker(low.averageFraction, tempBasal, dashed = false),
-                BarMarker(low.targetFraction, target)
-            )
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
-            LegendItem(stringResource(UiStrings.chip_details_marker_naive, low.naive), naive, SwatchStyle.DASHED_LINE)
-            LegendItem(stringResource(UiStrings.chip_details_marker_lowest, stringResource(CoreUiStrings.iob), low.minIob), iob, SwatchStyle.DASHED_LINE)
-            LegendItem(stringResource(UiStrings.chip_details_average_value, low.average), tempBasal, SwatchStyle.LINE)
-            LegendItem(stringResource(UiStrings.chip_details_target_line, low.target), target, SwatchStyle.DASHED_LINE)
-        }
+        SmbAverageLine(low)
         EquationRow(compact = true) {
             EquationTerm(low.average, stringResource(UiStrings.chip_details_average), tempBasal)
             EquationOp(if (low.belowTarget) Op.LESS else Op.GREATER_EQUAL)
@@ -887,11 +903,84 @@ private fun SmbLowTempBar(low: TbrSmbLowTemp, smbGiven: Boolean) {
                 else                  -> EquationTerm(stringResource(UiStrings.chip_details_state_keep_title), "", result = true)
             }
         }
+        low.bars?.let { HoldBackBars(it) }
         if (low.note.isNotEmpty()) EquationNote(low.note)
         low.hold?.let { HoldBackSums(it, low) }
         if (smbGiven && low.lowTempSet) EquationNote(stringResource(UiStrings.chip_details_smb_holds_basal))
     }
 }
+
+/**
+ * The hold back as two bars, always both: asked and what the pump got. Each is 0..60 min at the basal rate:
+ * filled = basal given, hollow dashed = held back. A tick at the asked minutes on both bars.
+ */
+@Composable
+private fun HoldBackBars(bars: TbrHoldBars) {
+    val given = if (bars.askedDropped) notUsedColor() else AapsTheme.elementColors.tempBasal
+    val pumpColor = AapsTheme.elementColors.tempBasal
+    val label = MaterialTheme.typography.labelSmall
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraSmall)) {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(InterfacesStrings.confirmation_line, stringResource(UiStrings.chip_details_asked), bars.asked), style = label, color = if (bars.askedDropped) quiet else MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+            bars.askedOff?.let { Text(it, style = label, color = MaterialTheme.colorScheme.onSurface) }
+        }
+        HoldBar(heldTo = bars.askedFraction, rate = 0f, color = given, tick = bars.askedFraction.takeIf { bars.askedMinutes > 0 && bars.askedOff == null })
+        Text(stringResource(InterfacesStrings.confirmation_line, stringResource(CoreUiStrings.pump), bars.pump), style = label, color = MaterialTheme.colorScheme.onSurface)
+        HoldBar(heldTo = bars.pumpFraction, rate = bars.pumpRateFraction, color = pumpColor, tick = bars.askedFraction.takeIf { bars.askedMinutes > 0 && bars.askedOff == null }, zeroColor = MaterialTheme.colorScheme.error)
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(HOLD_AXIS_START, style = label, color = quiet)
+            Text(stringResource(CoreUiStrings.format_mins, HOLD_AXIS_HALF), style = label, color = quiet, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            Text(stringResource(CoreUiStrings.format_mins, HOLD_AXIS_END), style = label, color = quiet)
+        }
+    }
+}
+
+/**
+ * One hold back bar: from 0 to [heldTo] (0..1 of 60 min) the rate is [rate] of the basal, after it full basal.
+ * The given part is filled from the bottom, the held back part is hollow with a dashed edge.
+ */
+@Composable
+private fun HoldBar(heldTo: Float, rate: Float, color: Color, tick: Float?, zeroColor: Color? = null) {
+    val track = MaterialTheme.colorScheme.surfaceContainerLow
+    val ink = MaterialTheme.colorScheme.onSurface
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(HOLD_BAR_HEIGHT)
+    ) {
+        val corner = CornerRadius(4.dp.toPx())
+        drawRoundRect(track, Offset.Zero, size, corner)
+        val split = size.width * heldTo.coerceIn(0f, 1f)
+        val h = size.height
+        // Full basal after the hold back
+        if (split < size.width) drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(split, 0f), Size(size.width - split, h))
+        if (split > 0f) {
+            // The lower rate, filled from the bottom; the part above it is held back
+            if (rate > 0f) drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(0f, h * (1 - rate)), Size(split, h * rate))
+            val stroke = 1.5.dp.toPx()
+            val heldHeight = h * (1 - rate) - stroke
+            if (heldHeight > 0f)
+                drawRect(
+                    color, Offset(stroke / 2, stroke / 2), Size(split - stroke, heldHeight),
+                    style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx())))
+                )
+            // A zero temp: a red line along the bottom, as in the low glucose suspend bar
+            if (zeroColor != null && rate == 0f) {
+                val line = 3.dp.toPx()
+                drawRect(zeroColor, Offset(0f, h - line), Size(split, line))
+            }
+        }
+        tick?.let { drawLine(ink, Offset(size.width * it, 0f), Offset(size.width * it, h), 2.dp.toPx()) }
+    }
+}
+
+/** The hold back bars: their height, the strength of the given part and the plain numbers of the time axis. */
+private val HOLD_BAR_HEIGHT = 18.dp
+private const val HOLD_FILL_ALPHA = 0.8f
+private const val HOLD_AXIS_START = "0"
+private const val HOLD_AXIS_HALF = 30
+private const val HOLD_AXIS_END = 60
 
 /**
  * How the SMB low temp is made: `( target − average ) ÷ ISF = held back`, `held back ÷ basal → minutes`, then
@@ -1244,6 +1333,10 @@ private const val STRIP_ALPHA = 0.5f
 private const val FULL_RANGE_HEIGHT = 1.3f
 
 /** Marks in the strip under the floor closer than this (share of the width) are joined into one with a count. */
+/** Marks closer than this (share of the chart width and height) are drawn as one badge. */
+private const val OVERLAP_DX = 0.035f
+private const val OVERLAP_DY = 0.08f
+
 private const val STRIP_JOIN = 0.06f
 
 /** Marks nest instead of moving apart: the diamond is the largest, the dot the smallest, the triangle on top. */
@@ -1300,13 +1393,24 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
         }
         groups.flatMap { g -> g.map { it to g } }.toMap()
     }
+    // Marks above the strip (and naive) too close to tell apart: one badge, a tap lists them all
+    val overlaps = remember(shown) {
+        val points = shown.markers.indices.filter { !shown.markers[it].belowFloor }.map { it to shown.markers[it].point } +
+            listOfNotNull(shown.naive?.takeIf { !it.belowFloor }?.let { TAP_NAIVE to it.point })
+        val groups = mutableListOf<MutableList<Pair<Int, ChartPoint>>>()
+        points.sortedBy { it.second.x }.forEach { p ->
+            val near = groups.firstOrNull { g -> g.any { abs(it.second.x - p.second.x) < OVERLAP_DX && abs(it.second.y - p.second.y) < OVERLAP_DY } }
+            if (near != null) near.add(p) else groups.add(mutableListOf(p))
+        }
+        groups.filter { it.size > 1 }.flatMap { g -> g.map { it.first to g.map { p -> p.first } } }.toMap()
+    }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         HorizontalDivider()
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
             Box(modifier = Modifier.weight(1f)) {
                 SectionHeader(
                     stringResource(UiStrings.chip_details_predicted_bg),
-                    quiet,
+                    MaterialTheme.colorScheme.onSurface,
                     info = stringResource(UiStrings.chip_details_prediction_key) + "\n\n" + stringResource(UiStrings.chip_details_curve_missing)
                 )
             }
@@ -1342,8 +1446,14 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
             marks = buildList {
                 curves.values.firstOrNull { it.isNotEmpty() }?.first()?.let { add(ChartMark(it, start, size = 4.dp)) }
                 // The diamond first: the other marks sit inside it
-                naive?.let { add(ChartMark(it.point, start, MarkStyle.DIAMOND, size = NAIVE_SIZE, tapId = TAP_NAIVE)) }
-                shown.markers.indices.sortedBy { shown.markers[it].kind.layer() }.forEach { i ->
+                naive?.takeIf { TAP_NAIVE !in overlaps }?.let { add(ChartMark(it.point, start, MarkStyle.DIAMOND, size = NAIVE_SIZE, tapId = TAP_NAIVE)) }
+                // One badge per group of marks too close together, at the middle of the group
+                overlaps.values.distinct().forEach { ids ->
+                    val members = ids.mapNotNull { id -> if (id == TAP_NAIVE) naive?.let { it.point to start } else shown.markers[id].let { it.point to colors.getValue(it.curve) } }
+                    val at = ChartPoint(members.map { it.first.x }.average().toFloat(), members.map { it.first.y }.average().toFloat())
+                    add(ChartMark(at, quiet, MarkStyle.BADGE, tapId = ids.first(), dots = members.map { it.second }))
+                }
+                shown.markers.indices.filter { it !in overlaps }.sortedBy { shown.markers[it].kind.layer() }.forEach { i ->
                     val m = shown.markers[i]
                     val group = stripGroups[i]
                     // A joined group of the strip: all at the place of its first mark, the count on the first one
@@ -1363,7 +1473,9 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
             },
             height = if (shown.fullRange) DETAILS_CHART_HEIGHT * FULL_RANGE_HEIGHT else DETAILS_CHART_HEIGHT,
             // One part opens its own popup, more parts are listed together
-            onTapAll = { ids ->
+            onTapAll = { tapped ->
+                // A badge stands for all marks of its group
+                val ids = tapped.flatMap { overlaps[it] ?: listOf(it) }.distinct()
                 val one = ids.singleOrNull()
                 when {
                     one == TAP_TARGET               -> showTarget = true
@@ -1438,6 +1550,7 @@ private fun MarkerDetails(m: PredictionMarker, colors: Map<PredictionCurve, Colo
             )
         }
         EquationNote(stringResource(m.kind.texts().second))
+        if (m.time.isNotEmpty()) EquationNote(stringResource(UiStrings.chip_details_marker_time, m.time))
         // The start time of "lowest after start" is only in its name
         if (m.kind == MarkerKind.LOWEST_AFTER_START && m.name.isNotEmpty()) EquationNote(m.name)
         if (m.offLine) EquationNote(stringResource(UiStrings.chip_details_marker_off_line))

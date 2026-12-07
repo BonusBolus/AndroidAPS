@@ -164,7 +164,7 @@ internal object ChipDetailsSamples {
         history = TargetHistory(
             profile = listOf(listOf(ChartPoint(0f, 0.8f), ChartPoint(0.4f, 0.8f)), listOf(ChartPoint(0.6f, 0.8f), ChartPoint(1f, 0.8f))),
             algorithm = listOf((0..4).map { ChartPoint(it / 10f, 0.55f - 0.05f * it / 4) }, (6..10).map { ChartPoint(it / 10f, 0.5f - 0.1f * (it - 6) / 4) }),
-            tempTargets = listOf(TempTargetPart(listOf(ChartPoint(0.42f, 0.95f), ChartPoint(0.58f, 0.95f)), TT.Reason.ACTIVITY)),
+            tempTargets = listOf(TempTargetDot(ChartPoint(0.42f, 0.95f), TT.Reason.ACTIVITY, "8.0 mmol/L 60 min Activity", "10:00")),
             floorY = 0.2f,
             xTicks = listOf(ScaleTick(0f, "−24h"), ScaleTick(0.5f, "−12h"), ScaleTick(1f, "now")),
             yTicks = listOf(ScaleTick(0f, "4"), ScaleTick(0.5f, "5"), ScaleTick(1f, "6")),
@@ -204,7 +204,7 @@ internal object ChipDetailsSamples {
         history = TargetHistory(
             profile = listOf(listOf(ChartPoint(0f, 0.6f), ChartPoint(0.9f, 0.6f))),
             algorithm = listOf((0..9).map { ChartPoint(it / 10f, 0.6f) }),
-            tempTargets = listOf(TempTargetPart(listOf(ChartPoint(0.92f, 0.2f), ChartPoint(1f, 0.2f)), TT.Reason.EATING_SOON)),
+            tempTargets = listOf(TempTargetDot(ChartPoint(0.92f, 0.2f), TT.Reason.EATING_SOON, "4.4 mmol/L 45 min Eating Soon", "21:40")),
             floorY = 0.1f,
             xTicks = listOf(ScaleTick(0f, "−24h"), ScaleTick(0.5f, "−12h"), ScaleTick(1f, "now")),
             yTicks = listOf(ScaleTick(0f, "4"), ScaleTick(0.5f, "5"), ScaleTick(1f, "6")),
@@ -330,6 +330,7 @@ internal object ChipDetailsSamples {
         smbLowTemp = TbrSmbLowTemp(
             naive = "1.6", minIob = "3.2", target = "4.8", rate = "0.00", duration = "30 min",
             average = "2.4", naiveFraction = 0.08f, minIobFraction = 0.46f, averageFraction = 0.27f, targetFraction = 0.83f,
+            bars = TbrHoldBars(askedFraction = 23 / 60f, askedMinutes = 23, asked = "0.23 U · 23 min", pumpFraction = 0.5f, pumpRateFraction = 0.23f, pump = "0.23 U · 0.14 U/h for 30 min"),
             hold = TbrHoldBack(isf = "6.2", insulin = "0.23", basal = "0.60", minutes = "23", lowRate = "0.14")
         ),
         basal = basal(newTemp = 0.0, noSmb = 2.0)

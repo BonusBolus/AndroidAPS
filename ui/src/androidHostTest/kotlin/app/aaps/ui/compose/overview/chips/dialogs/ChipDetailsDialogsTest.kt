@@ -104,7 +104,8 @@ class ChipDetailsDialogsTest {
     @Test
     fun `temp basal dialog shows the low temp step on the smb path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
-        assertShown("Without SMB", "With SMB", "Naive 1.6", "IOB ↓ 3.2", "avg 2.4", "30 min", "The SMB gives insulin now, so the loop holds basal back for a while.")
+        compose.onNodeWithContentDescription("Naive 1.6, IOB lowest 3.2, average 2.4, target 4.8").assertExists()
+        assertShown("Without SMB", "With SMB", "Asked: 0.23 U · 23 min", "30 min", "The SMB gives insulin now, so the loop holds basal back for a while.")
         // The option bar explains itself on a tap on "With SMB"; the bar label comes before the section title
         compose.onAllNodesWithText("With SMB").onFirst().performScrollTo().performClick()
         assertShown("With SMB: SMB 0.30 U is given anyway.")
@@ -115,7 +116,7 @@ class ChipDetailsDialogsTest {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
         // The guard line is a drawing: its values are in the screen-reader text
         compose.onNodeWithContentDescription("Guard 6.4, low limit 3.5", substring = true).assertExists()
-        assertShown("Δ", "Δ min", "New: 0 U/h · 30 min")
+        assertShown("Δ BG change", "Δ max", "Δ min", "expected -0.10", "1.40", "New: 0 U/h · 30 min")
         compose.onNodeWithContentDescription("Basal from 3 hours ago to 2 hours from now. From now 0 U/h for 30 min").assertExists()
     }
 

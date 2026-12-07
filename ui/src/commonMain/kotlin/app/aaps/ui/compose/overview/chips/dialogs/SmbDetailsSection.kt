@@ -32,8 +32,10 @@ import app.aaps.ui.compose.overview.graphs.createColumnLine
 /** What the SMB part of the SMB dialog shows. All values are display-ready. */
 @Immutable
 data class SmbDetailsUiState(
-    /** The loop run time. Shown by the dialog as a quiet line above the details. */
+    /** "No data" when there is no run; else empty. */
     val lines: List<DialogLine>,
+    /** The time of this run and the next one, shown at the top. Null without a run. */
+    val timer: LoopTimerState? = null,
     /** The SMB interval of this run. */
     val wait: SmbWait = SmbWait(""),
     /** Given, blocked, off or not reached, and why. Shown right after the decision line. */
@@ -101,7 +103,26 @@ data class SmbGuardMix(
     /** No carbs and UAM on: the UAM line is the guard. */
     val uamOnly: Boolean = false,
     /** ZT is on the guard line but not part of the guard. */
-    val ztNote: Boolean = false
+    val ztNote: Boolean = false,
+    /** How eventual BG is made. Null when not known. */
+    val eventual: SmbEventual? = null
+)
+
+/**
+ * `max( naive + dev , COB → , UAM → ) = eventual`. Plain numbers in the BG unit; [dev] empty when another line
+ * set eventual BG (then dev is not stored), [cob] / [uam] null when that line is not in the sum. [from] is the
+ * line that set eventual BG, null for naive + dev. [bgi] empty when it can not be worked back from dev.
+ */
+@Immutable
+data class SmbEventual(
+    val naive: String,
+    val dev: String,
+    val cob: String?,
+    val uam: String?,
+    val eventual: String,
+    val from: PredictionCurve?,
+    val minDelta: String,
+    val bgi: String = ""
 )
 
 /** `min BG − 0.5 × ( min BG − 40 ) = x`, then `max( x , LGS ) = low` when the LGS setting is set. Plain numbers in the BG unit. */
@@ -144,14 +165,17 @@ data class SmbChain(
     val currentBasal: String = "",
     /** True when the UAM minutes were used (IOB > COB ÷ IC). */
     val uamMinutes: Boolean = false,
+    /** `IOB > COB ÷ IC = meal insulin`, plain numbers. Empty when not known or not the same as the run. */
+    val iob: String = "",
+    val cob: String = "",
+    val ic: String = "",
+    val mealInsulin: String = "",
     /** True when rounding makes the shown numbers not give the next value exactly: "≈". */
     val approx: Boolean = false,
-    /** The fixed scale of the bars: 0 at [zero] (12 %), max SMB at 80 %. A value past the end has a break mark. */
+    /** One scale for all bars: 0 at [zero] (12 %), the largest of needed and max SMB at the end. */
     val zero: Float = 0f,
     val neededFraction: Float = 1f,
-    val neededBroken: Boolean = false,
     val halfFraction: Float = 0f,
-    val halfBroken: Boolean = false,
     /** Where max SMB is, 0..1. Null when it is not known. */
     val maxFraction: Float? = null,
     val limitedFraction: Float = 0f,
@@ -178,12 +202,18 @@ data class SmbIobRoom(
     val maxIob: Float,
     /** Where the insulin needed may go to: max IOB − IOB from the end of IOB. Past max IOB when IOB is below 0. */
     val roomEnd: Float = maxIob,
-    /** The zoomed bar, from the end of IOB: the SMB, the insulin needed and the end of the room. */
+    /** The zoomed bar, 0 … (IOB + needed) × 1.15: IOB, the SMB, the insulin needed and the end of the room. */
+    val iob2Start: Float = zero,
+    val iob2End: Float = zero,
     val smb2End: Float = zero,
     val needed2End: Float? = null,
     val room2End: Float = 1f,
+    /** True when the end of the room is on the zoomed bar: then its line and [roomText] show, else [maxArrow]. */
+    val roomInside: Boolean = true,
     /** "room 2.08 U": the label of the end of the room in the zoomed bar. */
     val roomText: String = "",
+    /** "max 7.70 U →": at the end of the zoomed bar when max IOB is past it. */
+    val maxArrow: String = "",
     /** "IOB below 0: 0.60 U more room", empty when IOB is not below 0. */
     val negativeRoom: String = "",
     /** "room 2.08 U". */
@@ -293,18 +323,20 @@ private fun MaxIobBar(room: SmbIobRoom) {
         } else {
             BarTrack(
                 segments = buildList {
-                    add(TrackSegment(room.zero, room.smb2End, smb))
+                    add(TrackSegment(room.iob2Start, room.iob2End, iob, style = if (room.negative) SegmentStyle.NEGATIVE else SegmentStyle.SOLID))
+                    add(TrackSegment(room.iob2End, room.smb2End, smb))
                     room.needed2End?.let { end ->
                         if (end > room.smb2End) add(TrackSegment(room.smb2End, minOf(end, room.room2End), need, style = SegmentStyle.LIGHT))
                         if (room.cut) add(TrackSegment(room.room2End, end, need, style = SegmentStyle.CUT))
                     }
                 },
-                moreMarkers = listOf(BarMarker(room.zero, quiet), BarMarker(room.room2End, limit))
+                moreMarkers = listOf(BarMarker(room.zero, quiet)) + if (room.roomInside) listOf(BarMarker(room.room2End, limit)) else emptyList()
             )
-            LineLabel(room.roomText, room.room2End, limit)
+            // The room only when max IOB is near, else where max IOB is
+            if (room.roomInside) LineLabel(room.roomText, room.room2End, limit) else LineLabel(room.maxArrow, 1f, limit)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
-            if (full) LegendItem(room.iob, iob, if (room.negative) SwatchStyle.NEGATIVE else SwatchStyle.BOX)
+            LegendItem(room.iob, iob, if (room.negative) SwatchStyle.NEGATIVE else SwatchStyle.BOX)
             if (room.smb.isNotEmpty()) LegendItem(room.smb, smb)
             if (room.needed.isNotEmpty()) LegendItem(room.needed, need, SwatchStyle.LIGHT_BOX)
             if (room.cut) LegendItem(stringResource(UiStrings.chip_details_cut_by_limit), need, SwatchStyle.DASHED_BOX)
@@ -328,9 +360,13 @@ private fun LineLabel(text: String, fraction: Float, color: Color) {
     }
 }
 
-/** `carbs left × COB ↓ + rest × UAM ↓ ≈ guard`, or the one line that is the guard. Opened from the guard. */
+/**
+ * `carbs left × COB ↓ + rest × UAM ↓ ≈ guard`, or the one line that is the guard, then how eventual BG is made:
+ * `max( naive + dev , COB → , UAM → ) = eventual`, in the colours of the lines. Opened from the guard.
+ */
 @Composable
 internal fun GuardMixDialog(mix: SmbGuardMix, onDismiss: () -> Unit) {
+    var devInfo by remember { mutableStateOf(false) }
     InfoDialog(stringResource(UiStrings.chip_details_guard_how), onDismiss) {
         EquationBox {
             EquationRow(compact = true) {
@@ -351,6 +387,55 @@ internal fun GuardMixDialog(mix: SmbGuardMix, onDismiss: () -> Unit) {
             if (mix.iobOnly) EquationNote(stringResource(UiStrings.chip_details_guard_is_iob))
             if (mix.uamOnly) EquationNote(stringResource(UiStrings.chip_details_guard_is_uam))
             if (mix.ztNote) EquationNote(stringResource(UiStrings.chip_details_zt_not_guard))
+        }
+        mix.eventual?.let { e -> EventualSum(e, onDevClick = { devInfo = true }) }
+    }
+    mix.eventual?.let { e -> if (devInfo) DevDialog(e, onDismiss = { devInfo = false }) }
+}
+
+/** `max( naive + dev , COB → , UAM → ) = eventual`; without a line end only `naive + dev = eventual`. */
+@Composable
+private fun EventualSum(e: SmbEventual, onDevClick: () -> Unit) {
+    val ends = listOfNotNull(e.cob?.let { PredictionCurve.COB to it }, e.uam?.let { PredictionCurve.UAM to it })
+    val none = stringResource(UiStrings.chip_details_none_value)
+    val dev = stringResource(UiStrings.chip_details_dev_short)
+    Text(stringResource(UiStrings.chip_details_eventual_how), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    EquationBox {
+        EquationRow(compact = true) {
+            if (ends.isNotEmpty()) EquationOp(Op.MAX_OPEN)
+            EquationTerm(e.naive, stringResource(UiStrings.chip_details_naive), MaterialTheme.colorScheme.onSurface)
+            EquationOp(Op.PLUS)
+            EquationTerm(e.dev.ifEmpty { none }, dev, AapsTheme.generalColors.bgDelta, onClick = onDevClick, onClickLabel = stringResource(UiStrings.chip_details_dev_how))
+            ends.forEach { (curve, value) ->
+                EquationOp(Op.COMMA)
+                EquationTerm(value, stringResource(UiStrings.chip_details_marker_end_name, guardCurveName(curve)), guardCurveColor(curve))
+            }
+            if (ends.isNotEmpty()) EquationOp(Op.CLOSE)
+            EquationOp(Op.EQUALS)
+            EquationTerm(e.eventual, stringResource(UiStrings.chip_details_eventual), e.from?.let { guardCurveColor(it) }, result = true)
+        }
+        EquationNote(stringResource(UiStrings.chip_details_eventual_note))
+    }
+}
+
+/** `dev = 6 × ( Δ min − BGI )`, with the values when they are known. Opened from dev. */
+@Composable
+private fun DevDialog(e: SmbEventual, onDismiss: () -> Unit) {
+    val delta = AapsTheme.generalColors.bgDelta
+    val none = stringResource(UiStrings.chip_details_none_value)
+    InfoDialog(stringResource(UiStrings.chip_details_dev_how), onDismiss) {
+        EquationBox {
+            EquationRow(compact = true) {
+                EquationOp(Op.SIX_TIMES_OPEN)
+                EquationTerm(e.minDelta.ifEmpty { none }, stringResource(UiStrings.chip_details_min_delta_label), delta)
+                EquationOp(Op.MINUS)
+                EquationTerm(e.bgi.ifEmpty { none }, stringResource(UiStrings.chip_details_bgi), iobColor())
+                EquationOp(Op.CLOSE)
+                EquationOp(if (e.bgi.isNotEmpty()) Op.APPROX else Op.EQUALS)
+                EquationTerm(e.dev.ifEmpty { none }, stringResource(UiStrings.chip_details_dev_short), delta, result = true)
+            }
+            EquationNote(stringResource(UiStrings.chip_details_dev_eventual_info))
+            if (e.dev.isEmpty()) EquationNote(stringResource(UiStrings.chip_details_dev_not_stored))
         }
     }
 }
@@ -413,8 +498,8 @@ internal fun SmbWaitBar(wait: SmbWait) {
 }
 
 /**
- * From the insulin needed to the SMB as four bars on one fixed scale: 0 at 12 % (one zero line), max SMB always at
- * 80 %, a value past the end with a break mark. Needed, half, min(half, max SMB) and the SMB in pump steps, one
+ * From the insulin needed to the SMB as four bars on one scale, so they keep their ratios: 0 at 12 % (one zero
+ * line), the largest of needed and max SMB at the end. Needed, half, min(half, max SMB) and the SMB in pump steps, one
  * block per step; what the steps rounded away is dashed. In the insulin colours only when the SMB was given, else
  * grey: the sum as it would have been. Needed below 0: the needed bar striped and the other three empty with a
  * red glow.
@@ -424,7 +509,10 @@ private fun SmbFunnel(chain: SmbChain) {
     val grey = notUsedColor()
     val need = if (chain.given) bolusColor() else grey
     val smb = if (chain.given) smbColor() else grey
-    val limit = if (chain.given) limitColor(chain.cut) else grey
+    // Max SMB in the colour of its minutes: UAM minutes or the normal SMB minutes
+    val limit = if (!chain.given) grey else if (chain.uamMinutes) AapsTheme.generalColors.uamPrediction else MaterialTheme.colorScheme.onSurface
+    // Not given (style B): plain grey bars, the SMB value struck through
+    val light = if (chain.given) SegmentStyle.LIGHT else SegmentStyle.SOLID
     val stop = MaterialTheme.colorScheme.error
     val none = stringResource(UiStrings.chip_details_none_value)
     val worked = !chain.negative
@@ -433,28 +521,35 @@ private fun SmbFunnel(chain: SmbChain) {
     /** The segments of the last three bars: empty with a red glow when needed is below 0. */
     fun rest(vararg parts: TrackSegment): List<TrackSegment> = if (worked) parts.toList() else listOf(TrackSegment(0f, 1f, stop, style = SegmentStyle.BLOCKED))
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-        StackedBarRows(chain.maxFraction.takeIf { worked }, limit, zeroFraction = chain.zero) {
+        StackedBarRows(
+            chain.maxFraction.takeIf { worked },
+            limit,
+            zeroFraction = chain.zero,
+            limitLabel = if (worked && chain.maxSmb.isNotEmpty()) stringResource(UiStrings.chip_details_max, chain.maxSmb) else "",
+            onLimitClick = { showMax = true },
+            onLimitClickLabel = stringResource(UiStrings.chip_details_max_smb_how)
+        ) {
             BarRow(
                 label = stringResource(UiStrings.chip_details_needed),
                 value = chain.needed,
                 segments = listOf(
                     if (chain.negative) TrackSegment(chain.neededFraction, chain.zero, grey, style = SegmentStyle.NEGATIVE)
-                    else TrackSegment(chain.zero, chain.neededFraction, need, style = SegmentStyle.LIGHT, broken = chain.neededBroken)
+                    else TrackSegment(chain.zero, chain.neededFraction, need, style = light)
                 )
             )
             BarRow(
                 label = stringResource(UiStrings.chip_details_half),
                 value = chain.half.takeIf { worked }.orEmpty().ifEmpty { none },
-                segments = rest(TrackSegment(chain.zero, chain.halfFraction, need, style = SegmentStyle.LIGHT, broken = chain.halfBroken))
+                segments = rest(TrackSegment(chain.zero, chain.halfFraction, need, style = light))
             )
             // A tap on "Max SMB" shows how max SMB is made
             BarRow(
                 label = stringResource(UiStrings.chip_details_max_smb),
                 value = chain.limited.ifEmpty { none },
                 segments = rest(
-                    TrackSegment(chain.zero, chain.limitedFraction, need, style = SegmentStyle.LIGHT),
+                    TrackSegment(chain.zero, chain.limitedFraction, need, style = light),
                     // The part of half that max SMB cut off: needed, not given
-                    *listOfNotNull(TrackSegment(chain.limitedFraction, chain.halfFraction, need, style = SegmentStyle.CUT, broken = chain.halfBroken).takeIf { chain.cut }).toTypedArray()
+                    *listOfNotNull(TrackSegment(chain.limitedFraction, chain.halfFraction, need, style = SegmentStyle.CUT).takeIf { chain.cut }).toTypedArray()
                 ),
                 onLabelClick = if (chain.maxSmb.isNotEmpty()) ({ showMax = true }) else null,
                 onLabelClickLabel = stringResource(UiStrings.chip_details_max_smb_how)
@@ -467,11 +562,11 @@ private fun SmbFunnel(chain: SmbChain) {
                     // What the pump steps rounded away
                     *listOfNotNull(TrackSegment(chain.smbFraction, chain.limitedFraction, grey, style = SegmentStyle.CUT).takeIf { chain.roundedDown.isNotEmpty() }).toTypedArray()
                 ),
-                valueBold = chain.given
+                valueBold = chain.given,
+                valueStruck = !chain.given && chain.smb.isNotEmpty()
             )
         }
         if (worked) FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            if (chain.maxSmb.isNotEmpty()) LegendItem(stringResource(UiStrings.chip_details_max, chain.maxSmb), limit, SwatchStyle.DASHED_LINE, onClick = { showMax = true })
             // The dashed box is insulin that max SMB held back, not insulin that comes later
             if (chain.cut) LegendItem(stringResource(UiStrings.chip_details_not_given_label), need, SwatchStyle.DASHED_BOX)
             if (chain.roundedDown.isNotEmpty()) LegendItem(stringResource(UiStrings.chip_details_rounded_away, chain.roundedDown), grey, SwatchStyle.DASHED_BOX)
@@ -495,6 +590,18 @@ private fun MaxSmbDialog(chain: SmbChain, onDismiss: () -> Unit) {
                     EquationOp(Op.DIVIDE_60_ROUND_1)
                     EquationOp(Op.EQUALS)
                     EquationTerm(chain.maxSmb, stringResource(UiStrings.chip_details_max_smb), result = true, limit = true)
+                }
+            }
+            // Which minutes: IOB > COB ÷ IC gives the UAM minutes
+            if (chain.iob.isNotEmpty()) {
+                EquationRow(compact = true) {
+                    EquationTerm(chain.iob, stringResource(CoreUiStrings.iob), iobColor())
+                    EquationOp(if (chain.uamMinutes) Op.GREATER else Op.LESS_EQUAL)
+                    EquationTerm(chain.cob, stringResource(CoreUiStrings.cob), AapsTheme.generalColors.cobPrediction)
+                    EquationOp(Op.DIVIDE)
+                    EquationTerm(chain.ic, stringResource(CoreUiStrings.ic_short))
+                    EquationOp(Op.EQUALS)
+                    EquationTerm(chain.mealInsulin, stringResource(UiStrings.chip_details_meal_insulin), result = true)
                 }
             }
             if (chain.uamMinutes) EquationNote(stringResource(UiStrings.chip_details_uam_minutes))

@@ -229,7 +229,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
     ChipDetailsDialog(title = stringResource(CoreUiStrings.cob), lines = state.lines, onDismiss = onDismiss, content = if (view.meals.isEmpty()) null else ({
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-                Box(modifier = Modifier.weight(1f)) { SectionHeader(stringResource(InterfacesStrings.carbs), cob, value = state.cob) }
+                Box(modifier = Modifier.weight(1f)) { SectionHeader(stringResource(InterfacesStrings.carbs), cob, value = state.cob, valueAfterTitle = true) }
                 // Show or hide the fully absorbed meals: the bars and the charts follow
                 if (state.withAbsorbed != null) CompactToggle(stringResource(UiStrings.chip_details_show_absorbed), selected = showAbsorbed, onClick = { showAbsorbed = !showAbsorbed })
             }
@@ -255,7 +255,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
             SectionHeader(
                 stringResource(UiStrings.chip_details_abs_and_dev),
-                quiet,
+                cob,
                 unit = stringResource(UiStrings.chip_details_axes_units, gramsPerHour, stringResource(UiStrings.chip_details_per_5_min, state.bgUnit)),
                 onTitleClick = { info = CobInfo.ABS_DEV }
             )
@@ -324,10 +324,10 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 SectionHeader(stringResource(UiStrings.chip_details_absorption_per_hour), cob, unit = gramsPerHour)
                 // Each hour its own min carb impact mark: it follows IC and ISF of that hour
                 view.hours.forEach { hour ->
-                    BarRow(hour.label, hour.bar.text, listOf(TrackSegment(0f, hour.bar.fraction, cob)), markerFraction = hour.minFraction, markerColor = failover)
+                    BarRow(hour.label, hour.bar.text, listOf(TrackSegment(0f, hour.bar.fraction, cob)), markerFraction = hour.minFraction, markerColor = failover, markerDashed = false)
                 }
                 if (view.hours.any { it.minFraction != null }) LegendRow {
-                    LegendItem(stringResource(UiStrings.chip_details_mci_short), failover, SwatchStyle.DASHED_LINE, onClick = { info = CobInfo.MIN })
+                    LegendItem(stringResource(UiStrings.chip_details_mci_short), failover, SwatchStyle.LINE, onClick = { info = CobInfo.MIN })
                 }
             }
         }
@@ -366,7 +366,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
         )
         InfoDialog(title, onDismiss = { info = null }) {
             when (kind) {
-                CobInfo.ABS_DEV    -> AbsDevInfo(chart, cob, quiet, failover)
+                CobInfo.ABS_DEV    -> AbsDevInfo(chart, state.minSum, cob, quiet, failover)
                 CobInfo.ABSORPTION -> EquationNote(stringResource(UiStrings.chip_details_abs_info))
                 CobInfo.DEVIATION  -> EquationNote(stringResource(UiStrings.chip_details_dev_info))
                 CobInfo.MIN        -> {
@@ -388,7 +388,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
  * same time (they make the MCI in g/h move) and the MCI in g/h, in the chart style of the overview.
  */
 @Composable
-private fun AbsDevInfo(chart: CobChart, cob: Color, quiet: Color, mci: Color) {
+private fun AbsDevInfo(chart: CobChart, minSum: CobMinSum?, cob: Color, quiet: Color, mci: Color) {
     val isfColor = isfTextColor()
     val icColor = AapsTheme.elementColors.carbs
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
@@ -400,6 +400,9 @@ private fun AbsDevInfo(chart: CobChart, cob: Color, quiet: Color, mci: Color) {
             SectionHeader(stringResource(UiStrings.chip_details_deviation), quiet)
             EquationNote(stringResource(UiStrings.chip_details_dev_info))
         }
+        // Why the MCI in g/h moves, before the charts that show it
+        if (chart.minChanged) EquationNote(stringResource(UiStrings.chip_details_min_changed))
+        minSum?.let { MinSumRow(it, mci) }
         chart.rates?.let { rates ->
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
                 SectionHeader(stringResource(UiStrings.chip_details_isf_and_ic), quiet)
@@ -432,7 +435,6 @@ private fun AbsDevInfo(chart: CobChart, cob: Color, quiet: Color, mci: Color) {
                 )
             }
         }
-        if (chart.minChanged) EquationNote(stringResource(UiStrings.chip_details_min_changed))
     }
 }
 

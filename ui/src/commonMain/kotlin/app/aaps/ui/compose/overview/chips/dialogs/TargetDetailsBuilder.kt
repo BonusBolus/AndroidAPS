@@ -10,6 +10,7 @@ import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.objects.extensions.target
 import app.aaps.core.ui.CoreUiStrings
+import app.aaps.core.ui.extensions.friendlyDescription
 import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.overview.chips.toDescription
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.fraction
@@ -129,26 +130,21 @@ class TargetDetailsBuilder(
         val hi = range.endInclusive
         val df = source.decimalFormatter
         val floor = source.bgValue(FLOOR_MGDL)
-        /**
-         * A step line: each value holds until the next one. A gap of more than [MAX_GAP_MS] (no loop run)
-         * starts a new part, so the line does not run across it.
-         */
+        fun point(t: Long, v: Double) = ChartPoint(fraction(t.toDouble(), start.toDouble(), now.toDouble()), fraction(source.bgValue(v), lo, hi))
+        /** A step line: each value holds until the next one. One line, also across a time without loop runs. */
         fun steps(list: List<Pair<Long, Double>>): List<List<ChartPoint>> {
-            fun point(t: Long, v: Double) = ChartPoint(fraction(t.toDouble(), start.toDouble(), now.toDouble()), fraction(source.bgValue(v), lo, hi))
-            val parts = mutableListOf<MutableList<ChartPoint>>()
+            val points = mutableListOf<ChartPoint>()
             var last: Pair<Long, Double>? = null
             list.forEach { (t, v) ->
                 val before = last
-                if (before == null || t - before.first > MAX_GAP_MS) parts.add(mutableListOf(point(t, v)))
-                else {
-                    if (v != before.second) parts.last().add(point(t, before.second))
-                    parts.last().add(point(t, v))
-                }
+                if (before != null && v != before.second) points.add(point(t, before.second))
+                points.add(point(t, v))
                 last = t to v
             }
-            return parts
+            return if (points.isEmpty()) emptyList() else listOf(points)
         }
         val nowTempTarget = tempTargetAt(all.last().date)
+        val pu = source.profileUtil
         return TargetHistory(
             bgUnit = source.bgUnit,
             profileTarget = profile.lastOrNull()?.let { source.bg(it.second) }.orEmpty(),
@@ -157,7 +153,11 @@ class TargetDetailsBuilder(
             currentReason = nowTempTarget?.reason,
             profile = steps(profile),
             algorithm = steps(algorithm),
-            tempTargets = tempParts.flatMap { (tt, list) -> steps(list).map { TempTargetPart(it, tt.reason) } },
+            // One dot per temp target, on the line at its first loop run
+            tempTargets = tempParts.map { (tt, list) ->
+                val (t, v) = list.first()
+                TempTargetDot(point(t, v), tt.reason, tt.friendlyDescription(pu.units, source.rh, pu), dateUtil.timeString(tt.timestamp))
+            },
             floorY = if (floor in lo..hi) fraction(floor, lo, hi) else null,
             xTicks = source.timeTicks(start, now, now, 12),
             yTicks = source.valueTicks(ticks, lo, hi) { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }
@@ -170,8 +170,5 @@ class TargetDetailsBuilder(
         const val FIXED_MGDL = 60.0
         const val FLOOR_MGDL = 80.0
         private const val MARGIN_MGDL = 10.0
-
-        /** A gap between two loop runs of more than this breaks the line. */
-        private const val MAX_GAP_MS = 10 * 60 * 1000L
     }
 }

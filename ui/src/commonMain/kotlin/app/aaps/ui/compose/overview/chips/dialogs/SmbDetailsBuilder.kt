@@ -44,14 +44,11 @@ class SmbDetailsBuilder(
         val rt = run?.rt
         val d = rt?.details
         val given = run?.smbGiven
-        val lines = buildList {
-            if (run == null) add(source.noDataLine())
-            // The outcome is in the state box, not twice: only the time of the run here
-            else add(source.runLine(run.time))
-        }
+        // The outcome is in the state box and the time in the loop timer
+        val lines = if (run == null) listOf(source.noDataLine()) else emptyList()
         val needed = rt?.let { tbrDetailsBuilder.needed(it) }
         val gave = given != null && given > 0.0
-        val chain = if (rt != null && needed != null) chain(rt, d, run.oapsProfile?.current_basal, gave) else null
+        val chain = if (rt != null && needed != null) chain(rt, d, run.oapsProfile?.current_basal, run.oapsProfile?.carb_ratio, gave) else null
         val iob = rt?.IOB
         val maxIob = d?.maxIob
         val iobRoom = if (iob != null && maxIob != null && maxIob > 0.0) {
@@ -63,9 +60,11 @@ class SmbDetailsBuilder(
             val room = maxIob - iob
             // Bar 1: 0 at 15 %, max IOB at 80 %, the same for every run
             fun p1(u: Double) = (IOB_ZERO + (IOB_MAX_AT - IOB_ZERO) * u / maxIob).toFloat()
-            // Bar 2: from the end of IOB, the whole insulin needed (or the room) ends at 80 %
-            val span2 = maxOf(need ?: 0.0, smb, if (need == null) room else 0.0).takeIf { it > 0.0 } ?: 1.0
-            fun p2(u: Double) = (IOB_ZERO + (IOB_MAX_AT - IOB_ZERO) * u / span2).toFloat()
+            // Bar 2, zoomed: 0 … (IOB + needed) × 1.15, so IOB, the SMB and the insulin needed fill the bar
+            val top2 = ((base + maxOf(need ?: 0.0, smb)) * IOB_ZOOM_HEADROOM).takeIf { it > 0.0 } ?: (base + room).takeIf { it > 0.0 } ?: 1.0
+            fun p2(u: Double) = (IOB_ZERO + (1 - IOB_ZERO) * u / top2).coerceIn(0.0, 1.0).toFloat()
+            // The end of the room is only drawn when it is on the zoomed bar, else an arrow "max 7.7 →" at the end
+            val roomInside = base + room <= top2
             SmbIobRoom(
                 zero = IOB_ZERO.toFloat(),
                 iobStart = p1(min(iob, 0.0)),
@@ -75,9 +74,13 @@ class SmbDetailsBuilder(
                 neededEnd = need?.let { p1(base + it) },
                 maxIob = IOB_MAX_AT.toFloat(),
                 roomEnd = p1(base + room),
-                smb2End = p2(smb),
-                needed2End = need?.let { p2(it) },
-                room2End = p2(room),
+                iob2Start = p2(min(iob, 0.0)),
+                iob2End = p2(base),
+                smb2End = p2(base + smb),
+                needed2End = need?.let { p2(base + it) },
+                room2End = p2(base + room),
+                roomInside = roomInside,
+                maxArrow = rh.gs(UiStrings.chip_details_max_arrow, source.insulinUnits(maxIob)),
                 negativeRoom = if (iob < 0.0) rh.gs(UiStrings.chip_details_negative_iob_room, source.insulinUnits(-iob)) else "",
                 room = rh.gs(UiStrings.chip_details_room, source.insulinUnits(room)),
                 description = rh.gs(UiStrings.a11y_smb_iob_room, source.insulinUnits(iob), source.insulinUnits(smb), source.insulinUnits(maxIob)),
@@ -95,16 +98,29 @@ class SmbDetailsBuilder(
         val tempLine = if (given != null && run.tempSet && tempRate != null && tempDuration != null && !run.cancel)
             rh.gs(UiStrings.chip_details_smb_temp_line, source.rateUnits(tempRate), rh.gs(CoreUiStrings.format_mins, tempDuration))
         else ""
-        val box = smbStateBox(rh, d, given?.takeIf { it > 0.0 }?.let { source.insulinUnits(it) })
+        val box = smbStateBox(rh, d, given?.takeIf { it > 0.0 }?.let { source.insulinUnits(it) }).let { b ->
+            // The SMB part ran but gave nothing: say why, with the values
+            val step = d?.bolusIncrement
+            val limited = d?.microBolusUnrounded
+            when {
+                gave || chain == null || smbState(d) != SmbState.ALLOWED -> b
+                chain.negative                                          ->
+                    StateBoxState(rh.gs(UiStrings.chip_details_smb_no_insulin_title), rt?.insulinReq?.let { rh.gs(UiStrings.chip_details_smb_no_insulin_reason, source.insulinUnits(it)) }.orEmpty(), StateTone.NEUTRAL)
+                chain.step.isNotEmpty() && chain.stepCount == 0 && step != null && limited != null ->
+                    StateBoxState(rh.gs(UiStrings.chip_details_smb_too_small_title, source.insulinUnits(limited)), rh.gs(UiStrings.chip_details_smb_too_small_reason, source.insulinUnits(step)), StateTone.NEUTRAL)
+                else                                                    -> b
+            }
+        }
         val (at, text, tone) = if (run == null) Triple(SmbDecisionAt.TOP, "", DecisionTone.NEUTRAL) else decision(d, gave, chain, box.title)
         return SmbDetailsUiState(
             lines = lines,
+            timer = run?.let { source.loopTimer(it.time, now) },
             wait = wait(d, run?.time),
             state = box,
             prediction = rt?.let { tbrDetailsBuilder.prediction(it, run.time) },
             guardBar = d?.let { tbrDetailsBuilder.guardBar(rt, it) },
             delta = d?.let { tbrDetailsBuilder.deltaCheck(rt, it, withMin = false) },
-            mix = d?.let { tbrDetailsBuilder.mix(it) },
+            mix = if (rt != null && d != null) tbrDetailsBuilder.mix(rt, d) else null,
             lowSource = d?.let { tbrDetailsBuilder.lowSource(it) },
             needed = needed,
             chain = chain,
@@ -123,7 +139,7 @@ class SmbDetailsBuilder(
      * micro bolus line of `DetermineBasalSMB`. The needed bar is always the full width. Without an SMB part in
      * the run only the needed bar is filled.
      */
-    private fun chain(rt: RT, d: RtDetails?, currentBasal: Double?, given: Boolean): SmbChain? {
+    private fun chain(rt: RT, d: RtDetails?, currentBasal: Double?, carbRatio: Double?, given: Boolean): SmbChain? {
         val state = smbState(d)
         // The SMB is made from insulinReq after the max IOB limit
         val needed = (if (state == SmbState.ALLOWED) rt.insulinReq else null) ?: tbrDetailsBuilder.neededUnits(rt) ?: return null
@@ -137,12 +153,19 @@ class SmbDetailsBuilder(
         val half = needed / 2
         val limited = (if (stored) d?.microBolusUnrounded else null) ?: (if (ran && maxBolus != null) min(half, maxBolus) else null)
         val smb = (if (stored) d?.microBolus else null) ?: if (ran && limited != null) (step?.let { floor(limited / it + 1e-9) * it } ?: limited) else null
-        // One fixed scale for all bars: 0 at 12 %, max SMB at 80 % (without max SMB: needed at 80 %).
-        // A value past the end is cut there with a break mark.
-        val unit = (maxBolus?.takeIf { it > 0.0 } ?: abs(needed).takeIf { it > 0.0 } ?: 1.0)
-        fun raw(u: Double) = SMB_ZERO + (SMB_MAX_AT - SMB_ZERO) * u / unit
-        fun at(u: Double) = raw(u).coerceIn(0.0, 1.0).toFloat()
+        // One scale for all bars, so they keep their ratios: 0 at 12 %, the largest of needed and max SMB fills the bar
+        val unit = maxOf(abs(needed), maxBolus ?: 0.0).takeIf { it > 0.0 } ?: 1.0
+        fun at(u: Double) = (SMB_ZERO + (1 - SMB_ZERO) * u / unit).coerceIn(0.0, 1.0).toFloat()
         val rounded = if (ran && limited != null && smb != null && limited - smb > 1e-6) limited - smb else 0.0
+        // Which max SMB minutes: the UAM minutes when IOB > COB ÷ IC (and IOB > 0). Shown only when these values
+        // give the same answer as the run, as COB here can differ a bit from the meal COB the run used.
+        val iob = rt.IOB
+        val cob = rt.COB
+        val uamFlag = d?.smbUamMinutes
+        // IOB, COB, IC and COB ÷ IC as text, or null
+        val uamCheck = if (iob != null && cob != null && carbRatio != null && carbRatio > 0.0 && uamFlag != null && (iob > cob / carbRatio && iob > 0.0) == uamFlag)
+            listOf(df.to2Decimal(iob), df.to0Decimal(cob), df.to1Decimal(carbRatio), df.to2Decimal(cob / carbRatio))
+        else null
         return SmbChain(
             needed = df.to2Decimal(needed),
             negative = needed <= 0.0,
@@ -159,13 +182,15 @@ class SmbDetailsBuilder(
             minutes = d?.smbMinutes?.toString().orEmpty(),
             // round(current basal × minutes ÷ 60, 1) = maxBolus. The basal is the algorithm's input: master only.
             currentBasal = currentBasal?.let { df.to2Decimal(it) }.orEmpty(),
-            uamMinutes = d?.smbUamMinutes == true,
+            uamMinutes = uamFlag == true,
+            iob = uamCheck?.get(0).orEmpty(),
+            cob = uamCheck?.get(1).orEmpty(),
+            ic = uamCheck?.get(2).orEmpty(),
+            mealInsulin = uamCheck?.get(3).orEmpty(),
             approx = limited != null && step != null && smb != null && df.to2Decimal(floor(round(limited, 2) / step + 1e-9) * step) != df.to2Decimal(smb),
             zero = SMB_ZERO.toFloat(),
             neededFraction = at(needed),
-            neededBroken = raw(needed) > 1.0,
             halfFraction = if (ran || needed < 0.0) at(half) else at(0.0),
-            halfBroken = (ran || needed < 0.0) && raw(half) > 1.0,
             maxFraction = maxBolus?.let { at(it) },
             limitedFraction = if (ran && limited != null) at(limited) else at(0.0),
             smbFraction = if (ran && smb != null) at(smb) else at(0.0),
@@ -218,13 +243,15 @@ class SmbDetailsBuilder(
 
     companion object {
 
-        /** The needed → SMB bars: 0 at 12 % of the width, max SMB at 80 %. */
+        /** The needed → SMB bars: 0 at 12 % of the width. */
         private const val SMB_ZERO = 0.12
-        private const val SMB_MAX_AT = 0.8
 
         /** The max IOB bars: 0 at 15 % of the width, max IOB (bar 1) or the insulin needed (bar 2) at 80 %. */
         private const val IOB_ZERO = 0.15
         private const val IOB_MAX_AT = 0.8
+
+        /** The zoomed max IOB bar ends 15 % past IOB + the insulin needed. */
+        private const val IOB_ZOOM_HEADROOM = 1.15
 
         /** Width of one SMB column of the last hour, as a share of the hour (about 1 min). */
         private const val COLUMN_WIDTH = 0.016f

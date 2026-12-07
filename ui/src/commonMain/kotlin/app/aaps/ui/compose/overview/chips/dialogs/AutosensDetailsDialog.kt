@@ -112,7 +112,17 @@ data class AutosensDataUsed(
     /** That time as a label, e.g. "4 h". */
     val fullLabel: String,
     /** True when oref1 added zeros to a period that was not full. */
-    val padded: Boolean
+    val padded: Boolean,
+    /** Where autosens starts to count (1 h), 0..1. */
+    val startAt: Float = 0f,
+    /** The share of the ratio that is used, e.g. "83%". Empty when not known. */
+    val used: String = "",
+    /** True when the whole ratio is used (4 h of data or more). */
+    val usedFull: Boolean = true,
+    /** `( hours − 1 h ) ÷ 3 h = used`: the hours of data, the start and the span, e.g. "3.5 h", "1 h", "3 h". */
+    val usedHours: String = "",
+    val startLabel: String = "",
+    val spanLabel: String = ""
 )
 
 /** One period: [data] the real values, [total] with the added zeros, both 0..1 of 24 h; [hours] e.g. "3.5 h". */
@@ -381,11 +391,18 @@ private fun DataUsedPart(data: AutosensDataUsed, note: String) {
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(
             stringResource(UiStrings.chip_details_data_used),
-            MaterialTheme.colorScheme.onSurfaceVariant,
+            color,
             unit = stringResource(UiStrings.chip_details_data_used_unit),
             info = stringResource(UiStrings.chip_details_data_used_info)
         )
-        StackedBarRows(limitFraction = data.fullAt, limitColor = color) {
+        // The 4 h line white so it is seen on the pink bars, its label under it; below 4 h a soft band from 1 h to 4 h
+        StackedBarRows(
+            limitFraction = data.fullAt,
+            limitColor = MaterialTheme.colorScheme.onSurface,
+            limitLabel = data.fullLabel,
+            ramp = if (data.usedFull) null else data.startAt to data.fullAt,
+            rampColor = color
+        ) {
             listOf(UiStrings.chip_details_8h to data.period8h, UiStrings.chip_details_24h to data.period24h).forEach { (label, bar) ->
                 BarRow(
                     label = stringResource(label),
@@ -397,9 +414,23 @@ private fun DataUsedPart(data: AutosensDataUsed, note: String) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
             LegendItem(stringResource(UiStrings.chip_details_data), color, SwatchStyle.BOX)
             if (data.padded) LegendItem(stringResource(UiStrings.chip_details_added_zeros), color, SwatchStyle.LIGHT_BOX)
-            LegendItem(stringResource(UiStrings.chip_details_full_autosens_from, data.fullLabel), color, SwatchStyle.DASHED_LINE)
         }
-        if (note.isNotEmpty()) EquationNote(note)
+        when {
+            data.used.isEmpty() -> if (note.isNotEmpty()) EquationNote(note)
+            data.usedFull       -> EquationNote(stringResource(UiStrings.chip_details_ratio_used, data.used))
+            // ( 3.5 h − 1 h ) ÷ 3 h = 83 %
+            else                -> EquationRow(compact = true) {
+                EquationOp(Op.OPEN)
+                EquationTerm(data.usedHours, stringResource(UiStrings.chip_details_data), color)
+                EquationOp(Op.MINUS)
+                EquationTerm(data.startLabel, "")
+                EquationOp(Op.CLOSE)
+                EquationOp(Op.DIVIDE)
+                EquationTerm(data.spanLabel, "")
+                EquationOp(Op.EQUALS)
+                EquationTerm(data.used, stringResource(UiStrings.chip_details_ratio_used_label), color, result = true)
+            }
+        }
     }
 }
 
@@ -516,7 +547,7 @@ private fun DeviationChart(state: AutosensCalc) {
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(
             stringResource(UiStrings.chip_details_deviations),
-            MaterialTheme.colorScheme.onSurfaceVariant,
+            AapsTheme.elementColors.autosens,
             unit = stringResource(UiStrings.chip_details_per_5_min, state.bgUnit),
             info = stringResource(UiStrings.chip_details_deviations_info)
         )

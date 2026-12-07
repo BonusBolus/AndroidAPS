@@ -17,7 +17,10 @@ import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.core.ui.compose.ttReasonColor
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import app.aaps.core.interfaces.overview.graph.SeriesType
 import app.aaps.ui.UiStrings
@@ -85,8 +88,8 @@ data class TargetAdjustment(
 data class TargetHistory(
     val profile: List<List<ChartPoint>>,
     val algorithm: List<List<ChartPoint>>,
-    /** The times a temp target ran: one line each, in the colour of its reason. */
-    val tempTargets: List<TempTargetPart> = emptyList(),
+    /** The temp targets: one dot each at its start, in the colour of its reason. */
+    val tempTargets: List<TempTargetDot> = emptyList(),
     /** Height of the lowest possible target, 0..1. Null when it is outside the range of the chart. */
     val floorY: Float?,
     /** Time labels, e.g. "−24h", "−12h", "now". */
@@ -105,9 +108,9 @@ data class TargetHistory(
     val currentReason: TT.Reason? = null
 )
 
-/** The target of a temp target over the time it ran, and why it was set (for its colour). */
+/** A temp target at its start: why it was set (for its colour), its [text] ("4.5 mmol/L 60 min Activity") and start [time]. */
 @Immutable
-data class TempTargetPart(val points: List<ChartPoint>, val reason: TT.Reason)
+data class TempTargetDot(val point: ChartPoint, val reason: TT.Reason, val text: String = "", val time: String = "")
 
 /** Target dialog: how autosens moved the target (long press on the target chip). */
 @Composable
@@ -187,6 +190,7 @@ private fun TargetHistoryChart(history: TargetHistory) {
     val target = AapsTheme.elementColors.tempTarget
     val floor = limitColor()
     val floorLabel = stringResource(UiStrings.chip_details_min, history.floorTarget)
+    var tapped by remember { mutableStateOf<TempTargetDot?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(stringResource(UiStrings.chip_details_last_24h), target, unit = history.bgUnit)
         // The algorithm target dashed, as the overview's algorithm target series; the target before it thin and solid
@@ -196,26 +200,30 @@ private fun TargetHistoryChart(history: TargetHistory) {
         val beforeLine = remember(beforeColor) { LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(beforeColor)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.dp)) }
         val generalColors = AapsTheme.generalColors
         // The value of now: in the colour of the temp target when one runs
-        val lastPoint = if (history.currentReason != null) history.tempTargets.lastOrNull()?.points?.lastOrNull() else history.algorithm.lastOrNull()?.lastOrNull()
+        val lastPoint = history.algorithm.lastOrNull()?.lastOrNull()
         val lastColor = history.currentReason?.ttReasonColor(generalColors) ?: algorithmColor
-        val tempTargetLines = history.tempTargets.map { part ->
-            val color = part.reason.ttReasonColor(generalColors)
-            ChartSeries(part.points, LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(color)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 2.dp)))
-        }
         DetailsChart(
             series = history.profile.map { ChartSeries(it, beforeLine) } +
-                history.algorithm.map { ChartSeries(it, createSeriesLine(SeriesType.ALGO_TARGET, colors)) } + tempTargetLines,
+                history.algorithm.map { ChartSeries(it, createSeriesLine(SeriesType.ALGO_TARGET, colors)) },
             xTicks = history.xTicks,
             yTicks = history.yTicks,
             description = stringResource(UiStrings.a11y_target_history, history.profileTarget, history.currentTarget, history.floorTarget),
             hLines = listOfNotNull(history.floorY?.let { ChartHLine(it, floor) }),
-            marks = listOfNotNull(lastPoint?.let { ChartMark(it, lastColor, text = history.currentTarget, below = true) })
+            marks = history.tempTargets.mapIndexed { i, tt -> ChartMark(tt.point, tt.reason.ttReasonColor(generalColors), tapId = i) } +
+                listOfNotNull(lastPoint?.let { ChartMark(it, lastColor, text = history.currentTarget, below = true) }),
+            onTap = { i -> tapped = history.tempTargets.getOrNull(i) }
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
             LegendItem(stringResource(UiStrings.chip_details_profile_target), beforeColor, SwatchStyle.LINE)
             LegendItem(stringResource(UiStrings.chip_details_algorithm_target), algorithmColor, SwatchStyle.DASHED_LINE)
-            history.tempTargets.lastOrNull()?.let { LegendItem(stringResource(CoreUiStrings.temporary_target), it.reason.ttReasonColor(generalColors), SwatchStyle.LINE) }
+            history.tempTargets.lastOrNull()?.let { LegendItem(stringResource(CoreUiStrings.temporary_target), it.reason.ttReasonColor(generalColors), SwatchStyle.DOT) }
             if (history.floorY != null) LegendItem(floorLabel, floor, SwatchStyle.DASHED_LINE)
+        }
+    }
+    tapped?.let { tt ->
+        InfoDialog(stringResource(CoreUiStrings.temporary_target), onDismiss = { tapped = null }) {
+            if (tt.time.isNotEmpty()) EquationNote(stringResource(UiStrings.chip_details_marker_time, tt.time))
+            EquationNote(tt.text)
         }
     }
 }

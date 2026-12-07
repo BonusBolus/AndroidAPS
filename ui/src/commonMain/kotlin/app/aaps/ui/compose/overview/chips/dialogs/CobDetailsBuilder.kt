@@ -17,6 +17,7 @@ import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.fr
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.niceRange
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.round
 import dev.zacsweers.metro.Inject
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -209,8 +210,12 @@ class CobDetailsBuilder(
         val mci = points.zip(minRates).mapNotNull { (d, m) -> m?.let { x(d) to it } }
         fun line(values: List<Pair<Float, Double>>, format: (Double) -> String): Pair<List<ChartPoint>, List<ScaleTick>> {
             if (values.isEmpty()) return emptyList<ChartPoint>() to emptyList()
-            val (range, ticks) = niceRange(0.0, values.maxOf { it.second }.coerceAtLeast(1.0), 2)
-            return values.map { (px, v) -> ChartPoint(px, fraction(v, 0.0, range.endInclusive)) } to source.valueTicks(ticks, 0.0, range.endInclusive, format)
+            // Scaled to the values, not from 0: a small change of ISF or IC is still seen. A flat line gets ± 10 %.
+            val lo = values.minOf { it.second }
+            val hi = values.maxOf { it.second }
+            val margin = if (hi - lo < 1e-9) abs(hi) * FLAT_MARGIN else (hi - lo) * FLAT_MARGIN
+            val (range, ticks) = niceRange((lo - margin).coerceAtLeast(0.0), hi + margin.coerceAtLeast(1e-3), 2)
+            return values.map { (px, v) -> ChartPoint(px, fraction(v, range.start, range.endInclusive)) } to source.valueTicks(ticks, range.start, range.endInclusive, format)
         }
         val (isfPoints, isfTicks) = line(isf) { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }
         val (icPoints, icTicks) = line(ic) { df.to0Decimal(it) }
@@ -262,8 +267,8 @@ class CobDetailsBuilder(
     }
 
     /**
-     * The absorption per clock hour, oldest first: the average of its 5-min values × 12. A part hour (the first
-     * and the hour of now) is labelled with its start and its minutes, e.g. "13:25 · 35 min". The mark of each
+     * The absorption per clock hour, oldest first: the average speed of its 5-min values × 12, in g/h. A part hour
+     * (the first and the hour of now) is labelled with its start and its minutes, e.g. "13:25 (35 min)". The mark of each
      * row is what that hour would have absorbed at the min carb impact alone ([minPer5]), so it follows IC and ISF.
      */
     internal fun hours(points: List<AutosensData>): List<CobHour> {
@@ -280,9 +285,9 @@ class CobDetailsBuilder(
             val minutes = list.size * 5
             val from = list.first().time - T.mins(5).msecs()
             CobHour(
-                // A part hour shows from when to when, e.g. "13:25–14:00"
+                // A part hour shows its start and how long it is, e.g. "13:25 (35 min)"
                 label = if (minutes >= 60) source.dateUtil.timeString(from)
-                else rh.gs(UiStrings.chip_details_time_range, source.dateUtil.timeString(from), source.dateUtil.timeString(list.last().time)),
+                else rh.gs(UiStrings.chip_details_part_hour, source.dateUtil.timeString(from), rh.gs(CoreUiStrings.format_mins, minutes)),
                 bar = BarValue(rh.gs(CoreUiStrings.value_with_unit, df.to0Decimal(rate), rh.gs(UiStrings.chip_details_grams_per_hour)), fraction(rate, 0.0, top)),
                 minFraction = if (min > 0.0) fraction(min, 0.0, top) else null
             )
@@ -300,6 +305,9 @@ class CobDetailsBuilder(
     }
 
     companion object {
+
+        /** The ISF, IC and MCI charts go 10 % past their values (a flat line: 10 % of the value). */
+        private const val FLAT_MARGIN = 0.1
 
         /** Autosens data older than this is shown with its time, not as "now". */
         private const val STALE_MS = 10 * 60_000L

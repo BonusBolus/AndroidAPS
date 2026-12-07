@@ -19,6 +19,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -55,7 +58,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -77,6 +82,9 @@ import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.stringResource
 import kotlin.math.abs
+import kotlin.time.TimeSource
+import kotlinx.coroutines.delay
+import app.aaps.ui.UiStrings
 
 // Sizes of the drawn parts. The theme has no values for bars and charts.
 private val BAR_HEIGHT = 12.dp
@@ -123,6 +131,9 @@ internal object Op {
     const val COMMA = ","
     const val ARROW = "→"
     const val LESS = "<"
+    const val GREATER = ">"
+    const val LESS_EQUAL = "≤"
+    const val SIX_TIMES_OPEN = "6 × ("
     const val MIN_OPEN = "min("
     const val AVG_OPEN = "avg("
     const val MAX_OPEN = "max("
@@ -388,13 +399,73 @@ internal fun ChipDetailsDialog(
     )
 }
 
+/**
+ * The time of a loop run and the next one. [runAt] and [builtAt] in ms; [runText] e.g. "Loop run 11:36",
+ * [nextAt] the clock time of the next run, e.g. "11:41". The loop runs when a new BG comes in, about every 5 min.
+ */
+@Immutable
+data class LoopTimerState(val runAt: Long, val builtAt: Long, val runText: String, val nextAt: String)
+
+/**
+ * A thin bar from the last loop run to the next one, filled as time goes on. Only time: a neutral colour. Past
+ * the expected run it gets a red edge and says how late it is (no new BG, no loop).
+ */
+@Composable
+internal fun LoopTimer(timer: LoopTimerState) {
+    val mark = remember(timer) { TimeSource.Monotonic.markNow() }
+    var now by remember(timer) { mutableLongStateOf(timer.builtAt) }
+    LaunchedEffect(timer) {
+        while (true) {
+            now = timer.builtAt + mark.elapsedNow().inWholeMilliseconds
+            delay(LOOP_TIMER_TICK_MS)
+        }
+    }
+    val elapsed = (now - timer.runAt).coerceAtLeast(0L)
+    val late = elapsed > LOOP_INTERVAL_MS + LOOP_LATE_GRACE_MS
+    val share = (elapsed.toFloat() / LOOP_INTERVAL_MS).coerceIn(0f, 1f)
+    val fill = MaterialTheme.colorScheme.onSurfaceVariant
+    val track = MaterialTheme.colorScheme.surfaceContainerLow
+    val stop = MaterialTheme.colorScheme.error
+    val minutesLeft = ((LOOP_INTERVAL_MS - elapsed + MINUTE_MS - 1) / MINUTE_MS).coerceAtLeast(0L).toInt()
+    val next = when {
+        late            -> stringResource(UiStrings.chip_details_loop_late, ((elapsed - LOOP_INTERVAL_MS) / MINUTE_MS).toInt())
+        minutesLeft > 0 -> stringResource(UiStrings.chip_details_loop_next, timer.nextAt, minutesLeft)
+        else            -> stringResource(UiStrings.chip_details_loop_due, timer.nextAt)
+    }
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraSmall)) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(LOOP_TIMER_HEIGHT)
+                .clip(CircleShape)
+                .background(track)
+        ) {
+            drawRect(fill, Offset.Zero, Size(size.width * share, size.height))
+            if (late) drawRoundRect(stop, Offset.Zero, size, CornerRadius(size.height / 2), style = Stroke(LOOP_LATE_EDGE.toPx()))
+        }
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(timer.runText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            Text(next, style = MaterialTheme.typography.labelSmall, color = if (late) stop else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
+        }
+    }
+}
+
+/** The loop runs on each new BG: about every 5 min. A run is late after 1 min more. */
+private const val MINUTE_MS = 60_000L
+private const val LOOP_INTERVAL_MS = 5 * MINUTE_MS
+private const val LOOP_LATE_GRACE_MS = MINUTE_MS
+private const val LOOP_TIMER_TICK_MS = 5_000L
+private val LOOP_TIMER_HEIGHT = 6.dp
+private val LOOP_LATE_EDGE = 1.5.dp
+
 /** A small popup that explains one value: [title], the [content] (equations, notes) and OK. */
 @Composable
 internal fun InfoDialog(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = title, modifier = Modifier.semantics { heading() }) },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.large), content = content) },
+        // A long popup (charts) scrolls, so its end can be reached
+        text = { Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(AapsSpacing.large), content = content) },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(CoreUiStrings.ok)) } }
     )
 }
@@ -429,7 +500,17 @@ internal fun DialogLineText(line: DialogLine) {
  * With an [info] text the title is underlined and opens it in a popup; [onTitleClick] opens a popup of the caller.
  */
 @Composable
-internal fun SectionHeader(title: String, color: Color, value: String = "", unit: String = "", info: String = "", onTitleClick: (() -> Unit)? = null) {
+internal fun SectionHeader(
+    title: String,
+    color: Color,
+    value: String = "",
+    unit: String = "",
+    info: String = "",
+    onTitleClick: (() -> Unit)? = null,
+    struck: Boolean = false,
+    /** The value right after the title, not at the end of the row. */
+    valueAfterTitle: Boolean = false
+) {
     var open by remember { mutableStateOf(false) }
     val hasInfo = info.isNotEmpty() || onTitleClick != null
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
@@ -438,13 +519,19 @@ internal fun SectionHeader(title: String, color: Color, value: String = "", unit
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
             color = color,
-            textDecoration = if (hasInfo) TextDecoration.Underline else null,
+            textDecoration = when {
+                struck && hasInfo -> TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+                struck            -> TextDecoration.LineThrough
+                hasInfo           -> TextDecoration.Underline
+                else              -> null
+            },
             modifier = Modifier.weight(1f, fill = false).then(if (hasInfo) Modifier.clickable(role = Role.Button, onClick = { onTitleClick?.invoke() ?: run { open = true } }) else Modifier)
         )
-        Spacer(Modifier.weight(1f))
+        if (valueAfterTitle) Spacer(Modifier.width(AapsSpacing.medium)) else Spacer(Modifier.weight(1f))
         if (value.isNotEmpty()) {
             Text(text = value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = color)
         }
+        if (valueAfterTitle) Spacer(Modifier.weight(1f))
         if (unit.isNotEmpty()) {
             Text(text = unit, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -470,9 +557,14 @@ internal fun BarRow(
     onLabelClick: (() -> Unit)? = null,
     onLabelClickLabel: String? = null,
     emphasis: Color? = null,
-    struck: Boolean = false
+    struck: Boolean = false,
+    valueStruck: Boolean = struck,
+    valueColor: Color? = null,
+    /** False: the marker line is solid. */
+    markerDashed: Boolean = true
 ) {
-    // [emphasis]: label and value bold in this colour (the route the loop used); [struck]: grey and crossed out
+    // [emphasis]: label and value bold in this colour (the route the loop used); [struck]: grey and crossed out.
+    // [valueStruck]: only the value crossed out (insulin that was not given)
     val textColor = if (struck) notUsedColor() else emphasis
     val strike = if (struck) TextDecoration.LineThrough else null
     Row(
@@ -495,16 +587,17 @@ internal fun BarRow(
         }
         BarTrack(
             segments = segments,
-            markerFraction = markerFraction,
+            markerFraction = markerFraction.takeIf { markerDashed },
             markerColor = markerColor,
+            moreMarkers = listOfNotNull(markerFraction?.takeIf { !markerDashed }?.let { BarMarker(it, markerColor, dashed = false) }),
             modifier = Modifier.weight(BAR_WEIGHT)
         )
         Text(
             text = value,
             style = MaterialTheme.typography.labelMedium,
-            color = textColor ?: MaterialTheme.colorScheme.onSurface,
+            color = valueColor ?: textColor ?: MaterialTheme.colorScheme.onSurface,
             fontWeight = if (valueBold || (emphasis != null && !struck)) FontWeight.Bold else null,
-            textDecoration = strike,
+            textDecoration = if (valueStruck) TextDecoration.LineThrough else null,
             textAlign = TextAlign.End,
             maxLines = 1,
             modifier = Modifier.weight(VALUE_WEIGHT)
@@ -585,6 +678,25 @@ internal fun BarTrack(
             // The border inside the part, so it is not cut by the edge of the track
             val inner = Offset(left + stroke / 2, stroke / 2)
             val innerSize = Size((width - stroke).coerceAtLeast(0f), size.height - stroke)
+            // A part with a border that is too narrow for it: a flat fill only, else the border is all you see
+            if (segment.style != SegmentStyle.SOLID && segment.style != SegmentStyle.BLOCKED && width < MIN_BORDER_WIDTH.toPx()) {
+                drawRect(segment.color.copy(alpha = segment.color.alpha * NARROW_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
+                return@forEach
+            }
+            /** The border of the part; round where the part touches a round end of the track, so it is not cut there. */
+            fun border(width2: Float, effect: PathEffect? = null) {
+                val half = width2 / 2
+                val atStart = left <= EDGE_PX
+                val atEnd = left + width >= size.width - EDGE_PX
+                val round = CornerRadius(size.height / 2 - half)
+                val startCorner = if (atStart) round else CornerRadius.Zero
+                val endCorner = if (atEnd) round else CornerRadius.Zero
+                val box = RoundRect(
+                    left = left + half, top = half, right = left + width - half, bottom = size.height - half,
+                    topLeftCornerRadius = startCorner, bottomLeftCornerRadius = startCorner, topRightCornerRadius = endCorner, bottomRightCornerRadius = endCorner
+                )
+                drawPath(Path().apply { addRoundRect(box) }, segment.color, style = Stroke(width2, pathEffect = effect))
+            }
             when (segment.style) {
                 SegmentStyle.SOLID   -> if (segment.steps <= 1) drawRect(segment.color, Offset(left, 0f), Size(width, size.height))
                 else {
@@ -595,21 +707,21 @@ internal fun BarTrack(
                 }
                 SegmentStyle.LIGHT   -> {
                     drawRect(segment.color.copy(alpha = segment.color.alpha * LIGHT_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
-                    drawRect(segment.color, inner, innerSize, style = Stroke(stroke / 2))
+                    border(stroke / 2)
                 }
                 SegmentStyle.CUT     -> {
                     drawRect(segment.color.copy(alpha = segment.color.alpha * CUT_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
-                    drawRect(segment.color, inner, innerSize, style = Stroke(stroke, pathEffect = dashEffect()))
+                    border(stroke, dashEffect())
                 }
                 SegmentStyle.EXTENDED -> {
                     drawRect(segment.color.copy(alpha = segment.color.alpha * EXTENDED_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
                     clipRect(left, 0f, left + width, size.height) { drawVerticalLines(segment.color) }
-                    drawRect(segment.color, inner, innerSize, style = Stroke(stroke / 2))
+                    border(stroke / 2)
                 }
                 SegmentStyle.NEGATIVE -> {
                     drawRect(segment.color.copy(alpha = segment.color.alpha * NEGATIVE_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
                     clipRect(left, 0f, left + width, size.height) { drawDiagonalStripes(segment.color) }
-                    drawRect(segment.color, inner, innerSize, style = Stroke(stroke / 2))
+                    border(stroke / 2)
                 }
                 SegmentStyle.BLOCKED -> {
                     drawRect(segment.color.copy(alpha = BLOCKED_FILL_ALPHA), Offset(left, 0f), Size(width, size.height))
@@ -641,10 +753,27 @@ internal fun BarTrack(
 /** A bar part narrower than this (in px) is not drawn. */
 private const val MIN_SEGMENT_PX = 0.5f
 
+/** A part with a border narrower than this is a flat fill: the border would fill it. */
+private val MIN_BORDER_WIDTH = 6.dp
+private const val NARROW_FILL_ALPHA = 0.6f
+
+/** A part this close (in px) to an end of the track touches its round end. */
+private const val EDGE_PX = 0.5f
+
+/** Where a share [f] of the bar of a [BarRow] is, in a row of [width] px: label | bar | value (| share) with [spacing] px between. */
+private fun barX(f: Float, width: Float, spacing: Float, hasShare: Boolean, rtl: Boolean): Float {
+    val gaps = if (hasShare) 3 else 2
+    val weights = LABEL_WEIGHT + BAR_WEIGHT + VALUE_WEIGHT + if (hasShare) SHARE_WEIGHT else 0f
+    val unit = (width - spacing * gaps) / weights
+    val ltr = unit * LABEL_WEIGHT + spacing + unit * BAR_WEIGHT * f.coerceIn(0f, 1f)
+    return if (rtl) width - ltr else ltr
+}
+
 /**
  * Bar rows under each other with one [limitFraction] line through all of their bars (max SMB, max basal,
  * min carb impact), so the limit reads as one line. The rows are [BarRow]s without their own marker;
- * [hasShare] when they have a share column.
+ * [hasShare] when they have a share column. [limitLabel] is written under the line (with [onLimitClick]
+ * underlined, a tap explains the limit).
  */
 @Composable
 internal fun StackedBarRows(
@@ -652,40 +781,80 @@ internal fun StackedBarRows(
     limitColor: Color,
     hasShare: Boolean = false,
     zeroFraction: Float? = null,
+    limitLabel: String = "",
+    onLimitClick: (() -> Unit)? = null,
+    onLimitClickLabel: String? = null,
+    /** A soft band over the bars that rises from nothing at its start to full at its end, 0..1 of the bars. */
+    ramp: Pair<Float, Float>? = null,
+    rampColor: Color = Color.Unspecified,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val spacing = AapsSpacing.medium
     val measurer = rememberTextMeasurer()
     val zeroStyle = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
     val zeroColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val label = limitLabel.takeIf { limitFraction != null }.orEmpty()
+    val band = when {
+        label.isNotEmpty()     -> LIMIT_LABEL_SPACE
+        zeroFraction != null   -> ZERO_LABEL_SPACE
+        else                   -> 0.dp
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .drawWithContent {
                 drawContent()
-                // The same split as a BarRow: label | bar | value (| share), with the spacing between them
-                val gaps = if (hasShare) 3 else 2
-                val weights = LABEL_WEIGHT + BAR_WEIGHT + VALUE_WEIGHT + if (hasShare) SHARE_WEIGHT else 0f
-                val unit = (size.width - spacing.toPx() * gaps) / weights
-                fun x(f: Float): Float {
-                    val ltr = unit * LABEL_WEIGHT + spacing.toPx() + unit * BAR_WEIGHT * f.coerceIn(0f, 1f)
-                    return if (layoutDirection == LayoutDirection.Rtl) size.width - ltr else ltr
+                fun x(f: Float) = barX(f, size.width, spacing.toPx(), hasShare, rtl)
+                val bottom = size.height - band.toPx()
+                ramp?.let { (from, to) ->
+                    val start = x(from)
+                    val end = x(to)
+                    drawRect(
+                        Brush.horizontalGradient(listOf(rampColor.copy(alpha = 0f), rampColor.copy(alpha = RAMP_ALPHA)), startX = start, endX = end),
+                        Offset(minOf(start, end), 0f),
+                        Size(abs(end - start), bottom)
+                    )
+                    // A thin line where the band starts
+                    drawLine(rampColor, Offset(start, 0f), Offset(start, bottom), CHART_STROKE.toPx() * ZERO_LINE_SHARE)
                 }
-                val bottom = if (zeroFraction != null) size.height - ZERO_LABEL_SPACE.toPx() else size.height
                 // One zero line through all bars, with "0" under it
                 zeroFraction?.let { z ->
                     drawLine(zeroColor, Offset(x(z), 0f), Offset(x(z), bottom), CHART_STROKE.toPx() * ZERO_LINE_SHARE)
-                    val label = measurer.measure(ZERO_LABEL, zeroStyle)
-                    drawText(label, topLeft = Offset(x(z) - label.size.width / 2f, bottom))
+                    val zero = measurer.measure(ZERO_LABEL, zeroStyle)
+                    drawText(zero, topLeft = Offset(x(z) - zero.size.width / 2f, bottom))
                 }
                 val limit = limitFraction ?: return@drawWithContent
                 drawLine(limitColor, Offset(x(limit), 0f), Offset(x(limit), bottom), CHART_STROKE.toPx(), pathEffect = dashEffect())
             }
-            .padding(bottom = if (zeroFraction != null) ZERO_LABEL_SPACE else 0.dp),
-        verticalArrangement = Arrangement.spacedBy(spacing),
-        content = content
-    )
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(spacing), content = content)
+        if (band > 0.dp) Box(modifier = Modifier.fillMaxWidth().height(band)) {
+            if (label.isNotEmpty() && limitFraction != null) Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = limitColor,
+                maxLines = 1,
+                textDecoration = if (onLimitClick != null) TextDecoration.Underline else null,
+                modifier = Modifier
+                    // Centred under the line, kept inside the row
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints.copy(minWidth = 0))
+                        val center = barX(limitFraction, constraints.maxWidth.toFloat(), spacing.toPx(), hasShare, rtl)
+                        val left = (center - placeable.width / 2f).coerceIn(0f, (constraints.maxWidth - placeable.width).toFloat().coerceAtLeast(0f))
+                        layout(constraints.maxWidth, placeable.height) { placeable.place(left.toInt(), 0) }
+                    }
+                    .then(if (onLimitClick != null) Modifier.clickable(role = Role.Button, onClickLabel = onLimitClickLabel, onClick = onLimitClick) else Modifier)
+            )
+        }
+    }
 }
+
+/** How strong the ramp band of [StackedBarRows] is at its end. */
+private const val RAMP_ALPHA = 0.35f
+
+/** Room under stacked bars for the label of the limit line. */
+private val LIMIT_LABEL_SPACE = 18.dp
 
 /** Room under stacked bars for the "0" of the zero line. */
 private val ZERO_LABEL_SPACE = 14.dp

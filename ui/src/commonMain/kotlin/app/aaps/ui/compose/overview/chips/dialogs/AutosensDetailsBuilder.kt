@@ -167,6 +167,9 @@ class AutosensDetailsBuilder(
             total = size / VALUES_24H.toFloat(),
             hours = source.rh.gs(UiStrings.chip_details_hours_value, source.decimalFormatter.to1Decimal(size / VALUES_PER_HOUR))
         )
+        val factor = result.dataFactor
+        val span = Sensitivity.MIN_HOURS_FULL_AUTOSENS - Sensitivity.MIN_HOURS
+        fun hours(h: Double) = source.rh.gs(UiStrings.chip_details_hours_value, if (h % 1.0 == 0.0) source.decimalFormatter.to0Decimal(h) else source.decimalFormatter.to1Decimal(h))
         val period8h = bar(size8h, VALUES_8H)
         val period24h = bar(size24h, VALUES_24H)
         return AutosensDataUsed(
@@ -174,7 +177,14 @@ class AutosensDetailsBuilder(
             period24h = period24h,
             fullAt = (Sensitivity.MIN_HOURS_FULL_AUTOSENS / 24.0).toFloat(),
             fullLabel = source.rh.gs(UiStrings.chip_details_hours_value, source.decimalFormatter.to0Decimal(Sensitivity.MIN_HOURS_FULL_AUTOSENS)),
-            padded = period8h.total > period8h.data || period24h.total > period24h.data
+            padded = period8h.total > period8h.data || period24h.total > period24h.data,
+            startAt = (Sensitivity.MIN_HOURS / 24.0).toFloat(),
+            // fillResult: used = ( min( max( 1 h , hours ) , 4 h ) − 1 h ) ÷ 3 h, so the hours come back from it
+            used = factor?.let { source.rh.gs(CoreUiStrings.units_format_percent, (it * 100).roundToInt()) }.orEmpty(),
+            usedFull = factor == null || factor >= 1.0,
+            usedHours = factor?.let { hours(Sensitivity.MIN_HOURS + it * span) }.orEmpty(),
+            startLabel = hours(Sensitivity.MIN_HOURS),
+            spanLabel = hours(span)
         )
     }
 

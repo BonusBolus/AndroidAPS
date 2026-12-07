@@ -1,9 +1,7 @@
 package app.aaps.ui.compose.main
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -26,7 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.ui.compose.overview.chips.dialogs.DialogLineText
-import app.aaps.ui.compose.overview.chips.dialogs.SoftDivider
+import app.aaps.ui.compose.overview.chips.dialogs.LoopTimer
 import app.aaps.ui.compose.overview.chips.dialogs.SmbDetailsSection
 import app.aaps.ui.compose.overview.chips.dialogs.SmbDetailsUiState
 import app.aaps.ui.UiStrings
@@ -84,12 +82,9 @@ fun SmbInfoDialog(
                 // SMB off in the settings: the decision is made here, before any step
                 if (!info.useSmb) DecisionLine(stringResource(UiStrings.chip_details_smb_off_setting), DecisionTone.STOP)
                 details?.let {
-                    // A quiet line with the time of this loop run, then its details
-                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = AapsSpacing.small), verticalAlignment = Alignment.CenterVertically) {
-                        SoftDivider(Modifier.weight(1f))
-                        it.lines.forEach { line -> DialogLineText(line) }
-                        SoftDivider(Modifier.weight(1f))
-                    }
+                    // The time of this loop run and the next one, then its details
+                    it.timer?.let { timer -> LoopTimer(timer) }
+                    it.lines.forEach { line -> DialogLineText(line) }
                     SmbDetailsSection(it, settingOff = !info.useSmb)
                 }
             }
