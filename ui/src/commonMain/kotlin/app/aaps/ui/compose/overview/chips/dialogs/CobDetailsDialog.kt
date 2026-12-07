@@ -324,7 +324,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 SectionHeader(stringResource(UiStrings.chip_details_absorption_per_hour), cob, unit = gramsPerHour)
                 // Each hour its own min carb impact mark: it follows IC and ISF of that hour
                 view.hours.forEach { hour ->
-                    BarRow(hour.label, hour.bar.text, listOf(TrackSegment(0f, hour.bar.fraction, cob)), markerFraction = hour.minFraction, markerColor = failover, markerDashed = false)
+                    BarRow(hour.label, hour.bar.text, listOf(TrackSegment(0f, hour.bar.fraction, cob)), markerFraction = hour.minFraction, markerColor = failover, markerDashed = false, labelWeight = TIME_LABEL_WEIGHT)
                 }
                 if (view.hours.any { it.minFraction != null }) LegendRow {
                     LegendItem(stringResource(UiStrings.chip_details_mci_short), failover, SwatchStyle.LINE, onClick = { info = CobInfo.MIN })

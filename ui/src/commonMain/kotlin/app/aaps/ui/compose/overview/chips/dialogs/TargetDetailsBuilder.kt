@@ -10,7 +10,6 @@ import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.objects.extensions.target
 import app.aaps.core.ui.CoreUiStrings
-import app.aaps.core.ui.extensions.friendlyDescription
 import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.overview.chips.toDescription
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.fraction
@@ -131,7 +130,7 @@ class TargetDetailsBuilder(
         val df = source.decimalFormatter
         val floor = source.bgValue(FLOOR_MGDL)
         fun point(t: Long, v: Double) = ChartPoint(fraction(t.toDouble(), start.toDouble(), now.toDouble()), fraction(source.bgValue(v), lo, hi))
-        /** A step line: each value holds until the next one. One line, also across a time without loop runs. */
+        /** A step line: each value holds until the next one, a change is a vertical step. One line, also across a time without loop runs. */
         fun steps(list: List<Pair<Long, Double>>): List<List<ChartPoint>> {
             val points = mutableListOf<ChartPoint>()
             var last: Pair<Long, Double>? = null
@@ -144,7 +143,6 @@ class TargetDetailsBuilder(
             return if (points.isEmpty()) emptyList() else listOf(points)
         }
         val nowTempTarget = tempTargetAt(all.last().date)
-        val pu = source.profileUtil
         return TargetHistory(
             bgUnit = source.bgUnit,
             profileTarget = profile.lastOrNull()?.let { source.bg(it.second) }.orEmpty(),
@@ -153,11 +151,7 @@ class TargetDetailsBuilder(
             currentReason = nowTempTarget?.reason,
             profile = steps(profile),
             algorithm = steps(algorithm),
-            // One dot per temp target, on the line at its first loop run
-            tempTargets = tempParts.map { (tt, list) ->
-                val (t, v) = list.first()
-                TempTargetDot(point(t, v), tt.reason, tt.friendlyDescription(pu.units, source.rh, pu), dateUtil.timeString(tt.timestamp))
-            },
+            tempTargets = tempParts.flatMap { (tt, list) -> steps(list).map { TempTargetPart(it, tt.reason) } },
             floorY = if (floor in lo..hi) fraction(floor, lo, hi) else null,
             xTicks = source.timeTicks(start, now, now, 12),
             yTicks = source.valueTicks(ticks, lo, hi) { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }

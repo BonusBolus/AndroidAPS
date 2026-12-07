@@ -55,7 +55,7 @@ private const val DOT_ALPHA = 0.6f
 /** What the autosens dialog shows. All values are display-ready. */
 @Immutable
 data class AutosensDetailsUiState(
-    /** The top lines, e.g. "Autosens Value: 100%" and (bold) "Autosens in algorithm: 115%". */
+    /** The top lines, e.g. "Autosens: 1.00" and (bold) "Autosens in algorithm: 1.15": ratios, as the algorithm uses them. */
     val lines: List<DialogLine>,
     /** How the autosens value is made (oref1 only). Null when it is not known: then that part is hidden. */
     val calc: AutosensCalc? = null,
@@ -71,7 +71,7 @@ data class AutosensDetailsUiState(
 /** oref1 autosens: the deviations, both periods and `min(8 h, 24 h) → limits = autosens`. */
 @Immutable
 data class AutosensCalc(
-    /** The autosens value, with "%", e.g. "100%". */
+    /** The autosens ratio, plain number, e.g. "1.00". */
     val autosensValue: String,
     /** The BG unit of the deviations, "mmol/L" or "mg/dL". */
     val bgUnit: String,
@@ -308,7 +308,10 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                     }
                     if (calc.dataUsed == null && calc.dataNote.isNotEmpty()) EquationNote(calc.dataNote)
                 }
-                calc.dataUsed?.let { DataUsedPart(it, calc.dataNote) }
+                calc.dataUsed?.let {
+                    HorizontalDivider()
+                    DataUsedPart(it, calc.dataNote)
+                }
             }
             // 3. Both over the last 24 h.
             if (history != null) {

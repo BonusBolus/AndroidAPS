@@ -425,7 +425,9 @@
     <string name="chip_details_avg_isf" comment="Short for average ISF, label under a value in a sum">Avg ISF</string>
     <string name="chip_details_isf_average_note">1 value per 5 min · used by calculator and COB</string>
     <string name="a11y_isf_average_curve" comment="Screen-reader text of the 24 hour ISF chart. %1$s=average ISF, %2$s=ISF now. Example: Variable ISF of the last 24 hours. Average 5.1, now 5.6">Variable ISF of the last 24 hours. Average %1$s, now %2$s</string>
-    <string name="chip_details_autosens_value" comment="Heading of the part that shows how autosens is made. %1$s=autosens value. Example: Autosens 100%">Autosens %1$s</string>
+    <string name="chip_details_autosens_line" comment="Top line of the sensitivity dialog. %1$s=autosens ratio. Example: Autosens: 1.00">Autosens: %1$s</string>
+    <string name="chip_details_algorithm_line" comment="Top line of the sensitivity dialog: the ratio the algorithm used. %1$s=ratio. Example: Autosens in algorithm: 1.15">Autosens in algorithm: %1$s</string>
+    <string name="chip_details_autosens_value" comment="Heading of the part that shows how autosens is made. %1$s=autosens ratio. Example: Autosens 1.00">Autosens %1$s</string>
     <string name="chip_details_autosens_in_algorithm" comment="Heading of the part that shows the ratio the algorithm uses. %1$s=ratio. Example: Autosens in algorithm 1.49">Autosens in algorithm %1$s</string>
     <string name="chip_details_deviations" comment="Heading of a chart of BG deviations: how much BG changed beyond what insulin explains">Deviation (BG − insulin)</string>
     <string name="chip_details_deviations_info">A deviation is how much BG changed in 5 minutes, minus what insulin explains (BGI). Only times without carbs on board count. A positive deviation counts as 0 when BG is below 80 mg/dL (4.4 mmol/L). The data starts again after a site change or a profile switch. The 8 h window holds up to 96 values, the 24 h window up to 288. With little data, some zeros are added. The median of each window gives a ratio. The algorithm uses the 24 h ratio, or the 8 h ratio when it is lower.</string>
@@ -549,7 +551,8 @@
     <string name="chip_details_smb_blocked">SMB blocked</string>
     <string name="chip_details_guard_label" comment="Label under the lowest BG of the guard (minGuardBG) in a sum">Guard</string>
     <string name="chip_details_low_label" comment="Label under the low BG limit in a sum">Low limit</string>
-    <string name="chip_details_uam_minutes">UAM minutes: IOB is more than COB ÷ IC.</string>
+    <string name="chip_details_smb_minutes_label" comment="Short label: the setting Max minutes of basal to limit SMB to">SMB minutes</string>
+    <string name="chip_details_uam_minutes_label" comment="Short label: the setting Max minutes of basal to limit SMB to for UAM">UAM minutes</string>
     <string name="chip_details_smb_off">SMB is off for this run (settings or conditions).</string>
     <string name="chip_details_smb_max_delta">BG rises fast (max delta above 20% of BG): SMB blocked.</string>
     <string name="chip_details_smb_too_soon" comment="%1$d=SMB interval in minutes. Example: Too soon after the last bolus (SMB interval 3 min).">Too soon after the last bolus (SMB interval %1$d min).</string>
@@ -567,10 +570,9 @@
     <string name="chip_details_min_bg_value" comment="Popup title. %1$s=BG. Example: Min BG 6.7">Min BG %1$s</string>
     <string name="chip_details_min_bg_info">The low end of the target range, after autosens changed the target. When eventual BG is below it, the loop lowers the basal. The low limit is made from it.</string>
     <string name="chip_details_eventual_how">Eventual BG: the highest end</string>
-    <string name="chip_details_eventual_note">Naive (BG − IOB × ISF) plus dev, then raised to the end of the COB line and of the UAM line when they are higher. The dot of eventual BG has the colour of the part that is highest.</string>
+    <string name="chip_details_eventual_note">Naive plus dev, then raised to the end of the COB line and of the UAM line when they are higher. The dot of eventual BG has the colour of the part that is highest.</string>
     <string name="chip_details_dev_how">Where dev comes from</string>
     <string name="chip_details_dev_eventual_info">dev is the BG change of the next 30 min (6 × 5 min) that insulin does not explain: 6 × (Δ min − BGI). BGI is the BG change from insulin alone. When this is below 0, the short average change is used in place of Δ min, and then the long average change.</string>
-    <string name="chip_details_dev_not_stored">Here a line end is higher, so dev is not stored for this run.</string>
     <string name="chip_details_carbs_left_label" comment="Label under a share in a sum: the share of the carbs that is not absorbed yet">Carbs left</string>
     <string name="chip_details_rest_label" comment="Label under a share in a sum: 100% minus the carbs left">Rest</string>
     <string name="chip_details_marker_lowest_name" comment="Label: the lowest value of a prediction line. %1$s=line name. Example: COB ↓">%1$s ↓</string>
@@ -603,7 +605,7 @@
     <string name="chip_details_tt_until" comment="%1$s=target with unit, %2$s=end time. Example: 5.0 mmol/L until 14:30">%1$s until %2$s</string>
     <string name="chip_details_too_little_data" comment="%1$d=percent of the autosens ratio that is used. Example: Too little data: 60% of the ratio used">Too little data: %1$d%% of the ratio used</string>
     <string name="chip_details_data_used" comment="Heading: how much deviation data autosens had">Data used</string>
-    <string name="chip_details_data_used_unit" comment="Unit text next to the heading: the bars are hours of BG values, one every 5 minutes">hours of 5-min values</string>
+    <string name="chip_details_data_used_unit" comment="Unit text next to the heading: the bars are hours of BG values, one every 5 minutes">h of 5-min values</string>
     <string name="chip_details_data_used_info">Autosens uses the deviations of the last 8 h and 24 h. Meal times and gaps in BG give no deviation, and a site change or profile switch starts again from zero. When a period is not full, autosens adds up to 90 min of zero deviations. With 1 h of values or less none of the ratio is used, from 4 h all of it.</string>
     <string name="chip_details_data" comment="Legend: the real BG deviation values">Data</string>
     <string name="chip_details_added_zeros" comment="Legend: zero deviations that autosens adds when it has too little data">Added zeros</string>
@@ -618,7 +620,6 @@
     <string name="chip_details_absorption_at" comment="Absorption of the newest data, which is old. %1$s=time, %2$s=grams per hour. Example: Absorption at 13:50: 12 g/h">Absorption at %1$s: %2$s g/h</string>
     <string name="chip_details_tdd_ratio" comment="Label under the TDD ratio of dynamic ISF in a sum">TDD ratio</string>
     <string name="chip_details_ratio_label" comment="Label under a ratio in a sum">Ratio</string>
-    <string name="chip_details_guard_value" comment="Label of the SMB guard line in the prediction chart. %1$s=BG. Example: guard 6.4">guard %1$s</string>
     <string name="chip_details_guard_passed" comment="Screen-reader text of a check mark: the low BG guard is passed">Guard passed</string>
     <string name="chip_details_guard_failed" comment="Screen-reader text of a cross: the low BG guard is not passed">Guard not passed</string>
     <string name="chip_details_bg_term_how" comment="Screen-reader action of the BG value in the ISF sum: shows how it is made">Show how the BG part is made</string>
@@ -648,6 +649,8 @@
     <string name="chip_details_target_info" comment="%1$s = target, %2$s = min BG, %3$s = max BG, plain numbers in the BG unit">Target %1$s: the middle of min BG %2$s and max BG %3$s, your target range.</string>
     <string name="chip_details_smb_state_off">SMB off</string>
     <string name="chip_details_state_keep_reason">The loop changed nothing: the running temp stays.</string>
+    <string name="chip_details_keep_running" comment="%1$s=why the temp is kept (a sentence), %2$s=rate with unit, %3$s=time left. Example: The loop changed nothing. It runs 0.00 U/h for 18 min more.">%1$s It runs %2$s for %3$s more.</string>
+    <string name="chip_details_keep_no_temp" comment="%1$s=why nothing was changed (a sentence)">%1$s No temp runs: the profile basal runs.</string>
     <string name="chip_details_basal_iob_info">Basal IOB is the insulin still active from basal that differs from the profile basal: a temp basal above the profile adds to it, a lower or zero temp takes from it.</string>
     <string name="chip_details_negative_basal_iob">Basal IOB below 0: less basal was given than the profile basal. It lowers the total IOB, and the loop uses the total.</string>
     <string name="chip_details_pred_low_result" comment="%1$s = BG in the BG unit. Example: Pred ↓ = 115. The steps below show how it is made.">Pred ↓ = %1$s. The steps below show how it is made.</string>
@@ -667,6 +670,8 @@
     <string name="chip_details_key_low" translatable="false">↓</string>
     <string name="chip_details_delta_label" translatable="false">Δ</string>
     <string name="chip_details_min_delta_label" comment="Short label of the smallest BG change per 5 min, next to a bar. Δ is the sign of change">Δ min</string>
+    <string name="chip_details_short_avg_delta_label" comment="Short label of the short average BG change per 5 min. Δ is the sign of change">Δ short avg</string>
+    <string name="chip_details_long_avg_delta_label" comment="Short label of the long average BG change per 5 min. Δ is the sign of change">Δ long avg</string>
     <string name="chip_details_delta_title" comment="Small title of the BG change rows. Δ is the sign of change">Δ BG change</string>
     <string name="chip_details_max_delta_label" comment="Short label of the largest BG change per 5 min, next to a bar. Δ is the sign of change">Δ max</string>
     <string name="chip_details_limit_label" comment="Label under a limit value in a sum">Limit</string>
@@ -675,7 +680,7 @@
     <string name="chip_details_delta_info">The fastest BG change per 5 min: the largest of the last change and the short and long average change. When it is more than 20 percent of BG, the loop gives no SMB, because such a jump is often sensor noise.</string>
     <string name="chip_details_min_delta_info_title">Min delta</string>
     <string name="chip_details_min_delta_info">The slowest BG change per 5 min: the smallest of the last change and the short and long average change. When SMB is not on and it is below the expected change, BG is lower than the insulin explains: the loop keeps the basal.</string>
-    <string name="chip_details_part_hour" comment="A part hour: its start and its length. %1$s=start time, %2$s=minutes with unit. Example: 13:25 (35 min)">%1$s (%2$s)</string>
+    <string name="chip_details_part_hour" comment="A part hour: its start and its length in minutes, short so it fits next to a bar. %1$s=start time, %2$d=minutes, m=minutes. Example: 13:25 (35m)">%1$s (%2$dm)</string>
     <string name="chip_details_mci_used" comment="Label of the bar with the share of time the min carb impact (MCI) was used because the absorption was slow">MCI used</string>
     <string name="chip_details_isf_and_ic">ISF and IC</string>
     <string name="chip_details_mci_sum_note">The lowest carb absorption the COB calculation uses now.</string>

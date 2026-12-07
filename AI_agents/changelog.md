@@ -60,8 +60,20 @@
 - Temp basal dialog: "With SMB" is a BG line like the guard (naive, IOB ↓, average, target, red lane when
   below target). The hold back is shown as two bars, asked and pump (0–60 min), with a red line for a zero
   temp. A route that was not used is faded.
-- Prediction chart: close marks are joined in one badge; a tap shows the group. Target chart: one line and a
-  dot per temp target. COB: part hours as "13:25 (35 min)". Autosens: the 4 h line and the share of the ratio used.
+- Autosens: the 4 h line and the share of the ratio used.
+- Algorithm: determine_basal stores dev, BGI and the delta dev was made from (RtDetails), so the guard popup
+  always shows the dev sum. Display only: no calculation changed.
+- Chip dialogs update while open, each time a new loop result comes in (the loop timer no longer goes stale).
+- SMB dialog: the guard line marks the lows as the prediction chart does, eventual BG is a white dot with a small
+  centre in the colour of the line that set it, and two lanes in their own rows: low limit to guard, and min BG
+  to eventual BG. The max SMB popup shows IOB against the insulin for COB (UAM or SMB minutes), COB ÷ IC, then
+  the round. Only the limit labels open popups.
+- Temp basal dialog: "Without SMB" uses the same asked and pump rate charts as the hold back, high, with % of
+  basal as height and 60 min on the x axis. "Current temp kept" shows the running rate and its minutes left.
+- Target chart: temp targets are coloured parts of the one line again (vertical steps, no gaps), with one dot in
+  the temp target colour while a temp target runs. IOB chart: no label at the dot.
+- Autosens: sensitivity is shown as a ratio (1.00) everywhere, headings stay on one line, and a divider before
+  "Data used". COB: part hours as "13:25 (35m)", and the hour labels have one fixed width, so all bars line up.
 ## UI
 
 - Overview: show the profile glucose target and the current sensitivity-adjusted target, with the active target highlighted. Use a direction arrow for the adjusted target.

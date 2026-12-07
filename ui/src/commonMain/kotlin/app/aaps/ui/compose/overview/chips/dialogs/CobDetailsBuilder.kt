@@ -268,7 +268,7 @@ class CobDetailsBuilder(
 
     /**
      * The absorption per clock hour, oldest first: the average speed of its 5-min values × 12, in g/h. A part hour
-     * (the first and the hour of now) is labelled with its start and its minutes, e.g. "13:25 (35 min)". The mark of each
+     * (the first and the hour of now) is labelled with its start and its minutes, e.g. "13:25 (35m)". The mark of each
      * row is what that hour would have absorbed at the min carb impact alone ([minPer5]), so it follows IC and ISF.
      */
     internal fun hours(points: List<AutosensData>): List<CobHour> {
@@ -285,9 +285,9 @@ class CobDetailsBuilder(
             val minutes = list.size * 5
             val from = list.first().time - T.mins(5).msecs()
             CobHour(
-                // A part hour shows its start and how long it is, e.g. "13:25 (35 min)"
+                // A part hour shows its start and how long it is, e.g. "13:25 (35m)"
                 label = if (minutes >= 60) source.dateUtil.timeString(from)
-                else rh.gs(UiStrings.chip_details_part_hour, source.dateUtil.timeString(from), rh.gs(CoreUiStrings.format_mins, minutes)),
+                else rh.gs(UiStrings.chip_details_part_hour, source.dateUtil.timeString(from), minutes),
                 bar = BarValue(rh.gs(CoreUiStrings.value_with_unit, df.to0Decimal(rate), rh.gs(UiStrings.chip_details_grams_per_hour)), fraction(rate, 0.0, top)),
                 minFraction = if (min > 0.0) fraction(min, 0.0, top) else null
             )

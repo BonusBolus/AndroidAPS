@@ -7,6 +7,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Icon
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import app.aaps.core.interfaces.InterfacesStrings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -109,9 +116,10 @@ data class SmbGuardMix(
 )
 
 /**
- * `max( naive + dev , COB → , UAM → ) = eventual`. Plain numbers in the BG unit; [dev] empty when another line
- * set eventual BG (then dev is not stored), [cob] / [uam] null when that line is not in the sum. [from] is the
- * line that set eventual BG, null for naive + dev. [bgi] empty when it can not be worked back from dev.
+ * `max( naive + dev , COB → , UAM → ) = eventual`. Plain numbers in the BG unit; [dev] empty when it is not known
+ * (an older run where another line set eventual BG), [cob] / [uam] null when that line is not in the sum. [from]
+ * is the line that set eventual BG, null for naive + dev. [minDelta] is the delta dev was made from, [deltaFrom]
+ * which one: 0 min delta, 1 short average, 2 long average. [exact]: dev, delta and BGI are the stored values.
  */
 @Immutable
 data class SmbEventual(
@@ -122,7 +130,9 @@ data class SmbEventual(
     val eventual: String,
     val from: PredictionCurve?,
     val minDelta: String,
-    val bgi: String = ""
+    val bgi: String = "",
+    val deltaFrom: Int = 0,
+    val exact: Boolean = false
 )
 
 /** `min BG − 0.5 × ( min BG − 40 ) = x`, then `max( x , LGS ) = low` when the LGS setting is set. Plain numbers in the BG unit. */
@@ -161,6 +171,9 @@ data class SmbChain(
     val roundedDown: String = "",
     /** The minutes of basal of max SMB, e.g. "30". */
     val minutes: String = "",
+    /** The two settings: SMB minutes and UAM minutes, e.g. "30" and "60". Empty on a client. */
+    val smbMinutes: String = "",
+    val uamMinutesSetting: String = "",
     /** The current basal of the algorithm in U/h, e.g. "0.60". Empty on a client: then the max SMB sum is not shown. */
     val currentBasal: String = "",
     /** True when the UAM minutes were used (IOB > COB ÷ IC). */
@@ -399,8 +412,9 @@ private fun EventualSum(e: SmbEventual, onDevClick: () -> Unit) {
     val ends = listOfNotNull(e.cob?.let { PredictionCurve.COB to it }, e.uam?.let { PredictionCurve.UAM to it })
     val none = stringResource(UiStrings.chip_details_none_value)
     val dev = stringResource(UiStrings.chip_details_dev_short)
-    Text(stringResource(UiStrings.chip_details_eventual_how), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    // The line of the box comes first: it ends the guard sum, then the title of this sum
     EquationBox {
+        Text(stringResource(UiStrings.chip_details_eventual_how), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
         EquationRow(compact = true) {
             if (ends.isNotEmpty()) EquationOp(Op.MAX_OPEN)
             EquationTerm(e.naive, stringResource(UiStrings.chip_details_naive), MaterialTheme.colorScheme.onSurface)
@@ -427,15 +441,20 @@ private fun DevDialog(e: SmbEventual, onDismiss: () -> Unit) {
         EquationBox {
             EquationRow(compact = true) {
                 EquationOp(Op.SIX_TIMES_OPEN)
-                EquationTerm(e.minDelta.ifEmpty { none }, stringResource(UiStrings.chip_details_min_delta_label), delta)
+                val deltaName = when (e.deltaFrom) {
+                    1    -> UiStrings.chip_details_short_avg_delta_label
+                    2    -> UiStrings.chip_details_long_avg_delta_label
+                    else -> UiStrings.chip_details_min_delta_label
+                }
+                EquationTerm(e.minDelta.ifEmpty { none }, stringResource(deltaName), delta)
                 EquationOp(Op.MINUS)
                 EquationTerm(e.bgi.ifEmpty { none }, stringResource(UiStrings.chip_details_bgi), iobColor())
                 EquationOp(Op.CLOSE)
-                EquationOp(if (e.bgi.isNotEmpty()) Op.APPROX else Op.EQUALS)
+                // Stored values: rounded only as the algorithm rounds dev; worked back: about
+                EquationOp(if (e.bgi.isNotEmpty() && !e.exact) Op.APPROX else Op.EQUALS)
                 EquationTerm(e.dev.ifEmpty { none }, stringResource(UiStrings.chip_details_dev_short), delta, result = true)
             }
             EquationNote(stringResource(UiStrings.chip_details_dev_eventual_info))
-            if (e.dev.isEmpty()) EquationNote(stringResource(UiStrings.chip_details_dev_not_stored))
         }
     }
 }
@@ -542,7 +561,6 @@ private fun SmbFunnel(chain: SmbChain) {
                 value = chain.half.takeIf { worked }.orEmpty().ifEmpty { none },
                 segments = rest(TrackSegment(chain.zero, chain.halfFraction, need, style = light))
             )
-            // A tap on "Max SMB" shows how max SMB is made
             BarRow(
                 label = stringResource(UiStrings.chip_details_max_smb),
                 value = chain.limited.ifEmpty { none },
@@ -550,9 +568,7 @@ private fun SmbFunnel(chain: SmbChain) {
                     TrackSegment(chain.zero, chain.limitedFraction, need, style = light),
                     // The part of half that max SMB cut off: needed, not given
                     *listOfNotNull(TrackSegment(chain.limitedFraction, chain.halfFraction, need, style = SegmentStyle.CUT).takeIf { chain.cut }).toTypedArray()
-                ),
-                onLabelClick = if (chain.maxSmb.isNotEmpty()) ({ showMax = true }) else null,
-                onLabelClickLabel = stringResource(UiStrings.chip_details_max_smb_how)
+                )
             )
             BarRow(
                 label = stringResource(UiStrings.chip_details_pump_steps),
@@ -575,16 +591,42 @@ private fun SmbFunnel(chain: SmbChain) {
     if (showMax) MaxSmbDialog(chain, onDismiss = { showMax = false })
 }
 
-/** `round( minutes × basal ÷ 60 , 1 ) = max SMB`, with the notes on max SMB. Opened from "Max SMB". */
+/**
+ * How max SMB is made, in three steps: `IOB > insulin for COB` picks the UAM or the SMB minutes (shown as two
+ * choices, the used one marked), `COB ÷ IC = insulin for COB`, then `round( minutes × basal ÷ 60 , 1 ) = max SMB`.
+ * Opened from the max label.
+ */
 @Composable
 private fun MaxSmbDialog(chain: SmbChain, onDismiss: () -> Unit) {
+    val mealInsulin = stringResource(UiStrings.chip_details_meal_insulin)
     InfoDialog(stringResource(UiStrings.chip_details_max_smb), onDismiss) {
         EquationBox {
-            // The basal is the algorithm's input: known on the master only
+            // 1. Which minutes: IOB > insulin for COB gives the UAM minutes
+            if (chain.iob.isNotEmpty()) {
+                EquationRow(compact = true) {
+                    EquationTerm(chain.iob, stringResource(CoreUiStrings.iob), iobColor())
+                    EquationOp(if (chain.uamMinutes) Op.GREATER else Op.LESS_EQUAL)
+                    EquationTerm(chain.mealInsulin, mealInsulin)
+                    EquationOp(Op.ARROW)
+                    EquationTerm(chain.minutes, stringResource(if (chain.uamMinutes) UiStrings.chip_details_uam_minutes_label else UiStrings.chip_details_smb_minutes_label), result = true)
+                }
+            }
+            if (chain.smbMinutes.isNotEmpty() && chain.uamMinutesSetting.isNotEmpty()) MinutesChoice(chain)
+            // 2. Where the insulin for COB comes from
+            if (chain.iob.isNotEmpty()) {
+                EquationRow(compact = true) {
+                    EquationTerm(chain.cob, stringResource(CoreUiStrings.cob), AapsTheme.generalColors.cobPrediction)
+                    EquationOp(Op.DIVIDE)
+                    EquationTerm(chain.ic, stringResource(CoreUiStrings.ic_short))
+                    EquationOp(Op.EQUALS)
+                    EquationTerm(chain.mealInsulin, mealInsulin, result = true)
+                }
+            }
+            // 3. The basal is the algorithm's input: known on the master only
             if (chain.currentBasal.isNotEmpty()) {
                 EquationRow(compact = true) {
                     EquationOp(Op.ROUND_OPEN)
-                    EquationTerm(chain.minutes, stringResource(UiStrings.chip_details_minutes_label))
+                    EquationTerm(chain.minutes, stringResource(UiStrings.chip_details_minutes_label), if (chain.uamMinutes) AapsTheme.generalColors.uamPrediction else null)
                     EquationOp(Op.TIMES)
                     EquationTerm(chain.currentBasal, stringResource(CoreUiStrings.basal), AapsTheme.elementColors.tempBasal)
                     EquationOp(Op.DIVIDE_60_ROUND_1)
@@ -592,21 +634,37 @@ private fun MaxSmbDialog(chain: SmbChain, onDismiss: () -> Unit) {
                     EquationTerm(chain.maxSmb, stringResource(UiStrings.chip_details_max_smb), result = true, limit = true)
                 }
             }
-            // Which minutes: IOB > COB ÷ IC gives the UAM minutes
-            if (chain.iob.isNotEmpty()) {
-                EquationRow(compact = true) {
-                    EquationTerm(chain.iob, stringResource(CoreUiStrings.iob), iobColor())
-                    EquationOp(if (chain.uamMinutes) Op.GREATER else Op.LESS_EQUAL)
-                    EquationTerm(chain.cob, stringResource(CoreUiStrings.cob), AapsTheme.generalColors.cobPrediction)
-                    EquationOp(Op.DIVIDE)
-                    EquationTerm(chain.ic, stringResource(CoreUiStrings.ic_short))
-                    EquationOp(Op.EQUALS)
-                    EquationTerm(chain.mealInsulin, stringResource(UiStrings.chip_details_meal_insulin), result = true)
-                }
-            }
-            if (chain.uamMinutes) EquationNote(stringResource(UiStrings.chip_details_uam_minutes))
             if (chain.steps.isNotEmpty() && chain.step.isNotEmpty()) EquationNote(stringResource(UiStrings.chip_details_smb_steps_note, chain.steps, chain.step))
             EquationNote(stringResource(UiStrings.chip_details_smb_not_max_basal))
         }
     }
 }
+
+/** The two max SMB minute settings side by side: the one this run used is bold with a check, the other grey and struck. */
+@Composable
+private fun MinutesChoice(chain: SmbChain) {
+    val quiet = notUsedColor()
+    val uam = AapsTheme.generalColors.uamPrediction
+    val ink = MaterialTheme.colorScheme.onSurface
+    Row(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
+        listOf(
+            Triple(UiStrings.chip_details_smb_minutes_label, chain.smbMinutes, !chain.uamMinutes),
+            Triple(UiStrings.chip_details_uam_minutes_label, chain.uamMinutesSetting, chain.uamMinutes)
+        ).forEach { (label, value, used) ->
+            val color = if (!used) quiet else if (label == UiStrings.chip_details_uam_minutes_label) uam else ink
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+                if (used) Icon(Icons.Filled.Check, contentDescription = null, tint = color, modifier = Modifier.size(MINUTES_ICON))
+                Text(
+                    stringResource(InterfacesStrings.confirmation_line, stringResource(label), stringResource(CoreUiStrings.format_mins, value.toInt())),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (used) FontWeight.Bold else null,
+                    textDecoration = if (used) null else TextDecoration.LineThrough,
+                    color = color
+                )
+            }
+        }
+    }
+}
+
+/** The size of the check before the used minutes. */
+private val MINUTES_ICON = 16.dp

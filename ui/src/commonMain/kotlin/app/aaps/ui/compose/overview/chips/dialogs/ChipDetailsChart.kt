@@ -68,9 +68,6 @@ internal val DETAILS_CHART_HEIGHT: Dp = 140.dp
 private const val SCALE = 1000.0
 
 /** Radius of the number badge of a numbered [ChartVLine]: the size of `NumberBadge`. */
-/** The radius of one dot in an overlap badge. */
-private val BADGE_DOT = 2.5.dp
-
 private val BADGE_RADIUS = 9.dp
 
 /** Room at the left and right of the plot, so the first and last time label are not cut off. */
@@ -118,8 +115,7 @@ internal data class ChartHLine(val y: Float, val color: Color, val dashed: Boole
 internal data class ChartVLine(val x: Float, val color: Color, val number: String = "", val label: String = "", val tapId: Int? = null, val dotted: Boolean = false)
 
 /** How a marked point is drawn. */
-/** How a mark is drawn. [BADGE]: marks too close to tell apart, as one pill with a dot in each of their colours. */
-internal enum class MarkStyle { DOT, RING, DIAMOND, TRIANGLE, BADGE }
+internal enum class MarkStyle { DOT, RING, DIAMOND, TRIANGLE }
 
 /**
  * A marked point with an optional [text] above it (or [below]). With [second] two lines have this point:
@@ -134,9 +130,7 @@ internal data class ChartMark(
     val below: Boolean = false,
     val size: Dp = 5.dp,
     val second: Color? = null,
-    val tapId: Int? = null,
-    /** The colours of the dots of a [MarkStyle.BADGE]; [color] is its edge. */
-    val dots: List<Color> = emptyList()
+    val tapId: Int? = null
 )
 
 /**
@@ -423,17 +417,6 @@ private data class DetailsDecoration(
                             // A filled triangle that points down; with two lines the right half in the second colour
                             drawPath(Path().apply { moveTo(at.x - r, at.y - r); lineTo(at.x + r, at.y - r); lineTo(at.x, at.y + r); close() }, mark.color)
                             second?.let { drawPath(Path().apply { moveTo(at.x, at.y - r); lineTo(at.x + r, at.y - r); lineTo(at.x, at.y + r); close() }, it) }
-                        }
-                        MarkStyle.BADGE   -> {
-                            // A pill on the surface with one small dot per mark, side by side
-                            val dot = BADGE_DOT.pixels
-                            val step = dot * 2.5f
-                            val h = dot * 4
-                            val w = step * mark.dots.size + dot * 1.5f
-                            val topLeft = Offset(at.x - w / 2, at.y - h / 2)
-                            drawRoundRect(surface, topLeft, Size(w, h), CornerRadius(h / 2))
-                            drawRoundRect(mark.color, topLeft, Size(w, h), CornerRadius(h / 2), style = Stroke(1.dp.pixels))
-                            mark.dots.forEachIndexed { i, c -> drawCircle(c, dot, Offset(topLeft.x + dot * 2 + step * i, at.y)) }
                         }
                         MarkStyle.DIAMOND -> drawPath(
                             Path().apply {

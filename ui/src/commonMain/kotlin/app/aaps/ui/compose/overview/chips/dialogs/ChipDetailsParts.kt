@@ -76,6 +76,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.aaps.core.ui.CoreUiStrings
@@ -99,6 +100,9 @@ private const val LABEL_WEIGHT = 1.1f
 private const val BAR_WEIGHT = 2.6f
 private const val VALUE_WEIGHT = 1f
 private const val SHARE_WEIGHT = 0.6f
+
+/** A label with a time and minutes, e.g. "12:52 (5m)": wider than [LABEL_WEIGHT]. */
+internal const val TIME_LABEL_WEIGHT = 1.6f
 
 /** Alpha and width of the line under an equation value. */
 private const val UNDERLINE_ALPHA = 0.4f
@@ -525,6 +529,9 @@ internal fun SectionHeader(
                 hasInfo           -> TextDecoration.Underline
                 else              -> null
             },
+            // One line: a long title is cut, not wrapped, so the header keeps its height
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false).then(if (hasInfo) Modifier.clickable(role = Role.Button, onClick = { onTitleClick?.invoke() ?: run { open = true } }) else Modifier)
         )
         if (valueAfterTitle) Spacer(Modifier.width(AapsSpacing.medium)) else Spacer(Modifier.weight(1f))
@@ -533,7 +540,7 @@ internal fun SectionHeader(
         }
         if (valueAfterTitle) Spacer(Modifier.weight(1f))
         if (unit.isNotEmpty()) {
-            Text(text = unit, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(text = unit, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
         }
     }
     if (open) InfoDialog(title, onDismiss = { open = false }) { EquationNote(info) }
@@ -561,7 +568,9 @@ internal fun BarRow(
     valueStruck: Boolean = struck,
     valueColor: Color? = null,
     /** False: the marker line is solid. */
-    markerDashed: Boolean = true
+    markerDashed: Boolean = true,
+    /** The width share of the label. Give all rows of one list the same, so their bars line up. */
+    labelWeight: Float = LABEL_WEIGHT
 ) {
     // [emphasis]: label and value bold in this colour (the route the loop used); [struck]: grey and crossed out.
     // [valueStruck]: only the value crossed out (insulin that was not given)
@@ -572,7 +581,7 @@ internal fun BarRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
     ) {
-        Box(modifier = Modifier.weight(LABEL_WEIGHT)) {
+        Box(modifier = Modifier.weight(labelWeight)) {
             if (numbered) NumberBadge(label)
             else Text(
                 text = label,

@@ -3,6 +3,7 @@ package app.aaps.ui.compose.overview.chips.dialogs
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -75,7 +77,7 @@ data class SmbGuardBar(
     val eventual: String = "",
     /** Eventual BG is far past the end of the line: drawn at the end, after a break mark. */
     val eventualOff: Boolean = false,
-    /** The line whose end set eventual BG: the dot is in its colour. Null when naive + dev set it. */
+    /** The line whose end set eventual BG: the small centre of the dot is in its colour. Null when naive + dev set it. */
     val eventualFrom: PredictionCurve? = null,
     /** True when eventual BG is not below min BG: the lane between them is green, else red. */
     val eventualOk: Boolean = true
@@ -137,7 +139,7 @@ internal fun BgChecks(bar: SmbGuardBar?, delta: DeltaCheck?, mix: SmbGuardMix?, 
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
         bar?.let {
             val showMix = if (mix != null) ({ open = GuardTarget.GUARD }) else null
-            SectionHeader(stringResource(UiStrings.chip_details_guard_label), MaterialTheme.colorScheme.error, onTitleClick = showMix)
+            SectionHeader(stringResource(UiStrings.chip_details_guard_label), MaterialTheme.colorScheme.onSurface, onTitleClick = showMix)
             GuardBar(
                 bar = it,
                 onClick = { target -> if (target != GuardTarget.LOW || lowSource != null) if (target != GuardTarget.GUARD || mix != null) open = target }
@@ -168,12 +170,12 @@ private class GuardHits {
 }
 
 /**
- * The lowest value of each prediction on one BG line. The parts of the guard are filled dots. The low limit is
- * a dashed red line with the part below it shaded; min BG a dashed green line. The guard is a block in the
- * colours of the lines it is made of, with a red edge when it is below the low limit. Eventual BG is a dot in
- * the colour of the line that set it (after a break mark when it is far off). Lows are labelled above the line,
- * the limits below it, in up to two rows (row 2 with a thin leader line), else in one shared row. Under the
- * labels a lane from min BG to eventual BG: soft green when eventual is not below min BG, strong red when it is.
+ * The lowest value of each prediction on one BG line, as rings like the "lowest" mark of the prediction chart.
+ * The low limit is a dashed red line with the part below it shaded; min BG a dashed green line. The guard is a
+ * block in the colours of the lines it is made of (its value is in the guard popup). Eventual BG is a white dot with
+ * a small centre in the colour of the line that set it, dark for naive + dev (after a break mark when it is far off). Lows are labelled above the line, the
+ * limits below it, in one row, or two when one does not fit. Under the labels two lanes, each in its own row:
+ * low limit to guard, then min BG to eventual BG. A lane is soft green when it passes, strong red when not.
  */
 @Composable
 private fun GuardBar(bar: SmbGuardBar, onClick: (GuardTarget) -> Unit) {
@@ -186,9 +188,9 @@ private fun GuardBar(bar: SmbGuardBar, onClick: (GuardTarget) -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val surface = MaterialTheme.colorScheme.surfaceContainerHigh
     val guardColors = bar.guardFrom.map { guardCurveColor(it) }.ifEmpty { listOf(ink) }
-    val eventualColor = bar.eventualFrom?.let { guardCurveColor(it) } ?: ink
+    // White, so it is not taken for a COB or UAM low; only its small centre tells the line that set it
+    val eventualCenter = bar.eventualFrom?.let { guardCurveColor(it) } ?: surface
     val above = bar.points.map { Triple(it, guardCurveColor(it.curve), stringResource(UiStrings.chip_details_marker_lowest, guardCurveName(it.curve), it.value)) }
-    val guardText = stringResource(UiStrings.chip_details_guard_value, bar.guard)
     val eventualText = stringResource(UiStrings.chip_details_marker_end, bar.eventual)
     val separator = stringResource(UiStrings.chip_details_label_separator)
     val description = stringResource(UiStrings.a11y_guard_bar, bar.guard, bar.low, above.joinToString { it.third })
@@ -196,115 +198,155 @@ private fun GuardBar(bar: SmbGuardBar, onClick: (GuardTarget) -> Unit) {
     val minAction = stringResource(UiStrings.chip_details_what_is, stringResource(UiStrings.chip_details_min_bg))
     val guardAction = stringResource(UiStrings.chip_details_guard_how)
     val hits = remember { GuardHits() }
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(GUARD_BAR_HEIGHT)
-            .semantics {
-                contentDescription = description
-                customActions = listOfNotNull(
-                    CustomAccessibilityAction(guardAction) { onClick(GuardTarget.GUARD); true },
-                    CustomAccessibilityAction(lowAction) { onClick(GuardTarget.LOW); true },
-                    bar.minBgFraction?.let { CustomAccessibilityAction(minAction) { onClick(GuardTarget.MIN_BG); true } }
-                )
-            }
-            .pointerInput(bar) {
-                detectTapGestures { tap ->
-                    val slop = TAP_SLOP.toPx()
-                    // A label first, else the nearest line
-                    hits.boxes.firstOrNull { it.first.inflate(slop).contains(tap) }?.let { onClick(it.second); return@detectTapGestures }
-                    val pad = CHART_DOT_RADIUS.toPx() * 2
-                    fun x(f: Float) = pad + (size.width - 2 * pad) * f.coerceIn(0f, 1f)
-                    val lines = listOfNotNull(
-                        x(bar.lowFraction) to GuardTarget.LOW,
-                        x(bar.guardFraction) to GuardTarget.GUARD,
-                        bar.minBgFraction?.let { x(it) to GuardTarget.MIN_BG }
+    fun measure(text: String, color: Color, bold: Boolean = false, underline: Boolean = false) =
+        measurer.measure(text, labelStyle.copy(color = color, fontWeight = if (bold) FontWeight.Bold else null, textDecoration = if (underline) TextDecoration.Underline else null))
+    val aboveLayouts = above.map { (mark, color, text) -> mark.position to measure(text, color) } +
+        listOfNotNull(bar.eventualFraction?.let { it to measure(eventualText, ink, bold = true) })
+    val belowLayouts = listOfNotNull(
+        Triple(bar.lowFraction, measure(bar.low, lowColor, underline = true), GuardTarget.LOW),
+        bar.minBgFraction?.let { Triple(it, measure(bar.minBg, minColor, underline = true), GuardTarget.MIN_BG) }
+    )
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val widthPx = constraints.maxWidth.toFloat()
+        // Only the rows the labels need: one when they fit side by side, else two
+        val geometry = with(density) {
+            val pad = CHART_DOT_RADIUS.toPx() * 2
+            val lineHeight = measurer.measure("0", labelStyle).size.height.toFloat()
+            val r = CHART_DOT_RADIUS.toPx() * 0.8f
+            fun x(f: Float) = pad + (widthPx - 2 * pad) * f.coerceIn(0f, 1f)
+            val space = 2.dp.toPx()
+            val aboveRows = if (fitsOneRow(aboveLayouts.map { x(it.first) to it.second.size.width.toFloat() }, widthPx, space)) 1 else 2
+            val belowRows = if (fitsOneRow(belowLayouts.map { x(it.first) to it.second.size.width.toFloat() }, widthPx, space)) 1 else 2
+            val centerY = 3 * r + aboveRows * lineHeight
+            val laneRow = (LANE_HEIGHT + LANE_BAD_EXTRA + LANE_GAP).toPx()
+            val guardLaneY = centerY + 3 * r + belowRows * lineHeight + LANE_GAP.toPx()
+            GuardGeometry(pad, lineHeight, r, centerY, guardLaneY, guardLaneY + laneRow, guardLaneY + laneRow + laneRow / 2)
+        }
+        val height = with(density) { geometry.height.toDp() }
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(height)
+                .semantics {
+                    contentDescription = description
+                    customActions = listOfNotNull(
+                        CustomAccessibilityAction(guardAction) { onClick(GuardTarget.GUARD); true },
+                        CustomAccessibilityAction(lowAction) { onClick(GuardTarget.LOW); true },
+                        bar.minBgFraction?.let { CustomAccessibilityAction(minAction) { onClick(GuardTarget.MIN_BG); true } }
                     )
-                    onClick(lines.minBy { abs(tap.x - it.first) }.second)
+                }
+                .pointerInput(bar) {
+                    detectTapGestures { tap ->
+                        val slop = TAP_SLOP.toPx()
+                        // A label first, else the nearest line
+                        hits.boxes.firstOrNull { it.first.inflate(slop).contains(tap) }?.let { onClick(it.second); return@detectTapGestures }
+                        fun x(f: Float) = geometry.pad + (size.width - 2 * geometry.pad) * f.coerceIn(0f, 1f)
+                        val lines = listOfNotNull(
+                            x(bar.lowFraction) to GuardTarget.LOW,
+                            x(bar.guardFraction) to GuardTarget.GUARD,
+                            bar.minBgFraction?.let { x(it) to GuardTarget.MIN_BG }
+                        )
+                        onClick(lines.minBy { abs(tap.x - it.first) }.second)
+                    }
+                }
+        ) {
+            hits.boxes.clear()
+            val (pad, lineHeight, r, centerY) = geometry
+            val left = pad
+            val width = size.width - 2 * pad
+            fun x(f: Float) = left + width * f.coerceIn(0f, 1f)
+            val thin = 1.dp.toPx()
+            val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))
+            // Below the low limit
+            drawRect(lowColor.copy(alpha = LOW_SHADE_ALPHA), Offset(left, centerY - 4.dp.toPx()), Size(x(bar.lowFraction) - left, 8.dp.toPx()))
+            drawLine(track, Offset(left, centerY), Offset(left + width, centerY), 2.dp.toPx())
+            drawLine(lowColor, Offset(x(bar.lowFraction), centerY - 3 * r), Offset(x(bar.lowFraction), centerY + 3 * r), 2.dp.toPx(), pathEffect = dash)
+            bar.minBgFraction?.let { drawLine(minColor, Offset(x(it), centerY - 3 * r), Offset(x(it), centerY + 3 * r), 2.dp.toPx(), pathEffect = dash) }
+            // The lows as rings, as the "lowest" mark of the prediction chart
+            above.forEach { (mark, color, _) ->
+                val at = Offset(x(mark.position), centerY)
+                drawCircle(surface, r, at)
+                drawCircle(color, r, at, style = Stroke(2.dp.toPx()))
+            }
+            // Eventual BG: a white dot with a centre in the colour of the line that set it, after a break mark when far off
+            val ex = bar.eventualFraction?.let { x(it) }
+            if (ex != null) {
+                if (bar.eventualOff) {
+                    val bx = ex - 3 * r
+                    listOf(-r, 0f).forEach { o -> drawLine(quiet, Offset(bx + o - r / 2, centerY + r), Offset(bx + o + r / 2, centerY - r), 1.5.dp.toPx()) }
+                }
+                drawCircle(ink, r, Offset(ex, centerY))
+                drawCircle(eventualCenter, r * EVENTUAL_CENTER_SHARE, Offset(ex, centerY))
+            }
+            // The guard: a block in the colours of the lines it is made of, top to bottom; a red edge when below low
+            val gx = x(bar.guardFraction)
+            val gw = 10.dp.toPx()
+            val gh = 16.dp.toPx()
+            val part = gh / guardColors.size
+            guardColors.forEachIndexed { i, c -> drawRect(c, Offset(gx - gw / 2, centerY - gh / 2 + i * part), Size(gw, part)) }
+            drawRoundRect(
+                if (bar.allowed) surface else lowColor,
+                Offset(gx - gw / 2, centerY - gh / 2),
+                Size(gw, gh),
+                CornerRadius(2.dp.toPx()),
+                style = Stroke(if (bar.allowed) 1.dp.toPx() else 2.dp.toPx())
+            )
+            val gap = 3 * r
+            val sep = measure(separator, quiet)
+            val aboveBoxes = placeLabels(
+                aboveLayouts.map { (f, layout) -> GuardLabel(x(f), centerY - r, layout, GuardTarget.GUARD) },
+                up = true, lineY = centerY, gap = gap, lineHeight = lineHeight, separator = sep, leader = quiet, thin = thin
+            )
+            val belowBoxes = placeLabels(
+                belowLayouts.map { (f, layout, target) -> GuardLabel(x(f), centerY + 3 * r, layout, target) },
+                up = false, lineY = centerY, gap = gap, lineHeight = lineHeight, separator = sep, leader = quiet, thin = thin
+            )
+            hits.boxes += aboveBoxes + belowBoxes
+            val labels = belowBoxes.map { it.first }
+            /** A lane from [from] to [to] at [y], joined to both by thin lines that stop at a label. */
+            fun lane(from: Float, fromColor: Color, fromY: Float, to: Float, toColor: Color, toY: Float, y: Float, ok: Boolean) {
+                gappedLine(fromColor, from, fromY, y, labels, thin)
+                gappedLine(toColor, to, toY, y, labels, thin)
+                if (ok) {
+                    val h = LANE_HEIGHT.toPx()
+                    drawRoundRect(minColor.copy(alpha = LANE_ALPHA), Offset(minOf(from, to), y - h / 2), Size(abs(to - from), h), CornerRadius(h / 2))
+                } else {
+                    // Not passed: the problem is strong, with a solid red edge
+                    val h = (LANE_HEIGHT + LANE_BAD_EXTRA).toPx()
+                    val topLeft = Offset(minOf(from, to), y - h / 2)
+                    drawRoundRect(lowColor.copy(alpha = LANE_BAD_ALPHA), topLeft, Size(abs(to - from), h), CornerRadius(h / 2))
+                    drawRoundRect(lowColor, topLeft, Size(abs(to - from), h), CornerRadius(h / 2), style = Stroke(thin))
                 }
             }
-    ) {
-        hits.boxes.clear()
-        val pad = CHART_DOT_RADIUS.toPx() * 2
-        val left = pad
-        val width = size.width - 2 * pad
-        fun x(f: Float) = left + width * f.coerceIn(0f, 1f)
-        val lineHeight = measurer.measure("0", labelStyle).size.height.toFloat()
-        val r = CHART_DOT_RADIUS.toPx() * 0.8f
-        val centerY = 3 * r + 2 * lineHeight
-        val thin = 1.dp.toPx()
-        val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))
-        // Below the low limit
-        drawRect(lowColor.copy(alpha = LOW_SHADE_ALPHA), Offset(left, centerY - 4.dp.toPx()), Size(x(bar.lowFraction) - left, 8.dp.toPx()))
-        drawLine(track, Offset(left, centerY), Offset(left + width, centerY), 2.dp.toPx())
-        drawLine(lowColor, Offset(x(bar.lowFraction), centerY - 3 * r), Offset(x(bar.lowFraction), centerY + 3 * r), 2.dp.toPx(), pathEffect = dash)
-        bar.minBgFraction?.let { drawLine(minColor, Offset(x(it), centerY - 3 * r), Offset(x(it), centerY + 3 * r), 2.dp.toPx(), pathEffect = dash) }
-        fun measure(text: String, color: Color, bold: Boolean = false, underline: Boolean = false) =
-            measurer.measure(text, labelStyle.copy(color = color, fontWeight = if (bold) FontWeight.Bold else null, textDecoration = if (underline) TextDecoration.Underline else null))
-        above.forEach { (mark, color, _) ->
-            val at = Offset(x(mark.position), centerY)
-            if (mark.partOfGuard) drawCircle(color, r, at)
-            else {
-                drawCircle(surface, r, at)
-                drawCircle(color, r, at, style = Stroke(1.5.dp.toPx(), pathEffect = dash))
-            }
-        }
-        // Eventual BG: a dot in the colour of the line that set it, after a break mark when it is far off the line
-        val ex = bar.eventualFraction?.let { x(it) }
-        if (ex != null) {
-            if (bar.eventualOff) {
-                val bx = ex - 3 * r
-                listOf(-r, 0f).forEach { o -> drawLine(quiet, Offset(bx + o - r / 2, centerY + r), Offset(bx + o + r / 2, centerY - r), 1.5.dp.toPx()) }
-            }
-            drawCircle(eventualColor, r, Offset(ex, centerY))
-        }
-        // The guard: a block in the colours of the lines it is made of, top to bottom; a red edge when below low
-        val gx = x(bar.guardFraction)
-        val gw = 10.dp.toPx()
-        val gh = 16.dp.toPx()
-        val part = gh / guardColors.size
-        guardColors.forEachIndexed { i, c -> drawRect(c, Offset(gx - gw / 2, centerY - gh / 2 + i * part), Size(gw, part)) }
-        drawRoundRect(
-            if (bar.allowed) surface else lowColor,
-            Offset(gx - gw / 2, centerY - gh / 2),
-            Size(gw, gh),
-            CornerRadius(2.dp.toPx()),
-            style = Stroke(if (bar.allowed) 1.dp.toPx() else 2.dp.toPx())
-        )
-        val gap = 3 * r
-        val aboveBoxes = placeLabels(
-            above.map { (mark, color, text) -> GuardLabel(x(mark.position), centerY - r, measure(text, color), GuardTarget.GUARD) } +
-                listOfNotNull(ex?.let { GuardLabel(it, centerY - r, measure(eventualText, eventualColor, bold = true), GuardTarget.GUARD) }),
-            up = true, lineY = centerY, gap = gap, lineHeight = lineHeight, separator = measure(separator, quiet), leader = quiet, thin = thin
-        )
-        val belowBoxes = placeLabels(
-            listOfNotNull(
-                GuardLabel(x(bar.lowFraction), centerY + 3 * r, measure(bar.low, lowColor, underline = true), GuardTarget.LOW),
-                bar.minBgFraction?.let { GuardLabel(x(it), centerY + 3 * r, measure(bar.minBg, minColor, underline = true), GuardTarget.MIN_BG) },
-                GuardLabel(gx, centerY + gh / 2, measure(guardText, if (bar.allowed) ink else lowColor, bold = true, underline = true), GuardTarget.GUARD)
-            ),
-            up = false, lineY = centerY, gap = gap, lineHeight = lineHeight, separator = measure(separator, quiet), leader = quiet, thin = thin
-        )
-        hits.boxes += aboveBoxes + belowBoxes
-        // The lane from min BG to eventual BG, under the labels, joined to both by thin lines that stop at a label
-        val mx = bar.minBgFraction?.let { x(it) }
-        if (mx != null && ex != null) {
-            val laneY = centerY + gap + 2 * lineHeight + LANE_GAP.toPx()
-            val labels = belowBoxes.map { it.first }
-            gappedLine(minColor, mx, centerY + gap, laneY, labels, thin)
-            gappedLine(eventualColor, ex, centerY + r, laneY, labels, thin)
-            if (bar.eventualOk) {
-                val h = LANE_HEIGHT.toPx()
-                drawRoundRect(minColor.copy(alpha = LANE_ALPHA), Offset(minOf(mx, ex), laneY - h / 2), Size(abs(ex - mx), h), CornerRadius(h / 2))
-            } else {
-                // Eventual below min BG: the problem is strong, with a solid red edge
-                val h = (LANE_HEIGHT + LANE_BAD_EXTRA).toPx()
-                val topLeft = Offset(minOf(mx, ex), laneY - h / 2)
-                drawRoundRect(lowColor.copy(alpha = LANE_BAD_ALPHA), topLeft, Size(abs(ex - mx), h), CornerRadius(h / 2))
-                drawRoundRect(lowColor, topLeft, Size(abs(ex - mx), h), CornerRadius(h / 2), style = Stroke(thin))
-            }
+            // Row 1: the low limit to the guard; row 2: min BG to eventual BG (its lines pass row 1)
+            lane(x(bar.lowFraction), lowColor, centerY + gap, gx, ink, centerY + gh / 2, geometry.guardLaneY, bar.allowed)
+            val mx = bar.minBgFraction?.let { x(it) }
+            if (mx != null && ex != null) lane(mx, minColor, centerY + gap, ex, ink, centerY + r, geometry.eventualLaneY, bar.eventualOk)
         }
     }
+}
+
+/** Where the parts of the guard line are, in px: worked out before drawing so the canvas is only as high as it needs. */
+private data class GuardGeometry(
+    val pad: Float,
+    val lineHeight: Float,
+    val r: Float,
+    val centerY: Float,
+    val guardLaneY: Float,
+    val eventualLaneY: Float,
+    val height: Float
+)
+
+/** True when labels of these widths, centred at their x (clamped to the canvas), fit side by side in one row. */
+private fun fitsOneRow(labels: List<Pair<Float, Float>>, total: Float, space: Float): Boolean {
+    var end = Float.NEGATIVE_INFINITY
+    labels.sortedBy { it.first }.forEach { (x, w) ->
+        val tx = (x - w / 2).coerceIn(0f, (total - w).coerceAtLeast(0f))
+        if (tx < end) return false
+        end = tx + w + space
+    }
+    return true
 }
 
 /**
@@ -535,7 +577,7 @@ private fun DeltaRows(delta: DeltaCheck) {
     }
 }
 
-/** One delta as a bar from the zero line, striped below 0, red when it switched something off. */
+/** One delta as a bar from the zero line, striped below 0, red when it switched something off. A tap on the limit label opens [onClick]. */
 @Composable
 private fun DeltaRowView(row: DeltaRow, name: String, limitLabel: String, color: Color, onClick: () -> Unit, onClickLabel: String) {
     val fill = if (row.bad) MaterialTheme.colorScheme.error else color
@@ -547,8 +589,7 @@ private fun DeltaRowView(row: DeltaRow, name: String, limitLabel: String, color:
                 if (row.valueFraction >= row.zero) TrackSegment(row.zero, row.valueFraction, fill, broken = row.broken)
                 else TrackSegment(row.valueFraction, row.zero, fill, style = SegmentStyle.NEGATIVE)
             ),
-            onLabelClick = onClick,
-            onLabelClickLabel = onClickLabel,
+            // Only the limit label opens the popup: the name is plain
             emphasis = color
         )
     }
@@ -556,6 +597,9 @@ private fun DeltaRowView(row: DeltaRow, name: String, limitLabel: String, color:
 
 /** Alpha of the shade below the low limit. */
 private const val LOW_SHADE_ALPHA = 0.2f
+
+/** The coloured centre of the eventual BG dot, as a share of the dot. */
+private const val EVENTUAL_CENTER_SHARE = 0.5f
 
 /** `maxDelta > 0.20 × bg` switches SMB off. */
 private const val MAX_DELTA_PERCENT = 20

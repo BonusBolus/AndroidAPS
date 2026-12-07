@@ -34,7 +34,7 @@ class ChipDetailsDialogsTest {
     @Test
     fun `autosens dialog shows the bars and the sum`() {
         compose.setAapsContent(AapsScreenFixture()) { AutosensDetailsDialog(ChipDetailsSamples.autosens, onDismiss = {}) }
-        assertShown("Autosens 100%", "Median 8 h", "1.05")
+        assertShown("Autosens 1.00", "Median 8 h", "1.05")
         // How the ratio comes from the TDD is shown in the dialog itself
         assertShown("Autosens in algorithm 1.15", "38.2 U", "25.6 U", "268 g", "180 g", "×1.49", "1.29", "1.15", "Carbs × 60%")
         compose.onNodeWithContentDescription("Autosens range from 0.70 to 1.20. Ratio in the algorithm: 1.15").assertExists()
@@ -92,9 +92,9 @@ class ChipDetailsDialogsTest {
     @Test
     fun `temp basal dialog shows two steps on the high temp path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp, onDismiss = {}) }
-        assertShown("max 2.0 U/h", "Pred ↓", "0.86", "Basal 0.89", "2 × needed 1.72", "Not given", "Without SMB", "With SMB")
-        // The sum of the rate opens on a tap on "Rate"
-        compose.onNodeWithText("Rate").performScrollTo().performClick()
+        assertShown("max 2.0 U/h", "Pred ↓", "0.86", "Basal 0.89", "Asked: 2.61 U/h", "Without SMB", "With SMB")
+        // The sum of the rate opens on a tap on the asked rate
+        compose.onNodeWithText("Asked: 2.61 U/h").performScrollTo().performClick()
         assertShown("2.61", "Max")
         compose.onAllNodesWithText("OK").onLast().performClick()
         compose.onAllNodesWithText("Min IOB").assertCountEquals(0)

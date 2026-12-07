@@ -747,7 +747,7 @@ internal class ChipDetailsBuildersTest {
         val hour = hours.single()
         assertThat(hour.bar.text).isEqualTo("29 g/h")
         // Two 5-min values: a part hour with its start and its minutes (the test clock always says 14:05)
-        assertThat(hour.label).isEqualTo("14:05 (10 min)")
+        assertThat(hour.label).isEqualTo("14:05 (10m)")
         // average (1.6 + 3.2) ÷ 2 × 12 = 28.8 g/h; min part 1.6 g each 5 min = 19.2 g/h
         assertThat(hour.minFraction!!).isWithin(1e-4f).of(19.2f / 28.8f)
     }
@@ -1011,19 +1011,57 @@ internal class ChipDetailsBuildersTest {
         assertThat(s.state!!.reason).contains("0.05")
     }
 
+    /** Each step of a target line goes right (flat) or straight up or down (a change): never a slope, never back in time. */
+    private fun assertSteps(line: List<ChartPoint>) {
+        line.zipWithNext().forEach { (a, b) ->
+            assertThat(b.x).isAtLeast(a.x)
+            assertThat(a.x == b.x || a.y == b.y).isTrue()
+        }
+    }
+
     @Test
-    fun `target line is one line across a gap and a temp target is one dot`() {
+    fun `target lines stay one line with steps in every case`() {
         val hour = 3_600_000L
+        val min = 60_000L
         fun result(t: Long, target: Double) = mock<APSResult>().also {
             whenever(it.date).thenReturn(t)
             whenever(it.targetBG).thenReturn(target)
         }
-        val results = listOf(result(hour, 100.0), result(3 * hour, 100.0), result(5 * hour, 140.0), result(5 * hour + 300_000, 140.0), result(7 * hour, 100.0))
-        val tt = TT(timestamp = 5 * hour - 60_000, reason = TT.Reason.ACTIVITY, highTarget = 140.0, lowTarget = 140.0, duration = hour)
-        val h = target(GlucoseUnit.MGDL).history(results, 24 * hour, listOf(tt))!!
-        assertThat(h.algorithm).hasSize(1)
-        assertThat(h.tempTargets).hasSize(1)
-        assertThat(h.tempTargets.single().reason).isEqualTo(TT.Reason.ACTIVITY)
+        val b = target(GlucoseUnit.MGDL)
+        val now = 24 * hour
+        val cases = listOf(
+            // A gap of 2 h without loop runs
+            listOf(result(hour, 100.0), result(3 * hour, 100.0), result(3 * hour + 5 * min, 100.0)) to emptyList(),
+            // A temp target in the middle, with a gap inside it
+            listOf(result(hour, 100.0), result(5 * hour, 140.0), result(5 * hour + 5 * min, 140.0), result(5 * hour + 40 * min, 140.0), result(7 * hour, 100.0)) to
+                listOf(TT(timestamp = 5 * hour - min, reason = TT.Reason.ACTIVITY, highTarget = 140.0, lowTarget = 140.0, duration = hour)),
+            // A temp target that started before the window and one that runs now
+            listOf(result(0L, 80.0), result(30 * min, 80.0), result(2 * hour, 100.0), result(23 * hour, 72.0), result(now - 5 * min, 72.0)) to
+                listOf(
+                    TT(timestamp = -hour, reason = TT.Reason.EATING_SOON, highTarget = 80.0, lowTarget = 80.0, duration = 2 * hour),
+                    TT(timestamp = 23 * hour - min, reason = TT.Reason.HYPOGLYCEMIA, highTarget = 72.0, lowTarget = 72.0, duration = 2 * hour)
+                ),
+            // Two temp targets right after each other, and the autosens target moving every run
+            listOf(result(hour, 100.0), result(hour + 5 * min, 98.0), result(hour + 10 * min, 96.0), result(4 * hour, 120.0), result(5 * hour, 130.0), result(6 * hour, 97.0)) to
+                listOf(
+                    TT(timestamp = 4 * hour - min, reason = TT.Reason.ACTIVITY, highTarget = 120.0, lowTarget = 120.0, duration = hour),
+                    TT(timestamp = 5 * hour - min, reason = TT.Reason.CUSTOM, highTarget = 130.0, lowTarget = 130.0, duration = hour)
+                )
+        )
+        cases.forEach { (results, tempTargets) ->
+            val h = b.history(results, now, tempTargets)!!
+            assertThat(h.algorithm).hasSize(1)
+            assertSteps(h.algorithm.single())
+            // One line per temp target, on top of the algorithm line
+            assertThat(h.tempTargets.map { it.reason }).containsExactlyElementsIn(tempTargets.map { it.reason })
+            h.tempTargets.forEach { part ->
+                assertSteps(part.points)
+                part.points.forEach { p -> assertThat(h.algorithm.single().any { it.y == p.y }).isTrue() }
+            }
+        }
+        // Only a temp target that runs now gives the dot of now
+        assertThat(b.history(cases[2].first, now, cases[2].second)!!.currentReason).isEqualTo(TT.Reason.HYPOGLYCEMIA)
+        assertThat(b.history(cases[1].first, now, cases[1].second)!!.currentReason).isNull()
     }
 
     @Test

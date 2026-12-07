@@ -19,6 +19,7 @@ import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import app.aaps.ui.compose.overview.chips.dialogs.AutosensDetailsBuilder
 import app.aaps.ui.compose.overview.chips.dialogs.AutosensDetailsUiState
@@ -38,6 +39,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.shareIn
@@ -152,9 +154,16 @@ class ChipsViewModel(
     /** The open chip detail dialog, null when none is open. */
     val details: StateFlow<ChipDetails?> = _details.asStateFlow()
 
+    private var detailsJob: Job? = null
+
     private fun showDetails(build: suspend () -> ChipDetails) {
-        // Off the main thread: the autosens and COB builders take the autosens data lock, which the calculation also holds
-        viewModelScope.launch { _details.value = withContext(Dispatchers.Default) { build() } }
+        detailsJob?.cancel()
+        // Built again after each loop run while the dialog is open (the predictions are published right after it),
+        // so an open dialog never shows an old run. Off the main thread: the autosens and COB builders take the
+        // autosens data lock, which the calculation also holds.
+        detailsJob = viewModelScope.launch {
+            cache.predictionsFlow.collectLatest { _details.value = withContext(Dispatchers.Default) { build() } }
+        }
     }
 
     fun showAutosensDetails() = showDetails { ChipDetails.Autosens(autosensDetailsBuilder.build()) }
@@ -165,6 +174,7 @@ class ChipsViewModel(
     fun showCobDetails() = showDetails { ChipDetails.Cob(cobDetailsBuilder.build()) }
 
     fun dismissDetails() {
+        detailsJob?.cancel()
         _details.value = null
     }
 
@@ -173,11 +183,16 @@ class ChipsViewModel(
     /** The SMB details shown in the SMB dialog, under its status text. */
     val smbDetails: StateFlow<SmbDetailsUiState?> = _smbDetails.asStateFlow()
 
+    private var smbDetailsJob: Job? = null
+
     fun loadSmbDetails() {
-        viewModelScope.launch { _smbDetails.value = smbDetailsBuilder.build() }
+        smbDetailsJob?.cancel()
+        // Built again after each loop run while the SMB dialog is open, as the chip dialogs
+        smbDetailsJob = viewModelScope.launch { cache.predictionsFlow.collectLatest { _smbDetails.value = smbDetailsBuilder.build() } }
     }
 
     fun clearSmbDetails() {
+        smbDetailsJob?.cancel()
         _smbDetails.value = null
     }
 }

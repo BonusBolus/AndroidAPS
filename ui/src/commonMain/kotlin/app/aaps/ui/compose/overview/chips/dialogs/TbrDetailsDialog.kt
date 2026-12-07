@@ -9,6 +9,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import app.aaps.core.interfaces.InterfacesStrings
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.clickable
@@ -61,7 +63,6 @@ import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.overview.graphs.SECOND_TIER_ALPHA
-import kotlin.math.abs
 
 /** Shade of the temp basal colour for the algorithm basal bar. */
 private const val ALGORITHM_ALPHA = 0.7f
@@ -352,11 +353,8 @@ data class TbrRate(
     val cappedAt: String? = null,
     /** True when rounding makes the shown numbers not give [rate] exactly: "≈". */
     val approx: Boolean = false,
-    /** 2 × insulinReq in U/h, e.g. "1.72". */
-    val twiceNeeded: String = "",
-    /** The basal and the rate (before max basal) on the scale of the rate bars, 0..1. */
-    val basalFraction: Float = 0f,
-    val rateFraction: Float = 0f
+    /** The rate as asked and as given (after max basal), as rate charts. Null when the basal is not known. */
+    val bars: TbrRateBars? = null
 )
 
 /** SMB path: `avg( naive , IOB ↓ ) < target → low temp`. Plain numbers; fractions 0..1 of one BG line. */
@@ -387,30 +385,37 @@ data class TbrSmbLowTemp(
     /** Why there is no low temp although the average is below target. Empty otherwise. */
     val note: String = "",
     /** The hold back as asked and as the pump got it. Null when a value is not stored. */
-    val bars: TbrHoldBars? = null,
+    val bars: TbrRateBars? = null,
     /** The sums of the hold back. Null when no low temp was set or a value is not stored. */
     val hold: TbrHoldBack? = null
 )
 
 /**
- * The SMB hold back as two bars of 0..60 min at the basal rate, so their area is insulin. Filled = basal given,
- * hollow = held back. Texts are insulin with unit and minutes, e.g. "0.70 U · 38 min".
+ * A rate of 0..60 min as asked and as the pump got it: time to the right, rate as height in × basal (1 = 100 %).
+ * For the SMB hold back the asked rate is 0 for the asked minutes; for "Without SMB" it is basal + 2 × needed.
+ * Texts carry their units, e.g. "0.70 U · 38 min" or "2.61 U/h · 30 min".
  */
 @Immutable
-data class TbrHoldBars(
+data class TbrRateBars(
     /** The asked minutes as 0..1 of 60 min; 0 when nothing is asked. */
     val askedFraction: Float,
     val askedMinutes: Int,
     val asked: String,
+    /** The asked rate in × basal: 0 is a stop. */
+    val askedRateFraction: Float = 0f,
     /** The asked minutes are past 60 min, e.g. "96 min →". Null otherwise. */
     val askedOff: String? = null,
     /** True when it was asked but not set (the SMB is under one pump step): the asked bar is grey. */
     val askedDropped: Boolean = false,
-    /** The low temp duration as 0..1 of 60 min; 0 when the pump got no hold back. */
+    /** The temp duration as 0..1 of 60 min; 0 when the pump got no temp. */
     val pumpFraction: Float,
-    /** The low temp rate as 0..1 of the basal: 0 is a zero temp. */
+    /** The temp rate in × basal: 0 is a zero temp, 2 is 200 %. */
     val pumpRateFraction: Float,
-    val pump: String
+    val pump: String,
+    /** Max basal in × basal, drawn as a dashed line. Null when not shown. */
+    val maxRateFraction: Float? = null,
+    /** True when the asked minutes are worth a tick (the hold back); the temp of "Without SMB" has none. */
+    val showTick: Boolean = true
 )
 
 /**
@@ -817,45 +822,26 @@ private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
 }
 
 /**
- * Step 2 as one bar: the basal, then 2 × needed on top, the max basal line and the part above it that is
- * not given as an empty dashed box. A tap on "Rate" shows the sum, a tap on "Basal" where the basal comes from.
+ * The rate without SMB as two rate charts: asked (basal + 2 × needed) and what the pump gets (up to max basal).
+ * A tap on "Asked" shows the sum, a tap on "Basal" where the basal comes from.
  */
 @Composable
 private fun RateSumBar(rate: TbrRate, state: TbrDetailsUiState, used: Boolean, onBasalClick: (() -> Unit)?) {
     val tempBasal = if (used) AapsTheme.elementColors.tempBasal else notUsedColor()
     val limit = limitColor()
-    val max = state.maxBasalFraction
-    val given = if (max != null && rate.cappedAt != null) minOf(rate.rateFraction, max) else rate.rateFraction
     var showSum by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-        BarRow(
-            label = stringResource(UiStrings.chip_details_rate),
-            value = rate.cappedAt ?: rate.rate,
-            segments = buildList {
-                add(TrackSegment(0f, rate.basalFraction, tempBasal.copy(alpha = ALGORITHM_ALPHA)))
-                // 2 × needed as two blocks; a negative needed takes basal off: the rate is not below 0
-                if (given >= rate.basalFraction) add(TrackSegment(rate.basalFraction, given, tempBasal, steps = if (rate.cappedAt == null) 2 else 1))
-                else add(TrackSegment(given, rate.basalFraction, tempBasal, style = SegmentStyle.CUT))
-                if (rate.cappedAt != null && max != null) add(TrackSegment(max, rate.rateFraction, tempBasal, outline = true))
-            },
-            markerFraction = max,
-            markerColor = limit,
-            valueBold = used,
-            // Not used (style B): grey, the value struck through
-            valueStruck = !used,
-            onLabelClick = { showSum = true },
-            onLabelClickLabel = stringResource(UiStrings.chip_details_rate_how)
-        )
+        // As the With SMB route: asked (basal + 2 × needed) and what the pump gets (up to max basal); a tap on asked shows the sum
+        rate.bars?.let { RateBars(it, onAskedClick = { showSum = true }, onAskedClickLabel = stringResource(UiStrings.chip_details_rate_how)) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
             LegendItem(
                 text = stringResource(UiStrings.chip_details_name_value, stringResource(CoreUiStrings.basal), rate.basal),
-                color = tempBasal.copy(alpha = ALGORITHM_ALPHA),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = SwatchStyle.DASHED_LINE,
                 onClick = onBasalClick,
                 onClickLabel = stringResource(UiStrings.chip_details_basal_how)
             )
-            LegendItem(stringResource(UiStrings.chip_details_twice_needed, rate.twiceNeeded), tempBasal)
-            if (rate.cappedAt != null) LegendItem(stringResource(UiStrings.chip_details_not_given_label), tempBasal, SwatchStyle.DASHED_BOX)
-            if (state.maxBasal.isNotEmpty()) LegendItem(stringResource(UiStrings.chip_details_max, state.maxBasal), limit, SwatchStyle.DASHED_LINE)
+            if (state.maxBasal.isNotEmpty() && rate.bars?.maxRateFraction != null) LegendItem(stringResource(UiStrings.chip_details_max, state.maxBasal), limit, SwatchStyle.DASHED_LINE)
         }
     }
     if (showSum) InfoDialog(stringResource(UiStrings.chip_details_rate), onDismiss = { showSum = false }) {
@@ -903,7 +889,7 @@ private fun SmbLowTempBar(low: TbrSmbLowTemp, smbGiven: Boolean) {
                 else                  -> EquationTerm(stringResource(UiStrings.chip_details_state_keep_title), "", result = true)
             }
         }
-        low.bars?.let { HoldBackBars(it) }
+        low.bars?.let { RateBars(it) }
         if (low.note.isNotEmpty()) EquationNote(low.note)
         low.hold?.let { HoldBackSums(it, low) }
         if (smbGiven && low.lowTempSet) EquationNote(stringResource(UiStrings.chip_details_smb_holds_basal))
@@ -911,23 +897,38 @@ private fun SmbLowTempBar(low: TbrSmbLowTemp, smbGiven: Boolean) {
 }
 
 /**
- * The hold back as two bars, always both: asked and what the pump got. Each is 0..60 min at the basal rate:
- * filled = basal given, hollow dashed = held back. A tick at the asked minutes on both bars.
+ * The rate of 0..60 min as two charts, asked and what the pump got: time to the right, the rate as height in % of
+ * the basal (a dashed line at 100 %), so the area is insulin. Filled = basal given, hollow dashed = basal held back
+ * (below 100 %). A tick at the asked minutes, a red line along the bottom of a zero temp, max basal dashed.
+ * [onAskedClick] opens the sum of the asked rate.
  */
 @Composable
-private fun HoldBackBars(bars: TbrHoldBars) {
-    val given = if (bars.askedDropped) notUsedColor() else AapsTheme.elementColors.tempBasal
+private fun RateBars(bars: TbrRateBars, onAskedClick: (() -> Unit)? = null, onAskedClickLabel: String = "") {
+    val askedColor = if (bars.askedDropped) notUsedColor() else AapsTheme.elementColors.tempBasal
     val pumpColor = AapsTheme.elementColors.tempBasal
     val label = MaterialTheme.typography.labelSmall
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val ink = MaterialTheme.colorScheme.onSurface
+    // One height scale for both: 100 % at the top, or room for the highest rate and max basal
+    val highest = maxOf(1f, bars.askedRateFraction, bars.pumpRateFraction, bars.maxRateFraction ?: 0f)
+    val top = if (highest > 1f) highest * RATE_HEADROOM else 1f
+    val tick = bars.askedFraction.takeIf { bars.showTick && bars.askedMinutes > 0 && bars.askedOff == null }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraSmall)) {
         Row(modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(InterfacesStrings.confirmation_line, stringResource(UiStrings.chip_details_asked), bars.asked), style = label, color = if (bars.askedDropped) quiet else MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-            bars.askedOff?.let { Text(it, style = label, color = MaterialTheme.colorScheme.onSurface) }
+            Text(
+                stringResource(InterfacesStrings.confirmation_line, stringResource(UiStrings.chip_details_asked), bars.asked),
+                style = label,
+                color = if (bars.askedDropped) quiet else ink,
+                textDecoration = if (onAskedClick != null) TextDecoration.Underline else null,
+                modifier = Modifier
+                    .weight(1f)
+                    .then(if (onAskedClick != null) Modifier.clickable(onClickLabel = onAskedClickLabel, role = Role.Button, onClick = onAskedClick) else Modifier)
+            )
+            bars.askedOff?.let { Text(it, style = label, color = ink) }
         }
-        HoldBar(heldTo = bars.askedFraction, rate = 0f, color = given, tick = bars.askedFraction.takeIf { bars.askedMinutes > 0 && bars.askedOff == null })
-        Text(stringResource(InterfacesStrings.confirmation_line, stringResource(CoreUiStrings.pump), bars.pump), style = label, color = MaterialTheme.colorScheme.onSurface)
-        HoldBar(heldTo = bars.pumpFraction, rate = bars.pumpRateFraction, color = pumpColor, tick = bars.askedFraction.takeIf { bars.askedMinutes > 0 && bars.askedOff == null }, zeroColor = MaterialTheme.colorScheme.error)
+        RateBar(until = bars.askedFraction, rate = bars.askedRateFraction, top = top, color = askedColor, tick = tick, maxRate = bars.maxRateFraction)
+        Text(stringResource(InterfacesStrings.confirmation_line, stringResource(CoreUiStrings.pump), bars.pump), style = label, color = ink)
+        RateBar(until = bars.pumpFraction, rate = bars.pumpRateFraction, top = top, color = pumpColor, tick = tick, maxRate = bars.maxRateFraction, zeroColor = MaterialTheme.colorScheme.error)
         Row(modifier = Modifier.fillMaxWidth()) {
             Text(HOLD_AXIS_START, style = label, color = quiet)
             Text(stringResource(CoreUiStrings.format_mins, HOLD_AXIS_HALF), style = label, color = quiet, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
@@ -937,47 +938,57 @@ private fun HoldBackBars(bars: TbrHoldBars) {
 }
 
 /**
- * One hold back bar: from 0 to [heldTo] (0..1 of 60 min) the rate is [rate] of the basal, after it full basal.
- * The given part is filled from the bottom, the held back part is hollow with a dashed edge.
+ * One rate chart: from 0 to [until] (0..1 of 60 min) the rate is [rate] × basal, after it the basal. The height is
+ * 0..[top] × basal. The given part is filled from the bottom, the held back part (up to the basal) is hollow.
  */
 @Composable
-private fun HoldBar(heldTo: Float, rate: Float, color: Color, tick: Float?, zeroColor: Color? = null) {
+private fun RateBar(until: Float, rate: Float, top: Float, color: Color, tick: Float?, maxRate: Float?, zeroColor: Color? = null) {
     val track = MaterialTheme.colorScheme.surfaceContainerLow
     val ink = MaterialTheme.colorScheme.onSurface
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val limit = limitColor()
+    val measurer = rememberTextMeasurer()
+    val percent = measurer.measure(stringResource(CoreUiStrings.units_format_percent, FULL_PERCENT), MaterialTheme.typography.labelSmall.copy(color = quiet))
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(HOLD_BAR_HEIGHT)
+            .height(RATE_BAR_HEIGHT)
     ) {
-        val corner = CornerRadius(4.dp.toPx())
-        drawRoundRect(track, Offset.Zero, size, corner)
-        val split = size.width * heldTo.coerceIn(0f, 1f)
         val h = size.height
-        // Full basal after the hold back
-        if (split < size.width) drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(split, 0f), Size(size.width - split, h))
+        fun y(r: Float) = h * (1 - (r / top).coerceIn(0f, 1f))
+        val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))
+        drawRoundRect(track, Offset.Zero, size, CornerRadius(4.dp.toPx()))
+        val split = size.width * until.coerceIn(0f, 1f)
+        val basalY = y(1f)
+        // Full basal after the temp
+        if (split < size.width) drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(split, basalY), Size(size.width - split, h - basalY))
         if (split > 0f) {
-            // The lower rate, filled from the bottom; the part above it is held back
-            if (rate > 0f) drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(0f, h * (1 - rate)), Size(split, h * rate))
+            val rateY = y(rate)
+            // The rate of the temp, filled from the bottom
+            if (rate > 0f) drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(0f, rateY), Size(split, h - rateY))
+            // Below the basal: the held back part is hollow
             val stroke = 1.5.dp.toPx()
-            val heldHeight = h * (1 - rate) - stroke
-            if (heldHeight > 0f)
-                drawRect(
-                    color, Offset(stroke / 2, stroke / 2), Size(split - stroke, heldHeight),
-                    style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx())))
-                )
+            if (rate < 1f && rateY - basalY > stroke)
+                drawRect(color, Offset(stroke / 2, basalY + stroke / 2), Size(split - stroke, rateY - basalY - stroke), style = Stroke(stroke, pathEffect = dash))
             // A zero temp: a red line along the bottom, as in the low glucose suspend bar
             if (zeroColor != null && rate == 0f) {
                 val line = 3.dp.toPx()
                 drawRect(zeroColor, Offset(0f, h - line), Size(split, line))
             }
         }
+        // 100 % = the basal, with its label when there is room above it
+        drawLine(quiet, Offset(0f, basalY), Offset(size.width, basalY), 1.dp.toPx(), pathEffect = dash)
+        if (basalY >= percent.size.height) drawText(percent, topLeft = Offset(size.width - percent.size.width - 2.dp.toPx(), basalY - percent.size.height))
+        maxRate?.let { m -> drawLine(limit, Offset(0f, y(m)), Offset(size.width, y(m)), 1.5.dp.toPx(), pathEffect = dash) }
         tick?.let { drawLine(ink, Offset(size.width * it, 0f), Offset(size.width * it, h), 2.dp.toPx()) }
     }
 }
 
-/** The hold back bars: their height, the strength of the given part and the plain numbers of the time axis. */
-private val HOLD_BAR_HEIGHT = 18.dp
+/** The rate charts: their height, the strength of the given part, room above the highest rate and the time axis. */
+private val RATE_BAR_HEIGHT = 64.dp
 private const val HOLD_FILL_ALPHA = 0.8f
+private const val RATE_HEADROOM = 1.1f
+private const val FULL_PERCENT = 100
 private const val HOLD_AXIS_START = "0"
 private const val HOLD_AXIS_HALF = 30
 private const val HOLD_AXIS_END = 60
@@ -1333,10 +1344,6 @@ private const val STRIP_ALPHA = 0.5f
 private const val FULL_RANGE_HEIGHT = 1.3f
 
 /** Marks in the strip under the floor closer than this (share of the width) are joined into one with a count. */
-/** Marks closer than this (share of the chart width and height) are drawn as one badge. */
-private const val OVERLAP_DX = 0.035f
-private const val OVERLAP_DY = 0.08f
-
 private const val STRIP_JOIN = 0.06f
 
 /** Marks nest instead of moving apart: the diamond is the largest, the dot the smallest, the triangle on top. */
@@ -1393,17 +1400,6 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
         }
         groups.flatMap { g -> g.map { it to g } }.toMap()
     }
-    // Marks above the strip (and naive) too close to tell apart: one badge, a tap lists them all
-    val overlaps = remember(shown) {
-        val points = shown.markers.indices.filter { !shown.markers[it].belowFloor }.map { it to shown.markers[it].point } +
-            listOfNotNull(shown.naive?.takeIf { !it.belowFloor }?.let { TAP_NAIVE to it.point })
-        val groups = mutableListOf<MutableList<Pair<Int, ChartPoint>>>()
-        points.sortedBy { it.second.x }.forEach { p ->
-            val near = groups.firstOrNull { g -> g.any { abs(it.second.x - p.second.x) < OVERLAP_DX && abs(it.second.y - p.second.y) < OVERLAP_DY } }
-            if (near != null) near.add(p) else groups.add(mutableListOf(p))
-        }
-        groups.filter { it.size > 1 }.flatMap { g -> g.map { it.first to g.map { p -> p.first } } }.toMap()
-    }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         HorizontalDivider()
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
@@ -1446,14 +1442,8 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
             marks = buildList {
                 curves.values.firstOrNull { it.isNotEmpty() }?.first()?.let { add(ChartMark(it, start, size = 4.dp)) }
                 // The diamond first: the other marks sit inside it
-                naive?.takeIf { TAP_NAIVE !in overlaps }?.let { add(ChartMark(it.point, start, MarkStyle.DIAMOND, size = NAIVE_SIZE, tapId = TAP_NAIVE)) }
-                // One badge per group of marks too close together, at the middle of the group
-                overlaps.values.distinct().forEach { ids ->
-                    val members = ids.mapNotNull { id -> if (id == TAP_NAIVE) naive?.let { it.point to start } else shown.markers[id].let { it.point to colors.getValue(it.curve) } }
-                    val at = ChartPoint(members.map { it.first.x }.average().toFloat(), members.map { it.first.y }.average().toFloat())
-                    add(ChartMark(at, quiet, MarkStyle.BADGE, tapId = ids.first(), dots = members.map { it.second }))
-                }
-                shown.markers.indices.filter { it !in overlaps }.sortedBy { shown.markers[it].kind.layer() }.forEach { i ->
+                naive?.let { add(ChartMark(it.point, start, MarkStyle.DIAMOND, size = NAIVE_SIZE, tapId = TAP_NAIVE)) }
+                shown.markers.indices.sortedBy { shown.markers[it].kind.layer() }.forEach { i ->
                     val m = shown.markers[i]
                     val group = stripGroups[i]
                     // A joined group of the strip: all at the place of its first mark, the count on the first one
@@ -1473,9 +1463,7 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
             },
             height = if (shown.fullRange) DETAILS_CHART_HEIGHT * FULL_RANGE_HEIGHT else DETAILS_CHART_HEIGHT,
             // One part opens its own popup, more parts are listed together
-            onTapAll = { tapped ->
-                // A badge stands for all marks of its group
-                val ids = tapped.flatMap { overlaps[it] ?: listOf(it) }.distinct()
+            onTapAll = { ids ->
                 val one = ids.singleOrNull()
                 when {
                     one == TAP_TARGET               -> showTarget = true

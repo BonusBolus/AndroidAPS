@@ -166,7 +166,7 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
                 yTicks = curve.yTicks,
                 description = stringResource(UiStrings.a11y_iob_curve, curve.xTicks.lastOrNull()?.label.orEmpty(), state.totalText),
                 zeroY = curve.zeroY,
-                marks = listOfNotNull(curve.points.firstOrNull()?.let { ChartMark(ChartPoint(it.x, it.totalY), totalColor, text = state.total) })
+                marks = listOfNotNull(curve.points.firstOrNull()?.let { ChartMark(ChartPoint(it.x, it.totalY), totalColor) })
             )
             LegendRow {
                 LegendItem(bolusLabel, bolusColor.copy(alpha = AREA_ALPHA))

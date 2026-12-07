@@ -51,6 +51,14 @@ data class RtDetails(
     var naiveEventualBG: Double? = null,
     /** The ISF the naive eventual BG was computed with: [sens], or min(sens, profile sens) without dynamic ISF and IOB ≤ 0. */
     var naiveSens: Double? = null,
+    /** dev of eventual BG = naive + dev, in mg/dL: 6 × ([deviationDelta] − [bgi]). */
+    var deviation: Double? = null,
+    /** The BG change from insulin alone in mg/dL per 5 min: −activity × sens × 5. */
+    var bgi: Double? = null,
+    /** The delta dev was made from in mg/dL per 5 min: min delta, else the short, else the long average delta. */
+    var deviationDelta: Double? = null,
+    /** Which delta [deviationDelta] is: 0 = min delta, 1 = short average delta, 2 = long average delta. */
+    var deviationDeltaFrom: Int? = null,
     /** The ISF of this run: the variable ISF, or the profile ISF ÷ the sensitivity ratio. */
     var sens: Double? = null,
     /** The low BG threshold the guard is compared with. */

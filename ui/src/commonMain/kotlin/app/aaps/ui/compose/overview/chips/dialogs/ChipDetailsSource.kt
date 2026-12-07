@@ -5,6 +5,7 @@ import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.aps.APSResult
+import app.aaps.core.interfaces.aps.CurrentTemp
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.aps.OapsProfile
 import app.aaps.core.interfaces.aps.RT
@@ -65,7 +66,8 @@ class ChipDetailsSource(
                 tempDuration = temp?.duration,
                 tempSet = fresh && temp != null && tbr != null,
                 smbGiven = smb,
-                oapsProfile = lastRun.request?.oapsProfile
+                oapsProfile = lastRun.request?.oapsProfile,
+                currentTemp = lastRun.request?.currentTemp
             )
         }
         if (config.AAPSCLIENT) {
@@ -220,6 +222,7 @@ class ChipDetailsSource(
  * @param tempSet true only when that temp was really set on the pump in this run and the run is not old
  * @param smbGiven the SMB really given in this run in U, null when none
  * @param oapsProfile the algorithm's inputs (master only)
+ * @param currentTemp the temp that ran when the loop ran: rate in U/h, duration = minutes left, 0 for none (master only)
  */
 data class LoopRunInfo(
     val rt: RT,
@@ -228,7 +231,8 @@ data class LoopRunInfo(
     val tempDuration: Int?,
     val tempSet: Boolean,
     val smbGiven: Double?,
-    val oapsProfile: OapsProfile?
+    val oapsProfile: OapsProfile?,
+    val currentTemp: CurrentTemp? = null
 ) {
 
     val cancel: Boolean get() = tempRate == 0.0 && tempDuration == 0

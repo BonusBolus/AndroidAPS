@@ -402,14 +402,27 @@ class DetermineBasalSMB(
         val bgi = round((-iob_data.activity * sens * 5), 2)
         // project deviations for 30 minutes
         var deviation = round(30 / 5 * (minDelta - bgi), "deviation")
+        // Display only: the delta deviation was made from (0 = min delta, 1 = short avg, 2 = long avg)
+        var deviationDeltaFrom = 0
         // don't overreact to a big negative delta: use minAvgDelta if deviation is negative
         if (deviation < 0) {
             deviation = round((30 / 5) * (minAvgDelta - bgi), "deviationAvg")
+            deviationDeltaFrom = 1
             // and if deviation is still negative, use long_avgdelta
             if (deviation < 0) {
                 deviation = round((30 / 5) * (glucose_status.longAvgDelta - bgi), "deviationLongAvg")
+                deviationDeltaFrom = 2
             }
         }
+        // Display only
+        details.deviation = deviation.toDouble()
+        details.bgi = bgi.finiteOrNull()
+        details.deviationDeltaFrom = deviationDeltaFrom
+        details.deviationDelta = when (deviationDeltaFrom) {
+            0    -> minDelta
+            1    -> minAvgDelta
+            else -> glucose_status.longAvgDelta
+        }.finiteOrNull()
 
         // calculate the naive (bolus calculator math) eventual BG based on net IOB and sensitivity
         val naive_eventualBG =

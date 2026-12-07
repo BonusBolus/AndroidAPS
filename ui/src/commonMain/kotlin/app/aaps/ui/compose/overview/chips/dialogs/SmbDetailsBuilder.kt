@@ -48,7 +48,7 @@ class SmbDetailsBuilder(
         val lines = if (run == null) listOf(source.noDataLine()) else emptyList()
         val needed = rt?.let { tbrDetailsBuilder.needed(it) }
         val gave = given != null && given > 0.0
-        val chain = if (rt != null && needed != null) chain(rt, d, run.oapsProfile?.current_basal, run.oapsProfile?.carb_ratio, gave) else null
+        val chain = if (rt != null && needed != null) chain(rt, d, run.oapsProfile?.current_basal, run.oapsProfile?.carb_ratio, gave, run.oapsProfile?.let { it.maxSMBBasalMinutes to it.maxUAMSMBBasalMinutes }) else null
         val iob = rt?.IOB
         val maxIob = d?.maxIob
         val iobRoom = if (iob != null && maxIob != null && maxIob > 0.0) {
@@ -139,7 +139,7 @@ class SmbDetailsBuilder(
      * micro bolus line of `DetermineBasalSMB`. The needed bar is always the full width. Without an SMB part in
      * the run only the needed bar is filled.
      */
-    private fun chain(rt: RT, d: RtDetails?, currentBasal: Double?, carbRatio: Double?, given: Boolean): SmbChain? {
+    private fun chain(rt: RT, d: RtDetails?, currentBasal: Double?, carbRatio: Double?, given: Boolean, settingMinutes: Pair<Int, Int>?): SmbChain? {
         val state = smbState(d)
         // The SMB is made from insulinReq after the max IOB limit
         val needed = (if (state == SmbState.ALLOWED) rt.insulinReq else null) ?: tbrDetailsBuilder.neededUnits(rt) ?: return null
@@ -180,6 +180,9 @@ class SmbDetailsBuilder(
             smb = if (ran && smb != null) df.to2Decimal(smb) else "",
             roundedDown = if (rounded > 0.0) df.to2Decimal(rounded) else "",
             minutes = d?.smbMinutes?.toString().orEmpty(),
+            // Both settings, to show which one was used: the minutes of the run are one of them
+            smbMinutes = settingMinutes?.first?.toString().orEmpty(),
+            uamMinutesSetting = settingMinutes?.second?.toString().orEmpty(),
             // round(current basal × minutes ÷ 60, 1) = maxBolus. The basal is the algorithm's input: master only.
             currentBasal = currentBasal?.let { df.to2Decimal(it) }.orEmpty(),
             uamMinutes = uamFlag == true,
