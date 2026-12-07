@@ -136,7 +136,9 @@ class TargetDetailsBuilder(
             var last: Pair<Long, Double>? = null
             list.forEach { (t, v) ->
                 val before = last
-                if (before != null && v != before.second) points.add(point(t, before.second))
+                // The corner 1 s before the change (less than a pixel, more than Float precision): Vico keeps one point per x, so a corner at the same x is lost and a
+                // long gap (a temp target that was cancelled) is drawn as a diagonal
+                if (before != null && v != before.second) points.add(point(t - STEP_CORNER_MS, before.second))
                 points.add(point(t, v))
                 last = t to v
             }
@@ -164,5 +166,8 @@ class TargetDetailsBuilder(
         const val FIXED_MGDL = 60.0
         const val FLOOR_MGDL = 80.0
         private const val MARGIN_MGDL = 10.0
+
+        /** How long before a change the corner of a step is drawn. */
+        private const val STEP_CORNER_MS = 1_000L
     }
 }

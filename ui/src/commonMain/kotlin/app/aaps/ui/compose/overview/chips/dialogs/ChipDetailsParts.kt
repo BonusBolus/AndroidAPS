@@ -76,7 +76,6 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.aaps.core.ui.CoreUiStrings
@@ -529,9 +528,6 @@ internal fun SectionHeader(
                 hasInfo           -> TextDecoration.Underline
                 else              -> null
             },
-            // One line: a long title is cut, not wrapped, so the header keeps its height
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false).then(if (hasInfo) Modifier.clickable(role = Role.Button, onClick = { onTitleClick?.invoke() ?: run { open = true } }) else Modifier)
         )
         if (valueAfterTitle) Spacer(Modifier.width(AapsSpacing.medium)) else Spacer(Modifier.weight(1f))
@@ -540,7 +536,7 @@ internal fun SectionHeader(
         }
         if (valueAfterTitle) Spacer(Modifier.weight(1f))
         if (unit.isNotEmpty()) {
-            Text(text = unit, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+            Text(text = unit, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (open) InfoDialog(title, onDismiss = { open = false }) { EquationNote(info) }
@@ -1066,7 +1062,9 @@ internal fun RowScope.EquationTerm(
     italic: Boolean = false,
     labelBold: Boolean = false,
     onClick: (() -> Unit)? = null,
-    onClickLabel: String? = null
+    onClickLabel: String? = null,
+    /** A value the sum did not take, e.g. the larger delta of a min(): crossed out. */
+    struck: Boolean = false
 ) {
     val foreground = color ?: MaterialTheme.colorScheme.onSurface
     val underline = if (limit) limitColor() else foreground.copy(alpha = UNDERLINE_ALPHA)
@@ -1084,6 +1082,7 @@ internal fun RowScope.EquationTerm(
             fontWeight = if (result) FontWeight.Bold else FontWeight.Medium,
             fontStyle = if (italic) FontStyle.Italic else null,
             color = foreground,
+            textDecoration = if (struck) TextDecoration.LineThrough else null,
             textAlign = TextAlign.Center,
             maxLines = 1,
             modifier = Modifier.drawBehind {

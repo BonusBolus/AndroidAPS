@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -15,6 +16,7 @@ import app.aaps.core.interfaces.overview.graph.SeriesType
 import app.aaps.ui.compose.overview.graphs.createSeriesLine
 import app.aaps.ui.compose.overview.graphs.rememberSeriesColors
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -102,7 +104,11 @@ data class CobRates(
     val ic: List<ChartPoint>,
     val icTicks: List<ScaleTick>,
     val mci: List<ChartPoint>,
-    val mciTicks: List<ScaleTick>
+    val mciTicks: List<ScaleTick>,
+    /** The units of the axes, e.g. "mmol/L/U", "g/U", "g/h". */
+    val isfUnit: String = "",
+    val icUnit: String = "",
+    val mciUnit: String = ""
 )
 
 /** Meal bars, chart and hours for one choice of meals (active only, or with the absorbed ones). */
@@ -408,6 +414,7 @@ private fun AbsDevInfo(chart: CobChart, minSum: CobMinSum?, cob: Color, quiet: C
                 SectionHeader(stringResource(UiStrings.chip_details_isf_and_ic), quiet)
                 val isfLine = remember(isfColor) { LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(isfColor)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 2.dp)) }
                 val icLine = remember(icColor) { LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(icColor)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 2.dp)) }
+                AxisUnits(rates.isfUnit, isfColor, rates.icUnit.takeIf { rates.ic.size > 1 }.orEmpty(), icColor)
                 DetailsChart(
                     series = if (rates.isf.size > 1) listOf(ChartSeries(rates.isf, isfLine)) else emptyList(),
                     endSeries = if (rates.ic.size > 1) listOf(ChartSeries(rates.ic, icLine)) else emptyList(),
@@ -424,8 +431,9 @@ private fun AbsDevInfo(chart: CobChart, minSum: CobMinSum?, cob: Color, quiet: C
                 }
             }
             if (rates.mci.size > 1) Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-                SectionHeader(stringResource(UiStrings.chip_details_mci_short), mci, unit = stringResource(UiStrings.chip_details_grams_per_hour))
+                SectionHeader(stringResource(UiStrings.chip_details_mci_short), mci)
                 val mciLine = remember(mci) { LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(mci)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 2.dp)) }
+                AxisUnits(rates.mciUnit, mci)
                 DetailsChart(
                     series = listOf(ChartSeries(rates.mci, mciLine)),
                     xTicks = chart.xTicks,
@@ -454,5 +462,14 @@ private fun MinSumRow(sum: CobMinSum, mci: Color) {
             EquationTerm(sum.rate, stringResource(UiStrings.chip_details_grams_per_hour), mci, result = true)
         }
         EquationNote(stringResource(UiStrings.chip_details_mci_sum_note))
+    }
+}
+
+/** The unit of the left axis at the start and of the right axis at the end, above a chart, in the colour of its line. */
+@Composable
+private fun AxisUnits(start: String, startColor: Color, end: String = "", endColor: Color = Color.Unspecified) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(start, style = MaterialTheme.typography.labelSmall, color = startColor, modifier = Modifier.weight(1f))
+        if (end.isNotEmpty()) Text(end, style = MaterialTheme.typography.labelSmall, color = endColor)
     }
 }

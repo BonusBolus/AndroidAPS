@@ -331,7 +331,8 @@ internal object ChipDetailsSamples {
         smbLowTemp = TbrSmbLowTemp(
             naive = "1.6", minIob = "3.2", target = "4.8", rate = "0.00", duration = "30 min",
             average = "2.4", naiveFraction = 0.08f, minIobFraction = 0.46f, averageFraction = 0.27f, targetFraction = 0.83f,
-            bars = TbrRateBars(askedFraction = 23 / 60f, askedMinutes = 23, asked = "0.23 U · 23 min", pumpFraction = 0.5f, pumpRateFraction = 0.23f, pump = "0.23 U · 0.14 U/h for 30 min"),
+            bars = TbrRateBars(askedFraction = 23 / 60f, askedMinutes = 23, asked = "-0.23 U · 23 min", pumpFraction = 0.5f, pumpRateFraction = 0.23f, pump = "-0.23 U · 30 min",
+                askedInfo = "The SMB route asks to hold back 0.23 U: 23 min of the profile basal 0.60 U/h.", pumpInfo = "The pump holds back 0.23 U: 0.14 U/h for 30 min.", hold = true),
             hold = TbrHoldBack(isf = "6.2", insulin = "0.23", basal = "0.60", minutes = "23", lowRate = "0.14")
         ),
         basal = basal(newTemp = 0.0, noSmb = 2.0)

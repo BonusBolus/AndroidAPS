@@ -90,6 +90,8 @@ class TbrDetailsBuilder(
         val noSmbValue = noSmb?.rate
         val top = listOfNotNull(basal, algorithmBasal, rate, requested, maxSafe, noSmbValue).maxOrNull()?.coerceAtLeast(0.1)?.times(BAR_HEADROOM) ?: 1.0
         fun bar(r: Double, approx: Boolean = false) = BarValue(approxText(df.to2Decimal(r), approx), fraction(r, 0.0, top))
+        // A route bar with the minutes of its temp, e.g. "0.00 · 30m"
+        fun withMinutes(b: BarValue, minutes: Int?) = if (minutes == null || minutes <= 0) b else b.copy(text = rh.gs(UiStrings.chip_details_rate_minutes, b.text, minutes))
         // A client knows the master's result, but not its inputs: the basal here is the client's own profile basal
         val basalApprox = source.isClient
         val capped = requested != null && maxSafe != null && requested > maxSafe
@@ -203,12 +205,13 @@ class TbrDetailsBuilder(
             smbLine = smbBox.title,
             smbTone = smbBox.tone,
             noSmb = TbrOption(
-                bar = noSmbValue?.let { bar(it, noSmb.approx) },
+                // Without an SMB part it is the temp that was set; else the high temp it would have set (30 min)
+                bar = noSmbValue?.let { withMinutes(bar(it, noSmb.approx), if (smbActive) HIGH_TEMP_MINUTES else duration) },
                 active = !smbActive,
                 info = noSmbInfo(rt, smbActive)
             ),
             withSmb = TbrOption(
-                bar = if (smbActive) rate?.let { bar(it) } else null,
+                bar = if (smbActive) rate?.let { withMinutes(bar(it), duration) } else null,
                 active = smbActive,
                 info = if (smbActive) listOfNotNull(
                     smbGiven?.let { rh.gs(UiStrings.chip_details_with_smb_line, source.insulinUnits(it)) },
@@ -375,6 +378,7 @@ class TbrDetailsBuilder(
                 approx = true,
                 lowPath = true,
                 deltaFactor = factor?.let { df.to2Decimal(it) },
+                deltaFactorSum = factor?.let { deltaFactorSum(rt, d, it) },
                 lowestIsEventual = true
             )
         }
@@ -391,6 +395,7 @@ class TbrDetailsBuilder(
                 approx = df.to2Decimal(shown) != df.to2Decimal(req),
                 lowPath = true,
                 deltaFactor = factor?.let { df.to2Decimal(it) },
+                deltaFactorSum = factor?.let { deltaFactorSum(rt, d, it) },
                 lowestIsEventual = true
             )
         }
@@ -608,7 +613,57 @@ class TbrDetailsBuilder(
             minDelta = delta?.let { source.deviation(it) }.orEmpty(),
             bgi = bgi?.let { source.deviation(it) }.orEmpty(),
             deltaFrom = if (stored != null) d.deviationDeltaFrom ?: 0 else 0,
-            exact = stored != null
+            exact = stored != null,
+            deltas = if (stored == null) null else when (d.deviationDeltaFrom) {
+                0    -> minDeltaPick(d)
+                1    -> deltaPick(d.shortAvgDelta, DeltaKind.SHORT_AVG, d.longAvgDelta, DeltaKind.LONG_AVG)
+                else -> null
+            }
+        )
+    }
+
+    /** `min( Δ last , Δ short avg ) = Δ min`, as `DetermineBasalSMB` makes min delta. Null when not stored. */
+    private fun minDeltaPick(d: RtDetails): DeltaPick? = deltaPick(d.delta, DeltaKind.LAST, d.shortAvgDelta, DeltaKind.SHORT_AVG)
+
+    private fun deltaPick(first: Double?, firstKind: DeltaKind, second: Double?, secondKind: DeltaKind): DeltaPick? {
+        if (first == null || second == null) return null
+        return DeltaPick(
+            first = source.deviation(first),
+            firstKind = firstKind,
+            second = source.deviation(second),
+            secondKind = secondKind,
+            result = source.deviation(min(first, second)),
+            firstUsed = first <= second
+        )
+    }
+
+    /**
+     * How the delta factor is made: `BGI + ( target − ( naive + dev ) ) ÷ 24 = expected Δ`, `min( Δ last , Δ short avg )
+     * = Δ min`, `Δ min ÷ expected Δ = factor`. The first two rows only when their values are stored. Null without
+     * min delta or expected delta.
+     */
+    private fun deltaFactorSum(rt: RT, d: RtDetails, factor: Double): DeltaFactorSum? {
+        val minDelta = d.minDelta ?: return null
+        val expected = d.expectedDelta?.takeIf { it != 0.0 } ?: return null
+        val bgi = d.bgi
+        val target = rt.targetBG
+        // calculate_expected_delta gets eventual BG before the COB and UAM lines: naive + dev
+        val eventual = d.naiveEventualBG?.let { naive -> d.deviation?.let { naive + it } }
+        val decimals = if (source.isMmol) 2 else 1
+        val expectedShown = if (bgi != null && target != null && eventual != null)
+            round(source.deviationRounded(bgi) + (source.bgRounded(target) - source.bgRounded(eventual)) / EXPECTED_STEPS, decimals) else null
+        val factorShown = source.deviationRounded(minDelta) / source.deviationRounded(expected)
+        val df = source.decimalFormatter
+        return DeltaFactorSum(
+            bgi = bgi?.let { source.deviation(it) },
+            target = target?.let { source.bg(it) },
+            eventual = eventual?.let { source.bg(it) },
+            expected = source.deviation(expected),
+            expectedApprox = expectedShown != null && expectedShown != source.deviationRounded(expected),
+            deltas = minDeltaPick(d),
+            minDelta = source.deviation(minDelta),
+            factor = df.to2Decimal(factor),
+            approx = df.to2Decimal(factorShown) != df.to2Decimal(factor)
         )
     }
 
@@ -733,6 +788,7 @@ class TbrDetailsBuilder(
         val given = maxSafe?.let { min(asked, it) } ?: asked
         val minutes = rh.gs(CoreUiStrings.format_mins, HIGH_TEMP_MINUTES)
         fun text(rate: Double) = rh.gs(UiStrings.chip_details_hold_value, rh.gs(CoreUiStrings.pump_base_basal_rate, rate), minutes)
+        val capped = maxSafe != null && asked > maxSafe
         val until = HIGH_TEMP_MINUTES / HOLD_BAR_MINUTES.toFloat()
         return TbrRateBars(
             askedFraction = until,
@@ -743,7 +799,13 @@ class TbrDetailsBuilder(
             pumpRateFraction = (given / basal).toFloat(),
             pump = text(given),
             maxRateFraction = maxSafe?.let { (it / basal).toFloat() },
-            showTick = false
+            showTick = false,
+            askedInfo = rh.gs(UiStrings.chip_details_asked_rate_info, rh.gs(CoreUiStrings.pump_base_basal_rate, asked), minutes),
+            pumpInfo = rh.gs(
+                if (capped) UiStrings.chip_details_pump_rate_capped_info else UiStrings.chip_details_pump_rate_info,
+                rh.gs(CoreUiStrings.pump_base_basal_rate, given),
+                minutes
+            )
         )
     }
 
@@ -760,19 +822,35 @@ class TbrDetailsBuilder(
         val pumpMinutes = if (lowTempSet) duration ?: 0 else 0
         val pumpRate = if (pumpMinutes > 0) rate ?: basal else basal
         val pumpInsulin = (basal - pumpRate).coerceAtLeast(0.0) * pumpMinutes / 60
+        fun minutes(m: Int) = rh.gs(CoreUiStrings.format_mins, m)
+        // Held back is shown below 0: insulin that does not go in
+        fun held(u: Double) = rh.gs(UiStrings.chip_details_hold_value, source.insulinUnits(-u), minutes(max(askedMinutes, 0)))
+        val difference = askedInsulin - pumpInsulin
+        val pumpInfo = when {
+            pumpMinutes <= 0 -> rh.gs(UiStrings.chip_details_pump_hold_none)
+            // 30 min or more is a zero temp of 30 or 60 min: the pump holds back more or less than asked
+            askedMinutes >= HIGH_TEMP_MINUTES && pumpMinutes != askedMinutes -> rh.gs(
+                if (difference >= 0) UiStrings.chip_details_pump_hold_steps_less else UiStrings.chip_details_pump_hold_steps_more,
+                source.insulinUnits(pumpInsulin), rh.gs(CoreUiStrings.pump_base_basal_rate, pumpRate), minutes(pumpMinutes),
+                minutes(askedMinutes), source.insulinUnits(abs(difference))
+            )
+            else -> rh.gs(UiStrings.chip_details_pump_hold_info, source.insulinUnits(pumpInsulin), rh.gs(CoreUiStrings.pump_base_basal_rate, pumpRate), minutes(pumpMinutes))
+        }
         return TbrRateBars(
             askedFraction = askedMinutes.coerceAtMost(HOLD_BAR_MINUTES) / HOLD_BAR_MINUTES.toFloat(),
             askedMinutes = askedMinutes,
-            asked = if (askedMinutes > 0) rh.gs(UiStrings.chip_details_hold_value, source.insulinUnits(askedInsulin), rh.gs(CoreUiStrings.format_mins, askedMinutes))
-            else source.insulinUnits(0.0),
+            asked = if (askedMinutes > 0) held(askedInsulin) else source.insulinUnits(0.0),
             askedOff = if (askedMinutes > HOLD_BAR_MINUTES) rh.gs(UiStrings.chip_details_more_arrow, rh.gs(CoreUiStrings.format_mins, askedMinutes)) else null,
             // Asked but not set: the SMB is under one pump step, so no hold back
             askedDropped = askedMinutes > 0 && !lowTempSet,
             pumpFraction = pumpMinutes.coerceAtMost(HOLD_BAR_MINUTES) / HOLD_BAR_MINUTES.toFloat(),
             pumpRateFraction = (pumpRate / basal).coerceIn(0.0, 1.0).toFloat(),
-            pump = if (pumpMinutes > 0)
-                rh.gs(UiStrings.chip_details_hold_pump, source.insulinUnits(pumpInsulin), rh.gs(CoreUiStrings.pump_base_basal_rate, pumpRate), rh.gs(CoreUiStrings.format_mins, pumpMinutes))
-            else source.insulinUnits(0.0)
+            pump = if (pumpMinutes > 0) rh.gs(UiStrings.chip_details_hold_value, source.insulinUnits(-pumpInsulin), minutes(pumpMinutes)) else source.insulinUnits(0.0),
+            askedInfo = if (askedMinutes > 0)
+                rh.gs(UiStrings.chip_details_asked_hold_info, source.insulinUnits(askedInsulin), minutes(askedMinutes), source.rateUnits(profileBasal ?: basal))
+            else rh.gs(UiStrings.chip_details_asked_hold_none),
+            pumpInfo = pumpInfo,
+            hold = true
         )
     }
 
@@ -1078,6 +1156,9 @@ class TbrDetailsBuilder(
 
         /** The SMB low temp is at most 60 min: the length of the hold back bars. */
         private const val HOLD_BAR_MINUTES = 60
+
+        /** calculate_expected_delta: the 2 h to reach the target, in 5-min steps. */
+        private const val EXPECTED_STEPS = 24.0
 
         /** The high temp of the rate sum runs 30 min. */
         private const val HIGH_TEMP_MINUTES = 30

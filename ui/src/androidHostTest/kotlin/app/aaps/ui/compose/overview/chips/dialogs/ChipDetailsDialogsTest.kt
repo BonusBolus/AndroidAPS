@@ -92,11 +92,8 @@ class ChipDetailsDialogsTest {
     @Test
     fun `temp basal dialog shows two steps on the high temp path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp, onDismiss = {}) }
-        assertShown("max 2.0 U/h", "Pred ↓", "0.86", "Basal 0.89", "Asked: 2.61 U/h", "Without SMB", "With SMB")
-        // The sum of the rate opens on a tap on the asked rate
-        compose.onNodeWithText("Asked: 2.61 U/h").performScrollTo().performClick()
-        assertShown("2.61", "Max")
-        compose.onAllNodesWithText("OK").onLast().performClick()
+        // The sum of the rate is shown before its rate charts
+        assertShown("max 2.0 U/h", "Pred ↓", "0.86", "Basal 0.89", "2.61", "Max", "Asked: 2.61 U/h", "Without SMB", "With SMB")
         compose.onAllNodesWithText("Min IOB").assertCountEquals(0)
         compose.onNodeWithContentDescription("Predicted BG for +4h. Lowest 9.6, eventual 16.0, target 4.8").assertExists()
     }
@@ -105,9 +102,13 @@ class ChipDetailsDialogsTest {
     fun `temp basal dialog shows the low temp step on the smb path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
         compose.onNodeWithContentDescription("Naive 1.6, IOB lowest 3.2, average 2.4, target 4.8").assertExists()
-        assertShown("Without SMB", "With SMB", "Asked: 0.23 U · 23 min", "30 min", "The SMB gives insulin now, so the loop holds basal back for a while.")
-        // The option bar explains itself on a tap on "With SMB"; the bar label comes before the section title
-        compose.onAllNodesWithText("With SMB").onFirst().performScrollTo().performClick()
+        assertShown("Without SMB", "With SMB", "Asked: -0.23 U · 23 min", "Pump: -0.23 U · 30 min", "The SMB gives insulin now, so the loop holds basal back for a while.")
+        // The long text of a rate chart label opens on a tap
+        compose.onNodeWithText("Pump: -0.23 U · 30 min").performScrollTo().performClick()
+        assertShown("The pump holds back 0.23 U: 0.14 U/h for 30 min.")
+        compose.onAllNodesWithText("OK").onLast().performClick()
+        // The option bar explains itself on a tap on "With SMB"; the section title comes before the bar label now
+        compose.onAllNodesWithText("With SMB").onLast().performScrollTo().performClick()
         assertShown("With SMB: SMB 0.30 U is given anyway.")
     }
 

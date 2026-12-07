@@ -132,8 +132,31 @@ data class SmbEventual(
     val minDelta: String,
     val bgi: String = "",
     val deltaFrom: Int = 0,
-    val exact: Boolean = false
+    val exact: Boolean = false,
+    /** How the delta of dev is picked: `min( Δ last , Δ short avg )` or `min( Δ short avg , Δ long avg )`. Null when not stored. */
+    val deltas: DeltaPick? = null
 )
+
+/** One of the glucose status deltas, each over its own time range. */
+enum class DeltaKind { LAST, SHORT_AVG, LONG_AVG }
+
+/**
+ * `min( first , second ) = result`: two deltas and the lower one, as `DetermineBasalSMB` picks min delta (last and
+ * short average) or min avg delta (short and long average). Plain numbers in the BG unit per 5 min.
+ */
+@Immutable
+data class DeltaPick(
+    val first: String,
+    val firstKind: DeltaKind,
+    val second: String,
+    val secondKind: DeltaKind,
+    val result: String,
+    /** True when [first] is the lower one; the other is grey and crossed out. */
+    val firstUsed: Boolean
+) {
+    /** min avg delta (two averages), else min delta. */
+    val average: Boolean get() = firstKind != DeltaKind.LAST
+}
 
 /** `min BG − 0.5 × ( min BG − 40 ) = x`, then `max( x , LGS ) = low` when the LGS setting is set. Plain numbers in the BG unit. */
 @Immutable
@@ -220,6 +243,9 @@ data class SmbIobRoom(
     val iob2End: Float = zero,
     val smb2End: Float = zero,
     val needed2End: Float? = null,
+    /** Needed below 0: where the IOB that is too much starts, up to the end of IOB. Null when needed is not below 0. */
+    val excessStart: Float? = null,
+    val excess2Start: Float? = null,
     val room2End: Float = 1f,
     /** True when the end of the room is on the zoomed bar: then its line and [roomText] show, else [maxArrow]. */
     val roomInside: Boolean = true,
@@ -326,6 +352,8 @@ private fun MaxIobBar(room: SmbIobRoom) {
                         if (end > room.smbEnd) add(TrackSegment(room.smbEnd, minOf(end, room.roomEnd), need, style = SegmentStyle.LIGHT))
                         if (room.cut) add(TrackSegment(room.roomEnd, end, need, style = SegmentStyle.CUT))
                     }
+                    // Needed below 0, over the end of IOB: the IOB that is too much
+                    room.excessStart?.let { add(TrackSegment(it, room.iobEnd, need, style = SegmentStyle.NEGATIVE)) }
                 },
                 markerFraction = room.maxIob,
                 markerColor = limit,
@@ -342,6 +370,7 @@ private fun MaxIobBar(room: SmbIobRoom) {
                         if (end > room.smb2End) add(TrackSegment(room.smb2End, minOf(end, room.room2End), need, style = SegmentStyle.LIGHT))
                         if (room.cut) add(TrackSegment(room.room2End, end, need, style = SegmentStyle.CUT))
                     }
+                    room.excess2Start?.let { add(TrackSegment(it, room.iob2End, need, style = SegmentStyle.NEGATIVE)) }
                 },
                 moreMarkers = listOf(BarMarker(room.zero, quiet)) + if (room.roomInside) listOf(BarMarker(room.room2End, limit)) else emptyList()
             )
@@ -351,7 +380,7 @@ private fun MaxIobBar(room: SmbIobRoom) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
             LegendItem(room.iob, iob, if (room.negative) SwatchStyle.NEGATIVE else SwatchStyle.BOX)
             if (room.smb.isNotEmpty()) LegendItem(room.smb, smb)
-            if (room.needed.isNotEmpty()) LegendItem(room.needed, need, SwatchStyle.LIGHT_BOX)
+            if (room.needed.isNotEmpty()) LegendItem(room.needed, need, if (room.excessStart != null) SwatchStyle.NEGATIVE else SwatchStyle.LIGHT_BOX)
             if (room.cut) LegendItem(stringResource(UiStrings.chip_details_cut_by_limit), need, SwatchStyle.DASHED_BOX)
         }
         if (full && room.negativeRoom.isNotEmpty()) EquationNote(room.negativeRoom)
@@ -437,16 +466,22 @@ private fun EventualSum(e: SmbEventual, onDevClick: () -> Unit) {
 private fun DevDialog(e: SmbEventual, onDismiss: () -> Unit) {
     val delta = AapsTheme.generalColors.bgDelta
     val none = stringResource(UiStrings.chip_details_none_value)
+    var longInfo by remember { mutableStateOf(false) }
     InfoDialog(stringResource(UiStrings.chip_details_dev_how), onDismiss) {
         EquationBox {
+            // First how the delta is picked, then dev from it
+            e.deltas?.let { DeltaPickRow(it) }
             EquationRow(compact = true) {
                 EquationOp(Op.SIX_TIMES_OPEN)
                 val deltaName = when (e.deltaFrom) {
-                    1    -> UiStrings.chip_details_short_avg_delta_label
+                    1    -> UiStrings.chip_details_min_avg_delta_label
                     2    -> UiStrings.chip_details_long_avg_delta_label
                     else -> UiStrings.chip_details_min_delta_label
                 }
-                EquationTerm(e.minDelta.ifEmpty { none }, stringResource(deltaName), delta)
+                // The long average alone has no min() row: its time range opens from the term
+                if (e.deltaFrom == 2 && e.minDelta.isNotEmpty())
+                    EquationTerm(e.minDelta, stringResource(deltaName), delta, onClick = { longInfo = true }, onClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(deltaName)))
+                else EquationTerm(e.minDelta.ifEmpty { none }, stringResource(deltaName), delta)
                 EquationOp(Op.MINUS)
                 EquationTerm(e.bgi.ifEmpty { none }, stringResource(UiStrings.chip_details_bgi), iobColor())
                 EquationOp(Op.CLOSE)
@@ -454,9 +489,70 @@ private fun DevDialog(e: SmbEventual, onDismiss: () -> Unit) {
                 EquationOp(if (e.bgi.isNotEmpty() && !e.exact) Op.APPROX else Op.EQUALS)
                 EquationTerm(e.dev.ifEmpty { none }, stringResource(UiStrings.chip_details_dev_short), delta, result = true)
             }
+            if (e.exact) when (e.deltaFrom) {
+                1 -> EquationNote(stringResource(UiStrings.chip_details_dev_from_avg_note))
+                2 -> EquationNote(stringResource(UiStrings.chip_details_dev_from_long_note))
+            }
             EquationNote(stringResource(UiStrings.chip_details_dev_eventual_info))
         }
     }
+    if (longInfo) DeltaInfoDialog(DeltaKind.LONG_AVG, onDismiss = { longInfo = false })
+}
+
+/** The short label of a delta, e.g. "Δ short avg". */
+@Composable
+private fun deltaLabel(kind: DeltaKind): String = stringResource(
+    when (kind) {
+        DeltaKind.LAST      -> UiStrings.chip_details_last_delta_label
+        DeltaKind.SHORT_AVG -> UiStrings.chip_details_short_avg_delta_label
+        DeltaKind.LONG_AVG  -> UiStrings.chip_details_long_avg_delta_label
+    }
+)
+
+/** The time range of a delta. */
+@Composable
+private fun DeltaInfoDialog(kind: DeltaKind, onDismiss: () -> Unit) {
+    InfoDialog(deltaLabel(kind), onDismiss) {
+        EquationNote(
+            stringResource(
+                when (kind) {
+                    DeltaKind.LAST      -> UiStrings.chip_details_last_delta_info
+                    DeltaKind.SHORT_AVG -> UiStrings.chip_details_short_avg_delta_info
+                    DeltaKind.LONG_AVG  -> UiStrings.chip_details_long_avg_delta_info
+                }
+            )
+        )
+    }
+}
+
+/**
+ * `min( Δ last , Δ short avg ) = Δ min` (or the two averages = Δ min avg). The lower delta in the delta colour, the
+ * other grey and crossed out. A tap on a delta tells its time range. Used in the dev and the delta factor popups.
+ */
+@Composable
+internal fun DeltaPickRow(pick: DeltaPick) {
+    val delta = AapsTheme.generalColors.bgDelta
+    val quiet = notUsedColor()
+    var info by remember { mutableStateOf<DeltaKind?>(null) }
+    EquationRow(compact = true) {
+        EquationOp(Op.MIN_OPEN)
+        listOf(Triple(pick.first, pick.firstKind, pick.firstUsed), Triple(pick.second, pick.secondKind, !pick.firstUsed)).forEachIndexed { i, (value, kind, used) ->
+            if (i == 1) EquationOp(Op.COMMA)
+            val label = deltaLabel(kind)
+            EquationTerm(
+                value = value,
+                label = label,
+                color = if (used) delta else quiet,
+                struck = !used,
+                onClick = { info = kind },
+                onClickLabel = stringResource(UiStrings.chip_details_what_is, label)
+            )
+        }
+        EquationOp(Op.CLOSE)
+        EquationOp(Op.EQUALS)
+        EquationTerm(pick.result, stringResource(if (pick.average) UiStrings.chip_details_min_avg_delta_label else UiStrings.chip_details_min_delta_label), delta, result = true)
+    }
+    info?.let { DeltaInfoDialog(it, onDismiss = { info = null }) }
 }
 
 /** `min BG − 0.5 × ( min BG − 40 ) = x`, then `max( x , LGS ) = low`. Opened from the low line. */

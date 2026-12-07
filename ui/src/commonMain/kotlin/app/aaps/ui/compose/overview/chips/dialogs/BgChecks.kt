@@ -219,8 +219,9 @@ private fun GuardBar(bar: SmbGuardBar, onClick: (GuardTarget) -> Unit) {
             val aboveRows = if (fitsOneRow(aboveLayouts.map { x(it.first) to it.second.size.width.toFloat() }, widthPx, space)) 1 else 2
             val belowRows = if (fitsOneRow(belowLayouts.map { x(it.first) to it.second.size.width.toFloat() }, widthPx, space)) 1 else 2
             val centerY = 3 * r + aboveRows * lineHeight
-            val laneRow = (LANE_HEIGHT + LANE_BAD_EXTRA + LANE_GAP).toPx()
-            val guardLaneY = centerY + 3 * r + belowRows * lineHeight + LANE_GAP.toPx()
+            // The lanes a bit lower and further apart, so the connecting lines have room between tight labels
+            val laneRow = (LANE_HEIGHT + LANE_BAD_EXTRA + LANE_GAP + GUARD_LANE_DROP / 2).toPx()
+            val guardLaneY = centerY + 3 * r + belowRows * lineHeight + (LANE_GAP + GUARD_LANE_DROP).toPx()
             GuardGeometry(pad, lineHeight, r, centerY, guardLaneY, guardLaneY + laneRow, guardLaneY + laneRow + laneRow / 2)
         }
         val height = with(density) { geometry.height.toDp() }
@@ -613,6 +614,9 @@ private val TAP_SLOP = 4.dp
 /** The lane from min BG to eventual BG: its height, its gap to the labels and its strength. A red lane is stronger and a bit higher. */
 private val LANE_HEIGHT = 6.dp
 private val LANE_GAP = 6.dp
+
+/** The extra drop of the two guard lanes below the labels. */
+private val GUARD_LANE_DROP = 8.dp
 private const val LANE_ALPHA = 0.45f
 private val LANE_BAD_EXTRA = 2.dp
 private const val LANE_BAD_ALPHA = 0.8f

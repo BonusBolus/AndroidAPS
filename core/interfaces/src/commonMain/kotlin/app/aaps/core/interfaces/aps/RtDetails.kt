@@ -55,10 +55,14 @@ data class RtDetails(
     var deviation: Double? = null,
     /** The BG change from insulin alone in mg/dL per 5 min: −activity × sens × 5. */
     var bgi: Double? = null,
-    /** The delta dev was made from in mg/dL per 5 min: min delta, else the short, else the long average delta. */
+    /** The delta dev was made from in mg/dL per 5 min: min delta, else min avg delta (the lower of the short and long average), else the long average delta. */
     var deviationDelta: Double? = null,
-    /** Which delta [deviationDelta] is: 0 = min delta, 1 = short average delta, 2 = long average delta. */
+    /** Which delta [deviationDelta] is: 0 = min delta, 1 = min avg delta, 2 = long average delta. */
     var deviationDeltaFrom: Int? = null,
+    /** The glucose status deltas in mg/dL per 5 min: last (2.5-7.5 min ago), short average (2.5-17.5), long average (17.5-42.5). */
+    var delta: Double? = null,
+    var shortAvgDelta: Double? = null,
+    var longAvgDelta: Double? = null,
     /** The ISF of this run: the variable ISF, or the profile ISF ÷ the sensitivity ratio. */
     var sens: Double? = null,
     /** The low BG threshold the guard is compared with. */

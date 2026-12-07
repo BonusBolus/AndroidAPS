@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.aaps.core.keys.interfaces.TextRef
@@ -63,6 +64,7 @@ import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.overview.graphs.SECOND_TIER_ALPHA
+import kotlin.math.roundToInt
 
 /** Shade of the temp basal colour for the algorithm basal bar. */
 private const val ALGORITHM_ALPHA = 0.7f
@@ -286,10 +288,30 @@ data class TbrNeeded(
     /** The low path: `2 × min(0, ( eventual − target ) ÷ ISF )`, with [deltaFactor] when BG falls only a little. */
     val lowPath: Boolean = false,
     val deltaFactor: String? = null,
+    /** How [deltaFactor] is made, shown on a tap on it. Null when not known. */
+    val deltaFactorSum: DeltaFactorSum? = null,
     /** True when eventual BG is lower than Pred ↓, so the sum uses eventual BG. */
     val lowestIsEventual: Boolean = false,
     /** How Pred ↓ is made, shown on a tap. Null when not known. */
     val predLow: PredLowSource? = null
+)
+
+/**
+ * The delta factor: `BGI + ( target − ( naive + dev ) ) ÷ 24 = expected Δ`, `min( Δ last , Δ short avg ) = Δ min`,
+ * `Δ min ÷ expected Δ = factor`. Plain numbers, deltas in the BG unit per 5 min. [bgi], [target] and [eventual] are
+ * null when not stored (then the first row is hidden); [deltas] null when the two deltas are not stored.
+ */
+@Immutable
+data class DeltaFactorSum(
+    val bgi: String?,
+    val target: String?,
+    val eventual: String?,
+    val expected: String,
+    val expectedApprox: Boolean,
+    val deltas: DeltaPick?,
+    val minDelta: String,
+    val factor: String,
+    val approx: Boolean
 )
 
 /** Which branch of `DetermineBasalSMB` made Pred ↓ before the average lid. */
@@ -415,7 +437,12 @@ data class TbrRateBars(
     /** Max basal in × basal, drawn as a dashed line. Null when not shown. */
     val maxRateFraction: Float? = null,
     /** True when the asked minutes are worth a tick (the hold back); the temp of "Without SMB" has none. */
-    val showTick: Boolean = true
+    val showTick: Boolean = true,
+    /** The long texts behind the short "Asked" and "Pump" labels, shown on a tap. */
+    val askedInfo: String = "",
+    val pumpInfo: String = "",
+    /** The SMB hold back: the labels are insulin held back, in the colour of the held back sum. */
+    val hold: Boolean = false
 )
 
 /**
@@ -593,8 +620,44 @@ private fun TbrRoutes(state: TbrDetailsUiState) {
     val basal = basalColor()
     val basalText = basalTextColor()
     val tempBasal = AapsTheme.elementColors.tempBasal
+    // Profile and algorithm basal: the reference (the 100 % of both routes), at the top and again in the summary
+    @Composable
+    fun ReferenceRows() {
+        // The profile basal is only a reference: grey, never crossed out
+        state.profileBasal?.let { BarRow(stringResource(CoreUiStrings.profile), it, grey) }
+        // A tap on "Algorithm" shows how the basal in the algorithm is made
+        state.algorithmBasal?.let {
+            BarRow(
+                label = stringResource(UiStrings.chip_details_algorithm),
+                bar = it,
+                color = tempBasal.copy(alpha = ALGORITHM_ALPHA),
+                onLabelClick = if (state.basalSum != null) ({ showBasalSum = true }) else null,
+                onLabelClickLabel = stringResource(UiStrings.chip_details_basal_how)
+            )
+        }
+    }
+    val maxLabel = if (state.maxBasal.isEmpty()) "" else stringResource(UiStrings.chip_details_max, state.maxBasal)
+    val onMaxClick = if (state.maxBasalSource != null) ({ showMaxBasal = true }) else null
+    // Each part: first its sums, then its picture. The 4 basal bars at the end compare both routes.
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraLarge)) {
+        if (state.profileBasal != null || state.algorithmBasal != null)
+            StackedBarRows(state.maxBasalFraction, limit, zeroFraction = 0f, limitLabel = maxLabel, onLimitClick = onMaxClick, onLimitClickLabel = stringResource(UiStrings.chip_details_max_basal_how)) { ReferenceRows() }
         state.needed?.let { NeededCard(it) }
+        // The sum of each route; the one not used is grey
+        Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+            SectionHeader(noSmbLabel, if (state.noSmb.active) basalText else grey, struck = !state.noSmb.active)
+            // The route not used is faded, as the parts after the decision in the SMB dialog
+            AfterDecision(faded = !state.noSmb.active) {
+                state.rate?.let { RateSumBar(it, state, used = state.noSmb.active, onBasalClick = if (state.basalSum != null) ({ showBasalSum = true }) else null) }
+                    ?: BarTrack(segments = emptyList())
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+            SectionHeader(withSmbLabel, if (state.withSmb.active) basalText else grey, struck = !state.withSmb.active)
+            AfterDecision(faded = !state.withSmb.active) {
+                state.smbLowTemp?.let { SmbLowTempBar(it, smbGiven = state.smbGiven.isNotEmpty()) } ?: BarTrack(segments = emptyList())
+            }
+        }
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
             if (state.smbLine.isNotEmpty()) EquationNote(state.smbLine, toneColor(state.smbTone))
             state.notGiven?.let {
@@ -609,27 +672,16 @@ private fun TbrRoutes(state: TbrDetailsUiState) {
                 state.maxBasalFraction,
                 limit,
                 zeroFraction = 0f,
-                limitLabel = if (state.maxBasal.isEmpty()) "" else stringResource(UiStrings.chip_details_max, state.maxBasal),
-                onLimitClick = if (state.maxBasalSource != null) ({ showMaxBasal = true }) else null,
+                limitLabel = maxLabel,
+                onLimitClick = onMaxClick,
                 onLimitClickLabel = stringResource(UiStrings.chip_details_max_basal_how)
             ) {
-                // The profile basal is only a reference: grey, never crossed out
-                state.profileBasal?.let { BarRow(stringResource(CoreUiStrings.profile), it, grey) }
-                // A tap on "Algorithm" shows how the basal in the algorithm is made
-                state.algorithmBasal?.let {
-                    BarRow(
-                        label = stringResource(UiStrings.chip_details_algorithm),
-                        bar = it,
-                        color = tempBasal.copy(alpha = ALGORITHM_ALPHA),
-                        onLabelClick = if (state.basalSum != null) ({ showBasalSum = true }) else null,
-                        onLabelClickLabel = stringResource(UiStrings.chip_details_basal_how)
-                    )
-                }
+                ReferenceRows()
                 listOf(noSmbLabel to state.noSmb, withSmbLabel to state.withSmb).forEach { (label, it) ->
                     BarRow(
                         label = label,
-                        value = it.bar?.text?.let { text -> if (it.active) stringResource(UiStrings.chip_details_option_used, text) else text }
-                            ?: stringResource(UiStrings.chip_details_none_value),
+                        // The used route is bold, the other crossed out: no "used" text, so the minutes fit
+                        value = it.bar?.text ?: stringResource(UiStrings.chip_details_none_value),
                         segments = buildList {
                             val bar = it.bar ?: return@buildList
                             add(TrackSegment(0f, bar.fraction, if (it.active) basal else grey))
@@ -642,21 +694,6 @@ private fun TbrRoutes(state: TbrDetailsUiState) {
                         valueBold = it.active
                     )
                 }
-            }
-        }
-        // The sum of each route; the one not used is grey
-        Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            SectionHeader(noSmbLabel, if (state.noSmb.active) basalText else grey, struck = !state.noSmb.active)
-            // The route not used is faded, as the parts after the decision in the SMB dialog
-            AfterDecision(faded = !state.noSmb.active) {
-                state.rate?.let { RateSumBar(it, state, used = state.noSmb.active, onBasalClick = if (state.basalSum != null) ({ showBasalSum = true }) else null) }
-                    ?: BarTrack(segments = emptyList())
-            }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            SectionHeader(withSmbLabel, if (state.withSmb.active) basalText else grey, struck = !state.withSmb.active)
-            AfterDecision(faded = !state.withSmb.active) {
-                state.smbLowTemp?.let { SmbLowTempBar(it, smbGiven = state.smbGiven.isNotEmpty()) } ?: BarTrack(segments = emptyList())
             }
         }
     }
@@ -829,22 +866,8 @@ private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
 private fun RateSumBar(rate: TbrRate, state: TbrDetailsUiState, used: Boolean, onBasalClick: (() -> Unit)?) {
     val tempBasal = if (used) AapsTheme.elementColors.tempBasal else notUsedColor()
     val limit = limitColor()
-    var showSum by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-        // As the With SMB route: asked (basal + 2 × needed) and what the pump gets (up to max basal); a tap on asked shows the sum
-        rate.bars?.let { RateBars(it, onAskedClick = { showSum = true }, onAskedClickLabel = stringResource(UiStrings.chip_details_rate_how)) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
-            LegendItem(
-                text = stringResource(UiStrings.chip_details_name_value, stringResource(CoreUiStrings.basal), rate.basal),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = SwatchStyle.DASHED_LINE,
-                onClick = onBasalClick,
-                onClickLabel = stringResource(UiStrings.chip_details_basal_how)
-            )
-            if (state.maxBasal.isNotEmpty() && rate.bars?.maxRateFraction != null) LegendItem(stringResource(UiStrings.chip_details_max, state.maxBasal), limit, SwatchStyle.DASHED_LINE)
-        }
-    }
-    if (showSum) InfoDialog(stringResource(UiStrings.chip_details_rate), onDismiss = { showSum = false }) {
+        // First the sum, then asked (basal + 2 × needed) and what the pump gets (up to max basal), as the With SMB route
         EquationBox {
             EquationRow(compact = true) {
                 EquationTerm(rate.basal, stringResource(CoreUiStrings.basal), tempBasal)
@@ -865,6 +888,17 @@ private fun RateSumBar(rate: TbrRate, state: TbrDetailsUiState, used: Boolean, o
             }
             EquationNote(stringResource(UiStrings.chip_details_rate_floor_note))
         }
+        rate.bars?.let { RateBars(it) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
+            LegendItem(
+                text = stringResource(UiStrings.chip_details_name_value, stringResource(CoreUiStrings.basal), rate.basal),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = SwatchStyle.DASHED_LINE,
+                onClick = onBasalClick,
+                onClickLabel = stringResource(UiStrings.chip_details_basal_how)
+            )
+            if (state.maxBasal.isNotEmpty() && rate.bars?.maxRateFraction != null) LegendItem(stringResource(UiStrings.chip_details_max, state.maxBasal), limit, SwatchStyle.DASHED_LINE)
+        }
     }
 }
 
@@ -876,8 +910,8 @@ private fun RateSumBar(rate: TbrRate, state: TbrDetailsUiState, used: Boolean, o
 private fun SmbLowTempBar(low: TbrSmbLowTemp, smbGiven: Boolean) {
     val tempBasal = AapsTheme.elementColors.tempBasal
     val target = AapsTheme.elementColors.tempTarget
+    // First the sums, then the BG line and the rate charts
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-        SmbAverageLine(low)
         EquationRow(compact = true) {
             EquationTerm(low.average, stringResource(UiStrings.chip_details_average), tempBasal)
             EquationOp(if (low.belowTarget) Op.LESS else Op.GREATER_EQUAL)
@@ -889,106 +923,144 @@ private fun SmbLowTempBar(low: TbrSmbLowTemp, smbGiven: Boolean) {
                 else                  -> EquationTerm(stringResource(UiStrings.chip_details_state_keep_title), "", result = true)
             }
         }
+        low.hold?.let { HoldBackSums(it, low) }
+        SmbAverageLine(low)
         low.bars?.let { RateBars(it) }
         if (low.note.isNotEmpty()) EquationNote(low.note)
-        low.hold?.let { HoldBackSums(it, low) }
         if (smbGiven && low.lowTempSet) EquationNote(stringResource(UiStrings.chip_details_smb_holds_basal))
     }
 }
 
 /**
  * The rate of 0..60 min as two charts, asked and what the pump got: time to the right, the rate as height in % of
- * the basal (a dashed line at 100 %), so the area is insulin. Filled = basal given, hollow dashed = basal held back
- * (below 100 %). A tick at the asked minutes, a red line along the bottom of a zero temp, max basal dashed.
- * [onAskedClick] opens the sum of the asked rate.
+ * the basal (a % axis on the left, a dashed line at 100 %), so the area is insulin. Filled = basal given, hollow
+ * dashed = basal held back (below 100 %). A tick at the asked minutes, a red line along the bottom of a zero temp,
+ * max basal dashed. The labels are short; a tap shows the long text.
  */
 @Composable
-private fun RateBars(bars: TbrRateBars, onAskedClick: (() -> Unit)? = null, onAskedClickLabel: String = "") {
+private fun RateBars(bars: TbrRateBars) {
     val askedColor = if (bars.askedDropped) notUsedColor() else AapsTheme.elementColors.tempBasal
     val pumpColor = AapsTheme.elementColors.tempBasal
     val label = MaterialTheme.typography.labelSmall
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    val ink = MaterialTheme.colorScheme.onSurface
+    // The hold back in the colour of its sum ("held back"), so it is clear which is which
+    val ink = if (bars.hold) AapsTheme.elementColors.insulin else MaterialTheme.colorScheme.onSurface
     // One height scale for both: 100 % at the top, or room for the highest rate and max basal
     val highest = maxOf(1f, bars.askedRateFraction, bars.pumpRateFraction, bars.maxRateFraction ?: 0f)
     val top = if (highest > 1f) highest * RATE_HEADROOM else 1f
     val tick = bars.askedFraction.takeIf { bars.showTick && bars.askedMinutes > 0 && bars.askedOff == null }
-    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraSmall)) {
-        Row(modifier = Modifier.fillMaxWidth()) {
+    // % axis: 0, 50, 100 and max basal when it is above 100 %
+    val axis = listOfNotNull(0f, HALF_RATE, 1f, bars.maxRateFraction?.takeIf { it > 1f })
+    val axisLabels = axis.map { stringResource(CoreUiStrings.units_format_percent, (it * FULL_PERCENT).roundToInt()) }
+    val measurer = rememberTextMeasurer()
+    val gutter = with(LocalDensity.current) { (axisLabels.maxOf { measurer.measure(it, label).size.width }.toDp()) + AapsSpacing.small }
+    var info by remember { mutableStateOf<String?>(null) }
+    val askedTitle = stringResource(UiStrings.chip_details_asked)
+    val pumpTitle = stringResource(CoreUiStrings.pump)
+    @Composable
+    fun Title(title: String, value: String, more: String, color: Color, end: String? = null) {
+        Row(modifier = Modifier.fillMaxWidth().padding(start = gutter)) {
             Text(
-                stringResource(InterfacesStrings.confirmation_line, stringResource(UiStrings.chip_details_asked), bars.asked),
+                stringResource(InterfacesStrings.confirmation_line, title, value),
                 style = label,
-                color = if (bars.askedDropped) quiet else ink,
-                textDecoration = if (onAskedClick != null) TextDecoration.Underline else null,
+                color = color,
+                textDecoration = if (more.isNotEmpty()) TextDecoration.Underline else null,
                 modifier = Modifier
                     .weight(1f)
-                    .then(if (onAskedClick != null) Modifier.clickable(onClickLabel = onAskedClickLabel, role = Role.Button, onClick = onAskedClick) else Modifier)
+                    .then(if (more.isNotEmpty()) Modifier.clickable(onClickLabel = stringResource(UiStrings.chip_details_what_is, title), role = Role.Button, onClick = { info = title }) else Modifier)
             )
-            bars.askedOff?.let { Text(it, style = label, color = ink) }
+            end?.let { Text(it, style = label, color = color) }
         }
-        RateBar(until = bars.askedFraction, rate = bars.askedRateFraction, top = top, color = askedColor, tick = tick, maxRate = bars.maxRateFraction)
-        Text(stringResource(InterfacesStrings.confirmation_line, stringResource(CoreUiStrings.pump), bars.pump), style = label, color = ink)
-        RateBar(until = bars.pumpFraction, rate = bars.pumpRateFraction, top = top, color = pumpColor, tick = tick, maxRate = bars.maxRateFraction, zeroColor = MaterialTheme.colorScheme.error)
-        Row(modifier = Modifier.fillMaxWidth()) {
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraSmall)) {
+        Title(askedTitle, bars.asked, bars.askedInfo, if (bars.askedDropped) quiet else ink, bars.askedOff)
+        RateBar(until = bars.askedFraction, rate = bars.askedRateFraction, top = top, color = askedColor, tick = tick, maxRate = bars.maxRateFraction, axis = axis, axisLabels = axisLabels, gutter = gutter)
+        Title(pumpTitle, bars.pump, bars.pumpInfo, ink)
+        RateBar(until = bars.pumpFraction, rate = bars.pumpRateFraction, top = top, color = pumpColor, tick = tick, maxRate = bars.maxRateFraction, zeroColor = MaterialTheme.colorScheme.error, axis = axis, axisLabels = axisLabels, gutter = gutter)
+        Row(modifier = Modifier.fillMaxWidth().padding(start = gutter)) {
             Text(HOLD_AXIS_START, style = label, color = quiet)
             Text(stringResource(CoreUiStrings.format_mins, HOLD_AXIS_HALF), style = label, color = quiet, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
             Text(stringResource(CoreUiStrings.format_mins, HOLD_AXIS_END), style = label, color = quiet)
         }
     }
+    info?.let { title ->
+        InfoDialog(title, onDismiss = { info = null }) { EquationNote(if (title == askedTitle) bars.askedInfo else bars.pumpInfo) }
+    }
 }
 
 /**
  * One rate chart: from 0 to [until] (0..1 of 60 min) the rate is [rate] × basal, after it the basal. The height is
- * 0..[top] × basal. The given part is filled from the bottom, the held back part (up to the basal) is hollow.
+ * 0..[top] × basal, with the % labels [axisLabels] at [axis] in the [gutter] on the left. The given part is filled
+ * from the bottom, the held back part (up to the basal) is hollow.
  */
 @Composable
-private fun RateBar(until: Float, rate: Float, top: Float, color: Color, tick: Float?, maxRate: Float?, zeroColor: Color? = null) {
+private fun RateBar(
+    until: Float,
+    rate: Float,
+    top: Float,
+    color: Color,
+    tick: Float?,
+    maxRate: Float?,
+    axis: List<Float>,
+    axisLabels: List<String>,
+    gutter: Dp,
+    zeroColor: Color? = null
+) {
     val track = MaterialTheme.colorScheme.surfaceContainerLow
     val ink = MaterialTheme.colorScheme.onSurface
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val limit = limitColor()
     val measurer = rememberTextMeasurer()
-    val percent = measurer.measure(stringResource(CoreUiStrings.units_format_percent, FULL_PERCENT), MaterialTheme.typography.labelSmall.copy(color = quiet))
+    val labelStyle = MaterialTheme.typography.labelSmall.copy(color = quiet)
+    val layouts = axisLabels.map { measurer.measure(it, labelStyle) }
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
             .height(RATE_BAR_HEIGHT)
     ) {
+        val left = gutter.toPx()
+        val w = size.width - left
         val h = size.height
         fun y(r: Float) = h * (1 - (r / top).coerceIn(0f, 1f))
         val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))
-        drawRoundRect(track, Offset.Zero, size, CornerRadius(4.dp.toPx()))
-        val split = size.width * until.coerceIn(0f, 1f)
+        // The % axis, each label centred on its height and kept inside the chart
+        axis.forEachIndexed { i, r ->
+            val layout = layouts[i]
+            val ly = (y(r) - layout.size.height / 2f).coerceIn(0f, h - layout.size.height)
+            drawText(layout, topLeft = Offset(left - layout.size.width - 4.dp.toPx(), ly))
+        }
+        drawRoundRect(track, Offset(left, 0f), Size(w, h), CornerRadius(4.dp.toPx()))
+        val split = left + w * until.coerceIn(0f, 1f)
         val basalY = y(1f)
         // Full basal after the temp
         if (split < size.width) drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(split, basalY), Size(size.width - split, h - basalY))
-        if (split > 0f) {
+        if (split > left) {
             val rateY = y(rate)
             // The rate of the temp, filled from the bottom
-            if (rate > 0f) drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(0f, rateY), Size(split, h - rateY))
+            if (rate > 0f) drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(left, rateY), Size(split - left, h - rateY))
             // Below the basal: the held back part is hollow
             val stroke = 1.5.dp.toPx()
             if (rate < 1f && rateY - basalY > stroke)
-                drawRect(color, Offset(stroke / 2, basalY + stroke / 2), Size(split - stroke, rateY - basalY - stroke), style = Stroke(stroke, pathEffect = dash))
+                drawRect(color, Offset(left + stroke / 2, basalY + stroke / 2), Size(split - left - stroke, rateY - basalY - stroke), style = Stroke(stroke, pathEffect = dash))
             // A zero temp: a red line along the bottom, as in the low glucose suspend bar
             if (zeroColor != null && rate == 0f) {
                 val line = 3.dp.toPx()
-                drawRect(zeroColor, Offset(0f, h - line), Size(split, line))
+                drawRect(zeroColor, Offset(left, h - line), Size(split - left, line))
             }
         }
-        // 100 % = the basal, with its label when there is room above it
-        drawLine(quiet, Offset(0f, basalY), Offset(size.width, basalY), 1.dp.toPx(), pathEffect = dash)
-        if (basalY >= percent.size.height) drawText(percent, topLeft = Offset(size.width - percent.size.width - 2.dp.toPx(), basalY - percent.size.height))
-        maxRate?.let { m -> drawLine(limit, Offset(0f, y(m)), Offset(size.width, y(m)), 1.5.dp.toPx(), pathEffect = dash) }
-        tick?.let { drawLine(ink, Offset(size.width * it, 0f), Offset(size.width * it, h), 2.dp.toPx()) }
+        // 100 % = the basal
+        drawLine(quiet, Offset(left, basalY), Offset(size.width, basalY), 1.dp.toPx(), pathEffect = dash)
+        maxRate?.let { m -> drawLine(limit, Offset(left, y(m)), Offset(size.width, y(m)), 1.5.dp.toPx(), pathEffect = dash) }
+        tick?.let { drawLine(ink, Offset(left + w * it, 0f), Offset(left + w * it, h), 2.dp.toPx()) }
     }
 }
 
-/** The rate charts: their height, the strength of the given part, room above the highest rate and the time axis. */
-private val RATE_BAR_HEIGHT = 64.dp
+/** The rate charts: their height, the strength of the given part, room above the highest rate and the axes. */
+private val RATE_BAR_HEIGHT = 96.dp
 private const val HOLD_FILL_ALPHA = 0.8f
 private const val RATE_HEADROOM = 1.1f
 private const val FULL_PERCENT = 100
+private const val HALF_RATE = 0.5f
 private const val HOLD_AXIS_START = "0"
 private const val HOLD_AXIS_HALF = 30
 private const val HOLD_AXIS_END = 60
@@ -1236,6 +1308,7 @@ internal fun GuardRow(
  */
 @Composable
 internal fun NeededRow(needed: TbrNeeded, onLowestClick: (() -> Unit)? = null) {
+    var showFactor by remember { mutableStateOf(false) }
     EquationRow(compact = needed.lowPath) {
         EquationOp(if (needed.lowPath) Op.TIMES_2_OPEN else Op.OPEN)
         EquationTerm(
@@ -1251,7 +1324,12 @@ internal fun NeededRow(needed: TbrNeeded, onLowestClick: (() -> Unit)? = null) {
         EquationTerm(needed.isf, stringResource(CoreUiStrings.isf_short), isfTextColor())
         needed.deltaFactor?.let {
             EquationOp(Op.TIMES)
-            EquationTerm(it, stringResource(UiStrings.chip_details_delta_factor))
+            EquationTerm(
+                value = it,
+                label = stringResource(UiStrings.chip_details_delta_factor),
+                onClick = needed.deltaFactorSum?.let { { showFactor = true } },
+                onClickLabel = stringResource(UiStrings.chip_details_delta_factor_how)
+            )
         }
         EquationOp(if (needed.approx) Op.APPROX else Op.EQUALS)
         EquationTerm(
@@ -1265,7 +1343,44 @@ internal fun NeededRow(needed: TbrNeeded, onLowestClick: (() -> Unit)? = null) {
             EquationTerm(it, stringResource(UiStrings.chip_details_max_iob), AapsTheme.elementColors.insulin, result = true, limit = true)
         }
     }
+    needed.deltaFactorSum?.let { if (showFactor) DeltaFactorDialog(it, onDismiss = { showFactor = false }) }
 }
+
+/** How the delta factor is made: expected Δ, then Δ min, then Δ min ÷ expected Δ. */
+@Composable
+private fun DeltaFactorDialog(sum: DeltaFactorSum, onDismiss: () -> Unit) {
+    val delta = AapsTheme.generalColors.bgDelta
+    val expectedLabel = stringResource(UiStrings.chip_details_expected_delta_label)
+    InfoDialog(stringResource(UiStrings.chip_details_delta_factor_how), onDismiss) {
+        EquationBox {
+            if (sum.bgi != null && sum.target != null && sum.eventual != null) EquationRow(compact = true) {
+                EquationTerm(sum.bgi, stringResource(UiStrings.chip_details_bgi), iobColor())
+                EquationOp(Op.PLUS)
+                EquationOp(Op.OPEN)
+                EquationTerm(sum.target, stringResource(CoreUiStrings.target_label), AapsTheme.elementColors.tempTarget)
+                EquationOp(Op.MINUS)
+                EquationTerm(sum.eventual, stringResource(UiStrings.chip_details_naive_plus_dev_label))
+                EquationOp(Op.CLOSE)
+                EquationOp(Op.DIVIDE)
+                EquationOp(EXPECTED_STEPS_TEXT)
+                EquationOp(if (sum.expectedApprox) Op.APPROX else Op.EQUALS)
+                EquationTerm(sum.expected, expectedLabel, delta, result = true)
+            }
+            sum.deltas?.let { DeltaPickRow(it) }
+            EquationRow(compact = true) {
+                EquationTerm(sum.minDelta, stringResource(UiStrings.chip_details_min_delta_label), delta)
+                EquationOp(Op.DIVIDE)
+                EquationTerm(sum.expected, expectedLabel, delta)
+                EquationOp(if (sum.approx) Op.APPROX else Op.EQUALS)
+                EquationTerm(sum.factor, stringResource(UiStrings.chip_details_delta_factor), result = true)
+            }
+            EquationNote(stringResource(UiStrings.chip_details_delta_factor_info))
+        }
+    }
+}
+
+/** The 24 five-minute steps of 2 h in the expected delta sum. */
+private const val EXPECTED_STEPS_TEXT = "24"
 
 /** What a legend name of the prediction chart explains. */
 internal enum class PredictionInfo { IOB, ZT, COB, UAM, NAIVE }

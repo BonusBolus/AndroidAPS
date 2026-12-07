@@ -208,19 +208,41 @@ class CobDetailsBuilder(
             if (used > 0.0 && d.this5MinAbsorption > 0.0 && d.sens > 0.0) x(d) to d.this5MinAbsorption * d.sens / used else null
         }
         val mci = points.zip(minRates).mapNotNull { (d, m) -> m?.let { x(d) to it } }
-        fun line(values: List<Pair<Float, Double>>, format: (Double) -> String): Pair<List<ChartPoint>, List<ScaleTick>> {
+        /** [minDecimals] or more, so two ticks never get the same label (9.5 and 10.0 both "10"). */
+        fun line(values: List<Pair<Float, Double>>, minDecimals: Int): Pair<List<ChartPoint>, List<ScaleTick>> {
             if (values.isEmpty()) return emptyList<ChartPoint>() to emptyList()
             // Scaled to the values, not from 0: a small change of ISF or IC is still seen. A flat line gets ± 10 %.
             val lo = values.minOf { it.second }
             val hi = values.maxOf { it.second }
             val margin = if (hi - lo < 1e-9) abs(hi) * FLAT_MARGIN else (hi - lo) * FLAT_MARGIN
             val (range, ticks) = niceRange((lo - margin).coerceAtLeast(0.0), hi + margin.coerceAtLeast(1e-3), 2)
+            val step = ticks.zipWithNext { a, b -> b - a }.minOrNull()
+            val decimals = when {
+                step == null || step >= 1.0 -> minDecimals
+                step >= 0.1                 -> max(minDecimals, 1)
+                else                        -> 2
+            }
+            val format: (Double) -> String = when (decimals) {
+                0    -> { v -> df.to0Decimal(v) }
+                1    -> { v -> df.to1Decimal(v) }
+                else -> { v -> df.to2Decimal(v) }
+            }
             return values.map { (px, v) -> ChartPoint(px, fraction(v, range.start, range.endInclusive)) } to source.valueTicks(ticks, range.start, range.endInclusive, format)
         }
-        val (isfPoints, isfTicks) = line(isf) { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }
-        val (icPoints, icTicks) = line(ic) { df.to0Decimal(it) }
-        val (mciPoints, mciTicks) = line(mci) { df.to0Decimal(it) }
-        return CobRates(isfPoints, isfTicks, icPoints, icTicks, mciPoints, mciTicks)
+        val (isfPoints, isfTicks) = line(isf, if (source.isMmol) 1 else 0)
+        val (icPoints, icTicks) = line(ic, 0)
+        val (mciPoints, mciTicks) = line(mci, 0)
+        return CobRates(
+            isf = isfPoints,
+            isfTicks = isfTicks,
+            ic = icPoints,
+            icTicks = icTicks,
+            mci = mciPoints,
+            mciTicks = mciTicks,
+            isfUnit = source.rh.gs(if (source.isMmol) InterfacesStrings.profile_isf_units_mmol else InterfacesStrings.profile_isf_units_mgdl),
+            icUnit = source.rh.gs(InterfacesStrings.profile_carbs_per_unit),
+            mciUnit = source.rh.gs(UiStrings.chip_details_grams_per_hour)
+        )
     }
 
     /**

@@ -320,7 +320,7 @@ internal class ChipDetailsBuildersTest {
     fun `the bar shows the rate after the constraints`() {
         val s = tbr().build(run(rt(highTemp, rate = 2.0, duration = 30), rate = 1.8), 1.0, null, null)
         // No SMB part in this run: the rate without SMB is the rate that was set
-        assertThat(s.noSmb.bar!!.text).isEqualTo("1.80")
+        assertThat(s.noSmb.bar!!.text).isEqualTo("1.80 · 30m")
         assertThat(s.noSmb.active).isTrue()
         assertThat(s.withSmb.bar).isNull()
     }
@@ -342,8 +342,8 @@ internal class ChipDetailsBuildersTest {
         assertThat(s.smbLowTemp!!.rate).isEqualTo("0.00")
         assertThat(s.smbLowTemp!!.belowTarget).isTrue()
         // Without SMB: basal + 2 × needed, "≈" because the running temp of the run is not known
-        assertThat(s.noSmb.bar!!.text).isEqualTo("≈ 1.60")
-        assertThat(s.withSmb.bar!!.text).isEqualTo("0.00")
+        assertThat(s.noSmb.bar!!.text).isEqualTo("≈ 1.60 · 30m")
+        assertThat(s.withSmb.bar!!.text).isEqualTo("0.00 · 30m")
         assertThat(s.withSmb.active).isTrue()
         assertThat(s.notGiven).isNull()
         assertThat(s.smbGiven).isEqualTo("0.30 U")
@@ -382,22 +382,22 @@ internal class ChipDetailsBuildersTest {
     fun `the rate without smb is what the algorithm would set with smb off`() {
         fun noSmb(d: RtDetails) = tbr().build(run(rt(d, rate = 0.0, duration = 30), smbGiven = 0.3), 1.0, null, null).noSmb.bar!!.text
         // BG lower than expected: profile basal. "≈": setTempBasal may keep the running temp, which is not stored
-        assertThat(noSmb(smbDetails.copy(minDelta = -2.0, expectedDelta = 1.0))).isEqualTo("≈ 1.00")
+        assertThat(noSmb(smbDetails.copy(minDelta = -2.0, expectedDelta = 1.0))).isEqualTo("≈ 1.00 · 30m")
         // min(eventual 180, minPredBG 160) below max BG 200: in range, profile basal
-        assertThat(noSmb(smbDetails.copy(minDelta = 2.0, expectedDelta = 1.0, maxBg = 200.0))).isEqualTo("≈ 1.00")
+        assertThat(noSmb(smbDetails.copy(minDelta = 2.0, expectedDelta = 1.0, maxBg = 200.0))).isEqualTo("≈ 1.00 · 30m")
         // Else basal + 2 × needed, up to max basal
-        assertThat(noSmb(smbDetails.copy(minDelta = 2.0, expectedDelta = 1.0, maxBg = 150.0, requestedRate = 3.4))).isEqualTo("≈ 2.00")
+        assertThat(noSmb(smbDetails.copy(minDelta = 2.0, expectedDelta = 1.0, maxBg = 150.0, requestedRate = 3.4))).isEqualTo("≈ 2.00 · 30m")
     }
 
     @Test
     fun `E2 the rate without smb uses max basal on the basal branch and the set rate on the same high temp`() {
         // Basal 2.5 above max basal 2.0: setTempBasal cuts it
         val basal = tbr().build(run(rt(smbDetails.copy(algorithmBasal = 2.5, minDelta = -2.0, expectedDelta = 1.0), rate = 0.0, duration = 30)), 1.0, null, null)
-        assertThat(basal.noSmb.bar!!.text).isEqualTo("≈ 2.00")
+        assertThat(basal.noSmb.bar!!.text).isEqualTo("≈ 2.00 · 30m")
         // The SMB part set no low temp: with SMB off the run sets the same temp, exactly the rate that was set
         val high = smbDetails.copy(tempBasalPath = TempBasalPath.HIGH_TEMP, minDelta = 2.0, expectedDelta = 1.0, maxBg = 150.0)
         val same = tbr().build(run(rt(high, rate = 1.8, duration = 30)), 1.0, null, null)
-        assertThat(same.noSmb.bar!!.text).isEqualTo("1.80")
+        assertThat(same.noSmb.bar!!.text).isEqualTo("1.80 · 30m")
     }
 
     /** The run of M1: SMB ran and set the high temp, but without SMB the delta check would set the basal. */
@@ -409,7 +409,7 @@ internal class ChipDetailsBuildersTest {
     @Test
     fun `M1 no smb section shows no high temp sum when the basal branch would have been taken`() {
         val s = tbr().build(run(rt(m1, rate = 1.6, duration = 30).also { it.eventualBG = 140.0; it.insulinReq = 0.3 }), 1.0, null, null)
-        assertThat(s.noSmb.bar!!.text).isEqualTo("≈ 1.00")
+        assertThat(s.noSmb.bar!!.text).isEqualTo("≈ 1.00 · 30m")
         assertThat(s.rate).isNull()
     }
 
@@ -1014,8 +1014,10 @@ internal class ChipDetailsBuildersTest {
     /** Each step of a target line goes right (flat) or straight up or down (a change): never a slope, never back in time. */
     private fun assertSteps(line: List<ChartPoint>) {
         line.zipWithNext().forEach { (a, b) ->
-            assertThat(b.x).isAtLeast(a.x)
-            assertThat(a.x == b.x || a.y == b.y).isTrue()
+            // Never the same x twice: the chart keeps one point per x, and the step would become a diagonal
+            assertThat(b.x).isGreaterThan(a.x)
+            // Flat, or a step: a change within a few seconds of 24 h
+            assertThat(a.y == b.y || b.x - a.x < 1e-4f).isTrue()
         }
     }
 

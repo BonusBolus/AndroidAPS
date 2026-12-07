@@ -55,6 +55,8 @@ class SmbDetailsBuilder(
             val smb = given ?: 0.0
             // The insulin needed before the max IOB limit, from the end of IOB
             val need = (d.insulinReqUncapped ?: rt.insulinReq)?.takeIf { it > 0.0 }
+            // Needed below 0: that much of the IOB is too much, drawn over the end of IOB
+            val excess = (d.insulinReqUncapped ?: rt.insulinReq)?.takeIf { it < 0.0 }?.let { -it }
             val base = max(iob, 0.0)
             // Max IOB lets the insulin needed go up to max IOB − IOB: a negative IOB gives that much more room
             val room = maxIob - iob
@@ -78,6 +80,8 @@ class SmbDetailsBuilder(
                 iob2End = p2(base),
                 smb2End = p2(base + smb),
                 needed2End = need?.let { p2(base + it) },
+                excessStart = excess?.let { p1(base - it) },
+                excess2Start = excess?.let { p2(base - it) },
                 room2End = p2(base + room),
                 roomInside = roomInside,
                 maxArrow = rh.gs(UiStrings.chip_details_max_arrow, source.insulinUnits(maxIob)),
@@ -86,7 +90,7 @@ class SmbDetailsBuilder(
                 description = rh.gs(UiStrings.a11y_smb_iob_room, source.insulinUnits(iob), source.insulinUnits(smb), source.insulinUnits(maxIob)),
                 iob = rh.gs(UiStrings.chip_details_iob_part, source.insulinUnits(iob)),
                 smb = if (given != null) rh.gs(UiStrings.chip_details_smb_part, source.insulinUnits(given)) else "",
-                needed = need?.let { rh.gs(UiStrings.chip_details_needed_part, source.insulinUnits(it)) }.orEmpty(),
+                needed = (need ?: excess?.let { -it })?.let { rh.gs(UiStrings.chip_details_needed_part, source.insulinUnits(it)) }.orEmpty(),
                 max = rh.gs(UiStrings.chip_details_max, source.insulinUnits(maxIob)),
                 roomText = rh.gs(UiStrings.chip_details_room, source.insulinUnits(room)),
                 // What the algorithm did: insulinReq > max IOB − IOB

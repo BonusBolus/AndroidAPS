@@ -74,6 +74,14 @@
   the temp target colour while a temp target runs. IOB chart: no label at the dot.
 - Autosens: sensitivity is shown as a ratio (1.00) everywhere, headings stay on one line, and a divider before
   "Data used". COB: part hours as "13:25 (35m)", and the hour labels have one fixed width, so all bars line up.
+- Algorithm: determine_basal stores the last, short and long average delta (RtDetails). Display only.
+- Delta factor and dev popups: `min( Δ last , Δ short avg ) = Δ min` with the lower delta in colour and the time
+  range of each delta on a tap; the delta factor popup shows Δ expected, Δ min and Δ min ÷ Δ expected.
+- Temp basal dialog: profile and algorithm basal first as the reference, then needed, then each route with its
+  sums first and its rate charts after (taller, with a % axis), then all 4 basal bars with their minutes
+  ("0.00 · 30m"). Hold back labels are short ("Asked: −0.56 U · 42 min"), with the long text on a tap.
+- SMB dialog: guard lanes a bit lower; max IOB shows a needed below 0 as striped IOB that is too much.
+- COB Abs & dev: axis units and tick labels that never repeat. Target chart: steps stay vertical after a gap.
 ## UI
 
 - Overview: show the profile glucose target and the current sensitivity-adjusted target, with the active target highlighted. Use a direction arrow for the adjusted target.

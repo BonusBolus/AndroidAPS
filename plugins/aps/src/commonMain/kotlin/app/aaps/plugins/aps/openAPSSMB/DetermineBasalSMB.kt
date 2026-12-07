@@ -380,6 +380,10 @@ class DetermineBasalSMB(
         }
         val minDelta = min(glucose_status.delta, glucose_status.shortAvgDelta)
         val minAvgDelta = min(glucose_status.shortAvgDelta, glucose_status.longAvgDelta)
+        // Display only: the deltas min delta and min avg delta are made from
+        details.delta = glucose_status.delta.finiteOrNull()
+        details.shortAvgDelta = glucose_status.shortAvgDelta.finiteOrNull()
+        details.longAvgDelta = glucose_status.longAvgDelta.finiteOrNull()
         val maxDelta = max(glucose_status.delta, max(glucose_status.shortAvgDelta, glucose_status.longAvgDelta))
 
         val sens =
@@ -402,7 +406,7 @@ class DetermineBasalSMB(
         val bgi = round((-iob_data.activity * sens * 5), 2)
         // project deviations for 30 minutes
         var deviation = round(30 / 5 * (minDelta - bgi), "deviation")
-        // Display only: the delta deviation was made from (0 = min delta, 1 = short avg, 2 = long avg)
+        // Display only: the delta deviation was made from (0 = min delta, 1 = min avg delta, 2 = long avg)
         var deviationDeltaFrom = 0
         // don't overreact to a big negative delta: use minAvgDelta if deviation is negative
         if (deviation < 0) {
