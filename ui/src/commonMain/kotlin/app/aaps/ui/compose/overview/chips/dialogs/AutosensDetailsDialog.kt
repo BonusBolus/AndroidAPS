@@ -97,8 +97,27 @@ data class AutosensCalc(
     /** "Too little data: 60% of the ratio used", or empty. */
     val dataNote: String = "",
     /** `min( 8 h , 24 h )` held to the limits, on one bar. Null in old previews. */
-    val limits: AutosensLimits? = null
+    val limits: AutosensLimits? = null,
+    /** How many hours of deviations each period had. Null when not known. */
+    val dataUsed: AutosensDataUsed? = null
 )
+
+/** The deviations each period had, on one 0..24 h scale (fractions), and where full autosens starts. */
+@Immutable
+data class AutosensDataUsed(
+    val period8h: AutosensDataBar,
+    val period24h: AutosensDataBar,
+    /** Where full autosens starts (4 h), 0..1. */
+    val fullAt: Float,
+    /** That time as a label, e.g. "4 h". */
+    val fullLabel: String,
+    /** True when oref1 added zeros to a period that was not full. */
+    val padded: Boolean
+)
+
+/** One period: [data] the real values, [total] with the added zeros, both 0..1 of 24 h; [hours] e.g. "3.5 h". */
+@Immutable
+data class AutosensDataBar(val data: Float, val total: Float, val hours: String)
 
 /**
  * The 8 h and 24 h ratios, the autosens min..max band and the result on one ratio scale (0.70 to 1.20, wider
@@ -277,8 +296,9 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                         EquationOp(if (calc.approx) Op.APPROX else Op.EQUALS)
                         EquationTerm(calc.autosensRatio, stringResource(UiStrings.chip_details_autosens), autosens, result = true)
                     }
-                    if (calc.dataNote.isNotEmpty()) EquationNote(calc.dataNote)
+                    if (calc.dataUsed == null && calc.dataNote.isNotEmpty()) EquationNote(calc.dataNote)
                 }
+                calc.dataUsed?.let { DataUsedPart(it, calc.dataNote) }
             }
             // 3. Both over the last 24 h.
             if (history != null) {
@@ -348,6 +368,38 @@ private fun LimitsBar(limits: AutosensLimits, approx: Boolean) {
     }
     if (showResult) InfoDialog(stringResource(UiStrings.chip_details_autosens), onDismiss = { showResult = false }) {
         EquationNote(stringResource(UiStrings.chip_details_min_8h_24h))
+    }
+}
+
+/**
+ * How many hours of deviations each period had: the real values solid, the zeros oref1 added light, on one
+ * 0..24 h scale with a dashed line where full autosens starts. Under it the "too little data" note.
+ */
+@Composable
+private fun DataUsedPart(data: AutosensDataUsed, note: String) {
+    val color = AapsTheme.elementColors.autosens
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+        SectionHeader(
+            stringResource(UiStrings.chip_details_data_used),
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            unit = stringResource(UiStrings.chip_details_data_used_unit),
+            info = stringResource(UiStrings.chip_details_data_used_info)
+        )
+        StackedBarRows(limitFraction = data.fullAt, limitColor = color) {
+            listOf(UiStrings.chip_details_8h to data.period8h, UiStrings.chip_details_24h to data.period24h).forEach { (label, bar) ->
+                BarRow(
+                    label = stringResource(label),
+                    value = bar.hours,
+                    segments = listOf(TrackSegment(0f, bar.data, color), TrackSegment(bar.data, bar.total, color, style = SegmentStyle.LIGHT))
+                )
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
+            LegendItem(stringResource(UiStrings.chip_details_data), color, SwatchStyle.BOX)
+            if (data.padded) LegendItem(stringResource(UiStrings.chip_details_added_zeros), color, SwatchStyle.LIGHT_BOX)
+            LegendItem(stringResource(UiStrings.chip_details_full_autosens_from, data.fullLabel), color, SwatchStyle.DASHED_LINE)
+        }
+        if (note.isNotEmpty()) EquationNote(note)
     }
 }
 

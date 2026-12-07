@@ -6,6 +6,7 @@ import app.aaps.core.interfaces.aps.AutosensData
 import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.RT
 import app.aaps.core.interfaces.aps.RtDetails
+import app.aaps.core.interfaces.aps.Sensitivity
 import app.aaps.core.interfaces.concurrent.withLock
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.IobCobCalculator
@@ -152,7 +153,28 @@ class AutosensDetailsBuilder(
             approx = df.to2Decimal(limited) != ratioText || (result.dataFactor ?: 1.0) != 1.0,
             isfIsAverage = isfIsAverage,
             dataNote = result.dataFactor?.takeIf { it < 1.0 }?.let { source.rh.gs(UiStrings.chip_details_too_little_data, (it * 100).roundToInt()) }.orEmpty(),
-            limits = limits(ratio8h, ratio24h, result.ratio)
+            limits = limits(ratio8h, ratio24h, result.ratio),
+            dataUsed = dataUsed(result)
+        )
+    }
+
+    /** How many hours of deviations each period had, on one 0..24 h scale. Null when the values are not stored. */
+    private fun dataUsed(result: AutosensResult): AutosensDataUsed? {
+        val size8h = result.deviations8h?.size ?: return null
+        val size24h = result.deviations24h?.size ?: return null
+        fun bar(size: Int, window: Int) = AutosensDataBar(
+            data = realValues(size, window) / VALUES_24H.toFloat(),
+            total = size / VALUES_24H.toFloat(),
+            hours = source.rh.gs(UiStrings.chip_details_hours_value, source.decimalFormatter.to1Decimal(size / VALUES_PER_HOUR))
+        )
+        val period8h = bar(size8h, VALUES_8H)
+        val period24h = bar(size24h, VALUES_24H)
+        return AutosensDataUsed(
+            period8h = period8h,
+            period24h = period24h,
+            fullAt = (Sensitivity.MIN_HOURS_FULL_AUTOSENS / 24.0).toFloat(),
+            fullLabel = source.rh.gs(UiStrings.chip_details_hours_value, source.decimalFormatter.to0Decimal(Sensitivity.MIN_HOURS_FULL_AUTOSENS)),
+            padded = period8h.total > period8h.data || period24h.total > period24h.data
         )
     }
 
@@ -298,6 +320,23 @@ class AutosensDetailsBuilder(
         private const val SCALE_MARGIN = 0.05
         private const val SCALE_LOW = 0.7
         private const val SCALE_HIGH = 1.2
+
+        /** 5-min values per hour, and in the 8 h and 24 h windows of oref1 autosens. */
+        private const val VALUES_PER_HOUR = 12.0
+        private const val VALUES_8H = 96
+        private const val VALUES_24H = 288
+
+        /** oref1 adds at most this many zero deviations when a window is not full (90 min). */
+        private const val MAX_ZEROS = 18
+
+        /**
+         * The real values in a stored deviation list of [size]: with n < [window] values `SensitivityOref1Plugin`
+         * adds round((1 − n ÷ window) × 18) zeros. The largest n that gives [size] is the answer.
+         */
+        internal fun realValues(size: Int, window: Int): Int =
+            (size downTo max(0, size - MAX_ZEROS)).firstOrNull { n ->
+                n + (if (n < window) ((1 - n.toDouble() / window) * MAX_ZEROS).roundToInt() else 0) == size
+            } ?: size
 
         /** The sensResult the APS plugins write when autosens is off. */
         private const val AUTOSENS_DISABLED = "autosens disabled"

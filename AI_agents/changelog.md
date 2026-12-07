@@ -39,6 +39,16 @@
 - Prediction chart: compact Full range toggle, the key shows only the arrows, low and target only their values,
   and a marker popup starts with "COB ↓ 6.9" in the line colour.
 - Bars: an empty part is not drawn any more (its border showed as a thin stub).
+- COB dialog: meals with 0 g left now count as absorbed, so the "show absorbed" toggle works and hides them
+  from the chart and the bars. Meal markers in the COB chart. Part hours as a time range. Min carb impact is
+  "MCI" everywhere, in a new readable colour. The Abs & dev popup has an Abs and a Dev part, a chart of
+  average ISF and profile IC and an MCI chart; the MCI equation is shown in full with its colours.
+- IOB dialog: one zero line through all bars with "0" under it; basal IOB below 0 is striped in the chart.
+  The IOB chip uses the IOB colour of the dialog.
+- Target dialog: profile and algorithm target are one line with vertical steps, also during a temp target.
+- Autosens dialog: shorter deviation heading on one line; legends line up (a tappable item sat lower). New
+  "Data used" bars: hours of deviations per period, the zeros autosens adds when there is too little data,
+  and a dashed line where full autosens starts (4 h), with the "too little data" note under it.
 - COB dialog: absorbed meals of the last 6 h (toggle), hours by clock hour, clickable legend and equation.
 - Target dialog: a state box when a temp target runs; the temp target is drawn in its own colour in the 24 h chart.
 - Algorithm: determine_basal stores the SMB setting flags, max delta, the SMB hold-back values, whether the

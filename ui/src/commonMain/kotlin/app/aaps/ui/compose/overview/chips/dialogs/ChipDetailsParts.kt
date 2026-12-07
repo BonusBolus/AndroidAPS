@@ -426,12 +426,12 @@ internal fun DialogLineText(line: DialogLine) {
 
 /**
  * The heading of a bar group or chart: [title] at the start, then [value] (bold) or [unit] (small) at the end.
- * With an [info] text the title is underlined and opens it in a popup.
+ * With an [info] text the title is underlined and opens it in a popup; [onTitleClick] opens a popup of the caller.
  */
 @Composable
-internal fun SectionHeader(title: String, color: Color, value: String = "", unit: String = "", info: String = "") {
+internal fun SectionHeader(title: String, color: Color, value: String = "", unit: String = "", info: String = "", onTitleClick: (() -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
-    val hasInfo = info.isNotEmpty()
+    val hasInfo = info.isNotEmpty() || onTitleClick != null
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
         Text(
             text = title,
@@ -439,7 +439,7 @@ internal fun SectionHeader(title: String, color: Color, value: String = "", unit
             fontWeight = FontWeight.SemiBold,
             color = color,
             textDecoration = if (hasInfo) TextDecoration.Underline else null,
-            modifier = Modifier.weight(1f, fill = false).then(if (hasInfo) Modifier.clickable(role = Role.Button, onClick = { open = true }) else Modifier)
+            modifier = Modifier.weight(1f, fill = false).then(if (hasInfo) Modifier.clickable(role = Role.Button, onClick = { onTitleClick?.invoke() ?: run { open = true } }) else Modifier)
         )
         Spacer(Modifier.weight(1f))
         if (value.isNotEmpty()) {
@@ -721,7 +721,7 @@ internal fun LegendItem(
                 .clip(RoundedCornerShape(AapsSpacing.small))
                 .clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
                 .padding(AapsSpacing.small)
-        } else Modifier
+        } else Modifier.padding(vertical = AapsSpacing.small) // the same height as a tappable item, so a row of both lines up
     ) {
         Canvas(modifier = Modifier.size(SWATCH_SIZE)) {
             when (style) {

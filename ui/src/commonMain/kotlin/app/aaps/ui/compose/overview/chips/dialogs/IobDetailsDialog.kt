@@ -17,7 +17,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import app.aaps.ui.UiStrings
 import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
@@ -36,6 +40,30 @@ private fun areaLine(color: Color): LineCartesianLayer.Line =
         stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 0.dp),
         areaFill = LineCartesianLayer.AreaFill.single(Fill(color))
     )
+
+/** Width of one stripe of the negative basal area, and of its gap. */
+private val STRIPE_WIDTH = 3.dp
+
+/** Alpha of the stripes of the negative basal area, as the striped bars. */
+private const val STRIPE_ALPHA = 0.8f
+
+/**
+ * Negative basal IOB as an area to 0 with diagonal stripes, the style of every value below 0 in the dialogs.
+ * [stripe] is the width of one stripe in px.
+ */
+private fun negativeAreaLine(color: Color, stripe: Float): LineCartesianLayer.Line {
+    val stripes = Brush.linearGradient(
+        0f to color.copy(alpha = STRIPE_ALPHA), 0.5f to color.copy(alpha = STRIPE_ALPHA), 0.5f to Color.Transparent, 1f to Color.Transparent,
+        start = Offset.Zero,
+        end = Offset(stripe * 2, stripe * 2),
+        tileMode = TileMode.Repeated
+    )
+    return LineCartesianLayer.Line(
+        fill = LineCartesianLayer.LineFill.single(Fill(color)),
+        stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.dp),
+        areaFill = LineCartesianLayer.AreaFill.single(Fill(stripes))
+    )
+}
 
 /** What the IOB dialog shows. All values are display-ready. */
 @Immutable
@@ -101,25 +129,28 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
             val zeroColor = MaterialTheme.colorScheme.onSurfaceVariant
             val nowDescription = stringResource(UiStrings.a11y_iob_now, state.bolus, state.basal, state.total)
             val now = state.now
-            // Steps of the sum on one scale: bolus from 0, basal on from there (left when negative), IOB from 0
-            Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small), modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = nowDescription }) {
-                BarRow(bolusLabel, state.bolus, listOf(TrackSegment(now.zero, now.bolusEnd, bolusColor)), markerFraction = now.zero, markerColor = zeroColor)
-                // A negative basal IOB is striped; the popup of the label says what it means
-                BarRow(
-                    basalLabel, state.basal,
-                    listOf(TrackSegment(now.zero, now.basalEnd, basalColor, style = if (negative) SegmentStyle.NEGATIVE else SegmentStyle.SOLID)),
-                    markerFraction = now.zero, markerColor = zeroColor,
-                    onLabelClick = { showBasalInfo = true }, onLabelClickLabel = basalLabel
-                )
-                BarRow(stringResource(CoreUiStrings.iob), state.total, listOf(TrackSegment(now.zero, now.total, totalColor)), markerFraction = now.zero, markerColor = zeroColor, valueBold = true)
+            // Steps of the sum on one scale: bolus from 0, basal on from there (left when negative), IOB from 0;
+            // one zero line through all bars with "0" under it
+            Column(modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = nowDescription }) {
+                StackedBarRows(limitFraction = null, limitColor = zeroColor, zeroFraction = now.zero) {
+                    BarRow(bolusLabel, state.bolus, listOf(TrackSegment(now.zero, now.bolusEnd, bolusColor)))
+                    // A negative basal IOB is striped; the popup of the label says what it means
+                    BarRow(
+                        basalLabel, state.basal,
+                        listOf(TrackSegment(now.zero, now.basalEnd, basalColor, style = if (negative) SegmentStyle.NEGATIVE else SegmentStyle.SOLID)),
+                        onLabelClick = { showBasalInfo = true }, onLabelClickLabel = basalLabel
+                    )
+                    BarRow(stringResource(CoreUiStrings.iob), state.total, listOf(TrackSegment(now.zero, now.total, totalColor)), valueBold = true)
+                }
             }
-            LegendRow(note = stringResource(UiStrings.chip_details_zero_mark)) {}
         }
         state.curve?.let { curve -> Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
             SectionHeader(stringResource(UiStrings.chip_details_next_hours), totalColor, unit = stringResource(CoreUiStrings.insulin_unit_shortname))
             // Areas standing on 0, as the overview IOB graph: the positive parts stacked above 0 (positive basal
             // IOB is the band above the bolus), negative basal IOB below 0. The total line is drawn last, on top.
             val totalArea = remember(basalColor) { areaLine(basalColor) }
+            val stripe = with(LocalDensity.current) { STRIPE_WIDTH.toPx() }
+            val negativeArea = remember(basalColor, stripe) { negativeAreaLine(basalColor, stripe) }
             val bolusArea = remember(bolusColor) { areaLine(bolusColor.copy(alpha = AREA_ALPHA)) }
             val totalLine = remember(totalColor) {
                 LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(totalColor)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = IOB_LINE_WIDTH))
@@ -128,7 +159,7 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
                 series = buildList {
                     add(ChartSeries(curve.points.map { ChartPoint(it.x, it.positiveTopY) }, totalArea))
                     add(ChartSeries(curve.points.map { ChartPoint(it.x, it.bolusY) }, bolusArea))
-                    if (curve.points.any { it.negativeBasalY < curve.zeroY }) add(ChartSeries(curve.points.map { ChartPoint(it.x, it.negativeBasalY) }, totalArea))
+                    if (curve.points.any { it.negativeBasalY < curve.zeroY }) add(ChartSeries(curve.points.map { ChartPoint(it.x, it.negativeBasalY) }, negativeArea))
                     add(ChartSeries(curve.points.map { ChartPoint(it.x, it.totalY) }, totalLine))
                 },
                 xTicks = curve.xTicks,

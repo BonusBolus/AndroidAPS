@@ -404,7 +404,6 @@
     <string name="chip_details_factor" comment="Label under the adjustment factor in the ISF sum">Factor</string>
     <string name="chip_details_now" comment="Heading of the bar that shows the IOB of this moment">Now</string>
     <string name="chip_details_next_hours">Next hours</string>
-    <string name="chip_details_zero_mark" comment="Legend: the vertical line in the bar marks zero">| = 0</string>
     <string name="chip_details_max" comment="A highest allowed value. %1$s=value with unit. Example: max 2.0 U/h">max %1$s</string>
     <string name="chip_details_min" comment="A lowest allowed value. %1$s=value. Example: min 4.4">min %1$s</string>
     <string name="chip_details_absorbed" comment="Carbs that are already absorbed">Absorbed</string>
@@ -428,7 +427,7 @@
     <string name="a11y_isf_average_curve" comment="Screen-reader text of the 24 hour ISF chart. %1$s=average ISF, %2$s=ISF now. Example: Variable ISF of the last 24 hours. Average 5.1, now 5.6">Variable ISF of the last 24 hours. Average %1$s, now %2$s</string>
     <string name="chip_details_autosens_value" comment="Heading of the part that shows how autosens is made. %1$s=autosens value. Example: Autosens 100%">Autosens %1$s</string>
     <string name="chip_details_autosens_in_algorithm" comment="Heading of the part that shows the ratio the algorithm uses. %1$s=ratio. Example: Autosens in algorithm 1.49">Autosens in algorithm %1$s</string>
-    <string name="chip_details_deviations" comment="Heading of a chart of BG deviations: how much BG changed beyond what insulin explains">Deviations (BG change − insulin effect)</string>
+    <string name="chip_details_deviations" comment="Heading of a chart of BG deviations: how much BG changed beyond what insulin explains">Deviation (BG − insulin effect)</string>
     <string name="chip_details_deviations_info">A deviation is how much BG changed in 5 minutes, minus what insulin explains (BGI). Only times without carbs on board count. A positive deviation counts as 0 when BG is below 80 mg/dL (4.4 mmol/L). The data starts again after a site change or a profile switch. The 8 h window holds up to 96 values, the 24 h window up to 288. With little data, some zeros are added. The median of each window gives a ratio. The algorithm uses the 24 h ratio, or the 8 h ratio when it is lower.</string>
     <string name="chip_details_per_5_min" comment="A unit per 5 minutes. %1$s=unit. Example: mmol/L / 5 min">%1$s / 5 min</string>
     <string name="chip_details_8h" comment="Short for the last 8 hours">8 h</string>
@@ -479,7 +478,6 @@
     <string name="chip_details_bgi" comment="Toggle: shows the BGI line. BGI = blood glucose impact, the BG change the insulin explains">BGI</string>
     <string name="chip_details_bgi_legend">BGI (expected BG change from insulin)</string>
     <string name="chip_details_carb_absorption">Carb absorption</string>
-    <string name="chip_details_slow_absorption" comment="Label of the bar with the share of time the absorption was slow (the minimum was used)">Slow absorption</string>
     <string name="chip_details_dots" comment="Toggle: shows the deviations as dots on one line per period">Dots</string>
     <string name="chip_details_min_8h_24h">min( 8 h , 24 h ), held to the limits</string>
     <string name="chip_details_approx_value" comment="A value that the shown numbers give only about. %1$s=value. Example: ≈ 1.00">≈ %1$s</string>
@@ -585,6 +583,13 @@
     <string name="chip_details_tt_active" comment="Title of a box in the target details. %1$s=why the temp target was set. Example: Temp target active: Eating soon">Temp target active: %1$s</string>
     <string name="chip_details_tt_until" comment="%1$s=target with unit, %2$s=end time. Example: 5.0 mmol/L until 14:30">%1$s until %2$s</string>
     <string name="chip_details_too_little_data" comment="%1$d=percent of the autosens ratio that is used. Example: Too little data: 60% of the ratio used">Too little data: %1$d%% of the ratio used</string>
+    <string name="chip_details_data_used" comment="Heading: how much deviation data autosens had">Data used</string>
+    <string name="chip_details_data_used_unit" comment="Unit text next to the heading: the bars are hours of BG values, one every 5 minutes">hours of 5-min values</string>
+    <string name="chip_details_data_used_info">Autosens uses the deviations of the last 8 h and 24 h. Meal times and gaps in BG give no deviation, and a site change or profile switch starts again from zero. When a period is not full, autosens adds up to 90 min of zero deviations. With 1 h of values or less none of the ratio is used, from 4 h all of it.</string>
+    <string name="chip_details_data" comment="Legend: the real BG deviation values">Data</string>
+    <string name="chip_details_added_zeros" comment="Legend: zero deviations that autosens adds when it has too little data">Added zeros</string>
+    <string name="chip_details_full_autosens_from" comment="Legend of a dashed line. %1$s=hours with unit. Example: Full autosens from 4 h">Full autosens from %1$s</string>
+    <string name="chip_details_hours_value" comment="A number of hours. %1$s=number. Example: 3.5 h">%1$s h</string>
     <string name="chip_details_autosens_limits" comment="Legend of the band in the autosens chart. %1$s=low, %2$s=high. Example: Autosens limits 0.70–1.20">Autosens limits %1$s–%2$s</string>
     <string name="chip_details_client_autosens">The 8 h and 24 h parts are not sent to a client. Autosens here is calculated on this phone; the algorithm ratio comes from the main phone.</string>
     <string name="chip_details_client_cob">COB here is calculated on this phone.</string>
@@ -604,7 +609,6 @@
     <string name="chip_details_min_carb_impact">Min carb impact</string>
     <string name="chip_details_show_absorbed" comment="Small toggle: also show the meals that are fully absorbed">Absorbed</string>
     <string name="chip_details_abs_and_dev" comment="Short chart title: carb absorption and BG deviations">Abs. &amp; dev.</string>
-    <string name="chip_details_abs_and_dev_info">The line is the carb absorption in g/h (left scale). The columns are the deviations per 5 minutes (right scale): how much BG changed beyond what insulin explains. While carbs are on board, a deviation is counted as absorbed carbs. The dashed line is the lowest absorption the calculation uses (min carb impact). A number at the top marks where a meal starts.</string>
     <string name="chip_details_abs_short" comment="Short label for carb absorption in a chart legend">Abs</string>
     <string name="chip_details_dev_short" comment="Short label for BG deviation in a chart legend and a sum">dev</string>
     <string name="chip_details_mci_short" comment="Short label for min carb impact in a chart legend and a sum">MCI</string>
@@ -613,7 +617,6 @@
     <string name="chip_details_mci_info">Min carb impact: the lowest BG rise per 5 minutes the calculation assumes while carbs are on board, also when the deviation is lower. It is a setting. In g/h it changes with IC and ISF.</string>
     <string name="chip_details_min_changed">IC or ISF changed in this time, so the min carb impact line moves with them. The left scale stays true.</string>
     <string name="chip_details_meal_line" comment="One meal in a list. %1$d=meal number, %2$s=COB / carbs. Example: 2: 6 / 40 g">%1$d: %2$s</string>
-    <string name="chip_details_part_hour" comment="Label of a part hour. %1$s=start time, %2$s=minutes. Example: 13:25 · 35 min">%1$s · %2$s</string>
     <string name="chip_details_meal_cob_future" comment="One meal bar of extended carbs. %1$d=carbs left (COB), %2$d=carbs started so far, %3$d=carbs still to come, in grams. Example: 6 / 40(10) g">%1$d / %2$d(%3$d) g</string>
     <string name="chip_details_to_come" comment="Legend: extended carbs that are still to come">To come</string>
     <string name="chip_details_absorption_per_hour">Absorption per hour</string>
@@ -648,6 +651,10 @@
     <string name="chip_details_delta_info">The fastest BG change per 5 min: the largest of the last change and the short and long average change. When it is more than 20 percent of BG, the loop gives no SMB, because such a jump is often sensor noise.</string>
     <string name="chip_details_min_delta_info_title">Min delta</string>
     <string name="chip_details_min_delta_info">The slowest BG change per 5 min: the smallest of the last change and the short and long average change. When SMB is not on and it is below the expected change, BG is lower than the insulin explains: the loop keeps the basal.</string>
+    <string name="chip_details_time_range" comment="A part hour from its start to its end. %1$s=start time, %2$s=end time. Example: 13:25–14:00">%1$s–%2$s</string>
+    <string name="chip_details_mci_used" comment="Label of the bar with the share of time the min carb impact (MCI) was used because the absorption was slow">MCI used</string>
+    <string name="chip_details_isf_and_ic">ISF and IC</string>
+    <string name="chip_details_mci_sum_note">The lowest carb absorption the COB calculation uses now.</string>
     <string name="chip_details_held_back_label" comment="Short label under a number in a sum: insulin the SMB low temp holds back">held back</string>
     <string name="chip_details_smb_given_title" comment="%1$s = insulin with unit. Example: SMB given: 0.30 U">SMB given: %1$s</string>
     <string name="chip_details_option_used" comment="Value of the rate bar the loop used. %1$s = rate. Example: 0.00 · used">%1$s · used</string>
@@ -711,5 +718,4 @@
     <string name="chip_details_smb_wait_not_relevant">SMB interval: not relevant now</string>
     <string name="chip_details_uam_share" comment="%1$s = percent. Example: UAM 57%">UAM %1$s</string>
     <string name="chip_details_carbs_damped_how">Carbs × 60% calculation</string>
-    <string name="chip_details_min_carb_impact_info" comment="%1$s = min carb impact per 5 min, %2$s = IC in g/U, %3$s = ISF in the BG unit, %4$s = grams per hour. Example: 3 × 12 × IC 10 ÷ ISF 50 = 7 g/h">%1$s × 12 × IC %2$s ÷ ISF %3$s = %4$s g/h: the lowest carb absorption the COB calculation uses.</string>
 </resources>

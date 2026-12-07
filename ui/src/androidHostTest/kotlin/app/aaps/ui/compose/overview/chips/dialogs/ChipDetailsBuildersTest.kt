@@ -199,6 +199,16 @@ internal class ChipDetailsBuildersTest {
     }
 
     @Test
+    fun `the real deviations are found back from the list with the added zeros`() {
+        // 30 values of 96: oref1 adds round((1 − 30/96) × 18) = 12 zeros, 30 of 288: 16 zeros
+        assertThat(AutosensDetailsBuilder.realValues(42, 96)).isEqualTo(30)
+        assertThat(AutosensDetailsBuilder.realValues(46, 288)).isEqualTo(30)
+        // No data at all: 18 zeros; a full window: no zeros
+        assertThat(AutosensDetailsBuilder.realValues(18, 96)).isEqualTo(0)
+        assertThat(AutosensDetailsBuilder.realValues(96, 96)).isEqualTo(96)
+    }
+
+    @Test
     fun `the autosens band is drawn only when the algorithm uses autosens`() {
         val points = listOf(0L to 1.0, 1L to 1.1)
         assertThat(autosens().history(points, points, 1L, showBand = false)!!.showBand).isFalse()
@@ -649,13 +659,31 @@ internal class ChipDetailsBuildersTest {
         assertThat(s.lines.map { it.text }).contains("Absorption now: 19 g/h")
         // The min carb impact is no top line any more: it is in the popup of "MCI"
         assertThat(s.lines.map { it.text }.filter { it.startsWith("Min carb impact") }).isEmpty()
-        assertThat(s.minInfo).isNotEmpty()
+        assertThat(s.minSum).isNotNull()
+    }
+
+    @Test
+    fun `a meal with 0 g left is absorbed and can be hidden, the rest stays active`() {
+        // The active list still holds a meal with 0.2 g left: it shows as "0 / 68 g"
+        val list = mutableListOf(
+            AutosensData.CarbsInPast(time = 0L, carbs = 68.0, remaining = 0.2),
+            AutosensData.CarbsInPast(time = 300_000L, carbs = 15.0, remaining = 15.0)
+        )
+        val data = listOf(cobData(0L, 10.0, 2.0, false), cobData(300_000L, 5.0, 1.6, true), cobData(600_000L, 5.0, 1.6, true))
+        data.forEach { whenever(it.activeCarbsList).thenReturn(list) }
+        val s = cob().build(data, "15 g", 10.0, 600_000L)
+        assertThat(s.meals.map { it.text }).containsExactly("15 / 15 g")
+        assertThat(s.withAbsorbed!!.meals.map { it.text }).containsExactly("0 / 68 g", "15 / 15 g").inOrder()
+        // Without the absorbed meal the time axis starts at the active meal
+        assertThat(s.chart.mealX).containsExactly(0f)
+        // ISF, IC and MCI over the same time for the popup of "Abs & dev": IC = 1.6 × 50 ÷ 8 = 10
+        assertThat(s.chart.rates!!.ic).isNotEmpty()
     }
 
     @Test
     fun `E9 min carb impact is not shown as 0 when nothing was absorbing`() {
         val s = cob().build(listOf(cobData(0L, 10.0, 0.0, false, minImpact = 0.0), cobData(300_000L, 5.0, 0.0, false, minImpact = 0.0)), "30 g", 10.0, 300_000L)
-        assertThat(s.minInfo).isEmpty()
+        assertThat(s.minSum).isNull()
         assertThat(s.chart.points.all { it.minAbsorptionY == null }).isTrue()
     }
 
@@ -708,8 +736,8 @@ internal class ChipDetailsBuildersTest {
         val hours = cob().hours(listOf(cobData(300_000L, 4.0, 1.6, true), cobData(600_000L, 16.0, 3.2, false)))
         val hour = hours.single()
         assertThat(hour.bar.text).isEqualTo("29 g/h")
-        // Two 5-min values: a part hour with its start and its minutes
-        assertThat(hour.label).contains("10 min")
+        // Two 5-min values: a part hour from its start to its end (the test clock always says 14:05)
+        assertThat(hour.label).isEqualTo("14:05–14:05")
         // average (1.6 + 3.2) ÷ 2 × 12 = 28.8 g/h; min part 1.6 g each 5 min = 19.2 g/h
         assertThat(hour.minFraction!!).isWithin(1e-4f).of(19.2f / 28.8f)
     }

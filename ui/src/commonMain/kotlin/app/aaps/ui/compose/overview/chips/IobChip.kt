@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import app.aaps.core.interfaces.navigation.ElementType
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
-import app.aaps.core.ui.compose.navigation.color
+import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.navigation.icon
 import app.aaps.core.ui.compose.stringResource
 
@@ -55,10 +55,12 @@ internal fun IobChip(
         // Measured in ChipAnnouncementTest: the merged node keeps ContentDescription and Text side
         // by side, giving "IOB" then "1.20 U".
         val chipDescription = stringResource(CoreUiStrings.iob)
+        // The IOB blue, the same as IOB in the IOB dialog and on the graphs (not the bolus blue)
+        val iobColor = AapsTheme.generalColors.iobPrediction
         Surface(
             onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onClick() },
             shape = RoundedCornerShape(AapsSpacing.chipCornerRadius),
-            color = if (hasValue) ElementType.INSULIN.color().copy(alpha = 0.2f) else Color.Transparent,
+            color = if (hasValue) iobColor.copy(alpha = 0.2f) else Color.Transparent,
             modifier = modifier
                 .heightIn(min = AapsSpacing.chipHeight)
                 .semantics { contentDescription = chipDescription }
@@ -72,7 +74,7 @@ internal fun IobChip(
                         imageVector = ElementType.INSULIN.icon(),
                         // Decorative: the Surface above names the chip and carries the value.
                         contentDescription = null,
-                        tint = ElementType.INSULIN.color(),
+                        tint = iobColor,
                         modifier = Modifier.size(AapsSpacing.chipIconSize)
                     )
                 }

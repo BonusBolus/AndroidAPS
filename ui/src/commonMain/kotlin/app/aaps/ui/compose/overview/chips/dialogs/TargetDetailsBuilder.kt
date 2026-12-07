@@ -114,11 +114,12 @@ class TargetDetailsBuilder(
         val start = now - T.hours(24).msecs()
         val sorted = results.sortedBy { it.date }
         fun tempTargetAt(time: Long): TT? = tempTargets.lastOrNull { time >= it.timestamp && time < it.timestamp + it.duration }
-        // While a temp target runs, profile target and target in the algorithm are the same: one line of its own
+        // Both lines run through a temp target, as the target line of the main graph: a jump is a vertical line.
+        // The temp target itself is drawn on top of them in its own colour.
         val all = sorted.filter { it.targetBG > 0.0 }
         if (all.size < 2) return null
-        val algorithm = all.filter { tempTargetAt(it.date) == null }.map { it.date to it.targetBG }
-        val profile = sorted.filter { tempTargetAt(it.date) == null }.mapNotNull { r -> (r.rawData() as? RT)?.details?.profileTargetBG?.let { r.date to it } }
+        val algorithm = all.map { it.date to it.targetBG }
+        val profile = sorted.mapNotNull { r -> (r.rawData() as? RT)?.details?.profileTargetBG?.let { r.date to it } }
         val tempParts = all.mapNotNull { r -> tempTargetAt(r.date)?.let { it to (r.date to r.targetBG) } }
             .groupBy({ it.first }, { it.second })
         // The range is made from the targets only; the floor line is left out when it is outside it

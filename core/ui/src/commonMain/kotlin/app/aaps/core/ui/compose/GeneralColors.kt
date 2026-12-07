@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
  * @property ztPrediction Color for zero-temp predictions (cyan)
  * @property graphGrid Color for the grid lines on the overview graphs, translucent so a band drawn under them shows through
  * @property bgDelta The change of BG per 5 min (delta) in a detail dialog: purple, used by no other value
+ * @property minCarbImpact The min carb impact (MCI) line and dots in the COB dialog: amber, close to the COB orange but easier to read
  * @property insulinNotUsed Insulin in a detail dialog that does not lead to the dose (a path not taken, a value not used): blue-grey
  * @property graphBgInRange In-range readings on the BG graph: a softer green than [bgInRange], which stays for the big BG number
  * @property graphBgHigh High readings and the HIGH band on the BG graph: as soft as [graphBgInRange], [bgHigh] stays for the big BG number
@@ -90,6 +91,7 @@ data class GeneralColors(
     val graphBgInRange: Color,
     val insulinNotUsed: Color,
     val bgDelta: Color,
+    val minCarbImpact: Color,
     val graphBgHigh: Color,
     val graphBgLow: Color,
     // Loop mode colors
@@ -157,6 +159,7 @@ val LightGeneralColors = GeneralColors(
     graphBgInRange = Color(0xFF2E9E3E),      // darker soft green: pure green is hard to see on white
     insulinNotUsed = Color(0xFF90A4AE),      // blue-grey 300: grey with a cool hint, so it still reads as insulin
     bgDelta = Color(0xFF7B1FA2),             // purple 700
+    minCarbImpact = Color(0xFFE65100),       // deep orange 900: dark enough on a light background
     graphBgHigh = Color(0xFFE08A1E),         // soft orange
     graphBgLow = Color(0xFFD84848),          // soft red
     // Loop mode colors
@@ -220,6 +223,7 @@ val DarkGeneralColors = GeneralColors(
     graphBgInRange = Color(0xFF5CD66A),      // soft green: pure green looks neon on the dark surface
     insulinNotUsed = Color(0xFF78909C),      // blue-grey 400 (dark mode)
     bgDelta = Color(0xFFCE93D8),             // purple 200 (dark mode)
+    minCarbImpact = Color(0xFFFFCA28),       // amber 400 (dark mode): bright, set apart from the COB peach
     graphBgHigh = Color(0xFFE3D45A),         // soft yellow
     graphBgLow = Color(0xFFEF6060),          // soft red
     // Loop mode colors (same in both modes)
