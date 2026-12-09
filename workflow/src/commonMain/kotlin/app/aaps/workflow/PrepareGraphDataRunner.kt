@@ -747,7 +747,14 @@ class PrepareGraphDataRunner(
      */
     private fun publishAds(data: PrepareGraphData, ads: AutosensDataStore, superseded: () -> Boolean) {
         if (superseded()) aapsLogger.debug(LTag.AUTOSENS) { "Skipping ads publish (superseded): ${data.reason}" }
-        else data.iobCobCalculator.ads = ads
+        else {
+            // Display only (autosens dialog): the deviation arrays stay on the newest result, so memory does not grow
+            // with the history. Done here per store, because the sensitivity plugin is shared by every store (the
+            // history browser has its own) and a run that is not published must not clear the arrays of one that is.
+            val table = ads.autosensDataTable
+            keepDeviationsOnNewest((0 until table.size()).map { table.valueAt(it).autosensResult })
+            data.iobCobCalculator.ads = ads
+        }
         // On the app scope, not a bare Thread: same fire-and-forget timing as before, but plain
         // Kotlin. NOTE this still outlives a superseded chain, exactly as the thread did.
         scope.launch {
@@ -902,4 +909,9 @@ class PrepareGraphDataRunner(
         data.signals.emitProgress(CalculationWorkflow.ProgressData.PREPARE_IOB_AUTOSENS_DATA, 100)
     }
 
+}
+
+/** Clears the display only deviation arrays of every result but the last (the newest), see `publishAds`. */
+internal fun keepDeviationsOnNewest(oldestFirst: List<AutosensResult>) {
+    oldestFirst.dropLast(1).forEach { it.deviations8h = null; it.deviations24h = null }
 }

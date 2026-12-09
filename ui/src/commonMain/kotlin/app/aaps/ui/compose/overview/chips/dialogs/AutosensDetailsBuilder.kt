@@ -51,8 +51,8 @@ class AutosensDetailsBuilder(
         val lines = buildList {
             // Where the algorithm ratio comes from: in a popup on the autosens line
             val note = sourceNote(ratioSource)
-            last?.let { add(DialogLine(source.rh.gs(UiStrings.chip_details_autosens_line, source.decimalFormatter.to2Decimal(it.autosensResult.ratio)), info = note.orEmpty())) }
-            algorithmRatio?.let { add(DialogLine(source.rh.gs(UiStrings.chip_details_algorithm_line, source.decimalFormatter.to2Decimal(it)), LineEmphasis.VALUE)) }
+            last?.let { add(DialogLine(source.rh.gs(CoreUiStrings.autosens_long, it.autosensResult.ratio * 100), info = note.orEmpty())) }
+            algorithmRatio?.let { add(DialogLine(source.rh.gs(CoreUiStrings.algorithm_long, it * 100), LineEmphasis.VALUE)) }
             if (last == null) note?.let { add(DialogLine(it)) }
             if (source.isClient) add(DialogLine(source.rh.gs(UiStrings.chip_details_client_autosens)))
             if (isEmpty()) add(source.noDataLine())
@@ -141,7 +141,7 @@ class AutosensDetailsBuilder(
         val ratioText = df.to2Decimal(result.ratio)
         val limited = min(max(min(round(ratio8h, 2), round(ratio24h, 2)), autosensMin), autosensMax)
         return AutosensCalc(
-            autosensValue = ratioText,
+            autosensValue = source.rh.gs(CoreUiStrings.units_format_percent, (result.ratio * 100).roundToInt()),
             bgUnit = source.bgUnit,
             deviations = strips(result),
             period8h = period(median8h, ratio8h),
@@ -288,6 +288,7 @@ class AutosensDetailsBuilder(
             carbs7dAvg = BarValue(grams(carbs7d), (carbs7d / carbsLargest).toFloat()),
             carbsFactor = df.to2Decimal(carbsFactor),
             algorithmRatio = df.to2Decimal(algorithmRatio),
+            algorithmPercent = source.rh.gs(CoreUiStrings.units_format_percent, (algorithmRatio * 100).roundToInt()),
             scale = scale,
             approx = df.to2Decimal(shown) != df.to2Decimal(algorithmRatio)
         )

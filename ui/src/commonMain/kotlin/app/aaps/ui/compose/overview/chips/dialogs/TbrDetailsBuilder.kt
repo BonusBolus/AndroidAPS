@@ -2,6 +2,7 @@ package app.aaps.ui.compose.overview.chips.dialogs
 
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.InterfacesStrings
+import app.aaps.core.interfaces.aps.KeepRule
 import app.aaps.core.interfaces.aps.OapsProfile
 import app.aaps.core.interfaces.aps.RT
 import app.aaps.core.interfaces.aps.RtDetails
@@ -108,7 +109,7 @@ class TbrDetailsBuilder(
                 ratioLabel = rh.gs(
                     when (ratioSource) {
                         AutosensDetailsBuilder.RatioSource.AUTOSENS    -> UiStrings.chip_details_autosens
-                        AutosensDetailsBuilder.RatioSource.TDD         -> UiStrings.chip_details_tdd_ratio
+                        AutosensDetailsBuilder.RatioSource.TDD         -> UiStrings.chip_details_algorithm_autosens_tdd
                         AutosensDetailsBuilder.RatioSource.TEMP_TARGET -> CoreUiStrings.temporary_target
                         else                                           -> UiStrings.chip_details_ratio_label
                     }
@@ -156,7 +157,6 @@ class TbrDetailsBuilder(
                     naive = source.bg(naive),
                     minIob = source.bg(minIob),
                     target = targetText,
-                    rate = algorithmRate?.let { df.to2Decimal(it) }.orEmpty(),
                     duration = algorithmDuration?.let { rh.gs(CoreUiStrings.format_mins, it) }.orEmpty(),
                     average = avgText,
                     naiveFraction = at(naive),
@@ -165,8 +165,6 @@ class TbrDetailsBuilder(
                     targetFraction = at(target),
                     belowTarget = below,
                     lowTempSet = lowTempSet,
-                    // The run went on to the same high temp as without SMB: only then is it the same
-                    sameAsNoSmb = !lowTempSet && noSmb?.fromSum == true,
                     note = note,
                     bars = holdBars(d, basal, lowTempSet, algorithmRate, algorithmDuration),
                     // The sums of the hold back, as `DetermineBasalSMB`: only when the low temp was set
@@ -188,7 +186,8 @@ class TbrDetailsBuilder(
                 )
             } else null
         } else null
-        val lowGuard = if (d?.lowGuardZeroTemp == true && rt.rate != null) lowGuard(rt, basal, basalApprox) else null
+        // Also when the running temp was kept: the sum still says why
+        val lowGuard = if (d?.lowGuardZeroTemp == true) lowGuard(rt, basal, basalApprox) else null
         val lowTemp = if (d?.lowTempInsulinReq != null && lowGuard == null) lowTemp(rt, basal) else null
         // "Not given" only when the high temp asked for more than max basal (the SMB low temp also stores the
         // rate asked for, but does not use it), and no SMB went out in this run: an SMB gives that insulin anyway
@@ -236,6 +235,8 @@ class TbrDetailsBuilder(
                 d.lowTempInsulinReq != null || d.basalDeltaBelowExpected == true || d.basalInRange == true || d.basalIobAboveMax == true,
             lowGuard = lowGuard,
             lowTemp = lowTemp,
+            check = if (rt != null && d != null) check(rt, d, cancelled) else null,
+            keep = if (d != null && runTime != null) keep(d, runTime) else null,
             basal = if (runTime == null || basal == null) null
             else basalChart(basalGraph, basal, if (tempSet) rate else null, duration, if (smbActive) noSmbValue else null, noSmb?.approx == true, runTime),
             // The algorithm's own words, where no block explains the result
@@ -315,7 +316,10 @@ class TbrDetailsBuilder(
         val rh = source.rh
         val rt = run?.rt
         val d = rt?.details
-        fun box(title: TextRef, reason: TextRef?, tone: StateTone) = StateBoxState(rh.gs(title), reason?.let { rh.gs(it) }.orEmpty(), tone)
+        // The title says what is set: "Zero temp · 0.00 U/h · 60 min"
+        val set = rt?.rate?.takeIf { !run.cancel }?.let { rateTime(it, rt.duration ?: 0) }
+        fun box(title: TextRef, reason: TextRef?, tone: StateTone) =
+            StateBoxState(set?.let { rh.gs(UiStrings.chip_details_state_with_rate, rh.gs(title), it) } ?: rh.gs(title), reason?.let { rh.gs(it) }.orEmpty(), tone)
         val basal = d?.algorithmBasal
         val rate = rt?.rate
         val reason = when {
@@ -337,13 +341,17 @@ class TbrDetailsBuilder(
             rate == null               -> {
                 // The rate that keeps running, after the reason (master only)
                 val why = rh.gs(reason ?: UiStrings.chip_details_state_keep_reason)
-                val temp = run.currentTemp
+                // The temp as the run saw it; an older run did not store it: the temp running now (master only)
+                val tempRate = d.keepTempRate ?: run.currentTemp?.rate
+                val tempMinutes = d.keepTempMinutes ?: run.currentTemp?.duration
+                val running = if (tempRate != null && tempMinutes != null && tempMinutes > 0) rateTime(tempRate, tempMinutes) else null
                 val text = when {
-                    temp == null         -> why
-                    temp.duration > 0    -> rh.gs(UiStrings.chip_details_keep_running, why, rh.gs(CoreUiStrings.pump_base_basal_rate, temp.rate), rh.gs(CoreUiStrings.format_mins, temp.duration))
-                    else                 -> rh.gs(UiStrings.chip_details_keep_no_temp, why)
+                    running != null                       -> rh.gs(UiStrings.chip_details_keep_running, why, running)
+                    tempMinutes != null || tempRate != null -> rh.gs(UiStrings.chip_details_keep_no_temp, why)
+                    else                                  -> why
                 }
-                StateBoxState(rh.gs(UiStrings.chip_details_state_keep_title), text, StateTone.NEUTRAL)
+                val title = rh.gs(UiStrings.chip_details_state_keep_title)
+                StateBoxState(running?.let { rh.gs(UiStrings.chip_details_state_with_rate, title, it) } ?: title, text, StateTone.NEUTRAL)
             }
             d.lowGuardZeroTemp == true -> box(UiStrings.chip_details_state_zero_title, reason, StateTone.BAD)
             rate <= 0.0                -> box(UiStrings.chip_details_state_zero_title, reason, StateTone.ACTIVE)
@@ -614,26 +622,44 @@ class TbrDetailsBuilder(
             bgi = bgi?.let { source.deviation(it) }.orEmpty(),
             deltaFrom = if (stored != null) d.deviationDeltaFrom ?: 0 else 0,
             exact = stored != null,
+            bgiSum = bgiSum(d),
             deltas = if (stored == null) null else when (d.deviationDeltaFrom) {
                 0    -> minDeltaPick(d)
-                1    -> deltaPick(d.shortAvgDelta, DeltaKind.SHORT_AVG, d.longAvgDelta, DeltaKind.LONG_AVG)
+                1    -> deltaPick(listOf(d.shortAvgDelta to DeltaKind.SHORT_AVG, d.longAvgDelta to DeltaKind.LONG_AVG))
                 else -> null
             }
         )
     }
 
-    /** `min( Δ last , Δ short avg ) = Δ min`, as `DetermineBasalSMB` makes min delta. Null when not stored. */
-    private fun minDeltaPick(d: RtDetails): DeltaPick? = deltaPick(d.delta, DeltaKind.LAST, d.shortAvgDelta, DeltaKind.SHORT_AVG)
+    /** `− activity × sens × 5 = BGI`, as `DetermineBasalSMB` makes BGI (then rounded to 2 decimals in mg/dL). Null when not stored. */
+    private fun bgiSum(d: RtDetails): BgiSum? {
+        val activity = d.activity ?: return null
+        val sens = d.sens ?: return null
+        val bgi = d.bgi ?: return null
+        val df = source.decimalFormatter
+        // The sum of the shown numbers, in the BG unit, against the stored BGI
+        val shown = -round(activity, 3) * source.bgRounded(sens) * 5
+        val shownText = if (source.isMmol) df.to2Decimal(shown) else df.to1Decimal(shown)
+        val bgiText = source.deviation(bgi)
+        return BgiSum(df.to3Decimal(activity), source.bg(sens), bgiText, approx = shownText != bgiText)
+    }
 
-    private fun deltaPick(first: Double?, firstKind: DeltaKind, second: Double?, secondKind: DeltaKind): DeltaPick? {
-        if (first == null || second == null) return null
+    /** `min( Δ last , Δ short avg ) = Δ min`, as `DetermineBasalSMB` makes min delta. Null when not stored. */
+    private fun minDeltaPick(d: RtDetails): DeltaPick? = deltaPick(listOf(d.delta to DeltaKind.LAST, d.shortAvgDelta to DeltaKind.SHORT_AVG))
+
+    /** `max( Δ last , Δ short avg , Δ long avg ) = Δ max`, as `DetermineBasalSMB` makes max delta. Null when not stored. */
+    internal fun maxDeltaPick(d: RtDetails): DeltaPick? =
+        deltaPick(listOf(d.delta to DeltaKind.LAST, d.shortAvgDelta to DeltaKind.SHORT_AVG, d.longAvgDelta to DeltaKind.LONG_AVG), max = true)
+
+    /** The lowest (or with [max] the highest) of [terms]; the first one wins a tie. Null when a value is not stored. */
+    private fun deltaPick(terms: List<Pair<Double?, DeltaKind>>, max: Boolean = false): DeltaPick? {
+        val values = terms.map { it.first ?: return null }
+        val pick = if (max) values.max() else values.min()
         return DeltaPick(
-            first = source.deviation(first),
-            firstKind = firstKind,
-            second = source.deviation(second),
-            secondKind = secondKind,
-            result = source.deviation(min(first, second)),
-            firstUsed = first <= second
+            terms = terms.mapIndexed { i, (_, kind) -> DeltaTerm(source.deviation(values[i]), kind) },
+            used = values.indexOf(pick),
+            result = source.deviation(pick),
+            max = max
         )
     }
 
@@ -700,11 +726,11 @@ class TbrDetailsBuilder(
         val bg = rt.bg
         val max = d.maxDelta?.takeIf { bg != null }?.let { delta ->
             val limit = MAX_DELTA_SHARE * bg!!
-            deltaRow(delta, limit, bad = delta > limit).copy(bg = source.bg(bg))
+            deltaRow(delta, limit, bad = delta > limit).copy(bg = source.bg(bg), pick = maxDeltaPick(d))
         }
         val minDelta = d.minDelta
         val expected = d.expectedDelta
-        val min = if (withMin && minDelta != null && expected != null) deltaRow(minDelta, expected, bad = minDelta < expected) else null
+        val min = if (withMin && minDelta != null && expected != null) deltaRow(minDelta, expected, bad = minDelta < expected).copy(pick = minDeltaPick(d)) else null
         if (max == null && min == null) return null
         return DeltaCheck(max, min)
     }
@@ -773,8 +799,69 @@ class TbrDetailsBuilder(
             worstCase = df.to2Decimal(worst),
             // On a client the master's current basal is not known: the client's profile basal, "≈"
             basal = currentBasal?.let { approxText(df.to2Decimal(it), basalApprox) }.orEmpty(),
-            duration = source.rh.gs(CoreUiStrings.format_mins, minutes)
+            duration = rateTime(0.0, minutes)
         )
+    }
+
+    /** A rate and its minutes, e.g. "0.00 U/h · 30 min". */
+    private fun rateTime(rate: Double, minutes: Int) = source.rh.gs(UiStrings.chip_details_rate_time, source.rateUnits(rate), source.rh.gs(CoreUiStrings.format_mins, minutes))
+
+    /** The temp this run set, or asked for when it kept the running one, as "rate · minutes". Empty when neither is stored. */
+    private fun askedText(rt: RT, d: RtDetails, cancelled: Boolean): String = when {
+        cancelled -> source.rh.gs(UiStrings.chip_details_state_cancel_title)
+        rt.rate != null -> rateTime(rt.rate!!, rt.duration ?: 0)
+        d.keepAskedRate != null -> rateTime(d.keepAskedRate!!, d.keepAskedMinutes ?: 0)
+        else -> ""
+    }
+
+    /**
+     * The check that ended a run on the basal (or a 30 min zero temp), as `DetermineBasalSMB`: BG rises faster than
+     * expected, min delta below expected delta, eventual BG or Pred ↓ below max BG, IOB above max IOB, naive below 40.
+     * Null on every other path or when a value is not stored.
+     */
+    internal fun check(rt: RT, d: RtDetails, cancelled: Boolean): TbrCheck? {
+        val result = askedText(rt, d, cancelled)
+        val df = source.decimalFormatter
+        return when {
+            d.naiveBelow40 == true -> d.naiveEventualBG?.let { TbrCheck(TbrCheckKind.NAIVE_40, source.bg(it), right = source.bg(NAIVE_FLOOR_MGDL), result = result) }
+            d.basalRising == true -> if (d.minDelta != null && d.expectedDelta != null)
+                TbrCheck(TbrCheckKind.RISING, source.deviation(d.minDelta!!), right = source.deviation(d.expectedDelta!!), result = result, pick = minDeltaPick(d)) else null
+            d.basalDeltaBelowExpected == true -> if (d.minDelta != null && d.expectedDelta != null)
+                TbrCheck(TbrCheckKind.DELTA_BELOW, source.deviation(d.minDelta!!), right = source.deviation(d.expectedDelta!!), result = result, pick = minDeltaPick(d)) else null
+            d.basalInRange == true -> {
+                val eventual = rt.eventualBG
+                val minPred = d.minPredBG
+                val maxBg = d.maxBg
+                if (eventual != null && minPred != null && maxBg != null) TbrCheck(TbrCheckKind.IN_RANGE, source.bg(eventual), source.bg(minPred), source.bg(maxBg), result) else null
+            }
+            d.basalIobAboveMax == true -> {
+                val iob = rt.IOB
+                val maxIob = d.maxIob
+                if (iob != null && maxIob != null) TbrCheck(TbrCheckKind.IOB_MAX, df.to2Decimal(iob), right = df.to2Decimal(maxIob), result = result) else null
+            }
+            else -> null
+        }
+    }
+
+    /** Why the run kept the running temp: what it asked for, what ran at the run and the rule. Null when it set a temp. */
+    internal fun keep(d: RtDetails, runTime: Long): TbrKeep? {
+        val rule = d.keepRule ?: return null
+        val rh = source.rh
+        val askedMinutes = d.keepAskedMinutes
+        val asked = d.keepAskedRate?.let { rateTime(it, askedMinutes ?: 0) }.orEmpty()
+        val tempMinutes = d.keepTempMinutes ?: 0
+        val tempRate = d.keepTempRate
+        val running = if (tempRate != null && tempMinutes > 0) rh.gs(UiStrings.chip_details_rate_time_left, source.rateUnits(tempRate), rh.gs(CoreUiStrings.format_mins, tempMinutes))
+        else rh.gs(UiStrings.chip_details_keep_no_temp_short)
+        val text = when (rule) {
+            KeepRule.CLOSE_TO_ASKED  -> rh.gs(UiStrings.chip_details_keep_rule_close, rh.gs(CoreUiStrings.format_mins, ((askedMinutes ?: 0) - KEEP_MINUTES_MARGIN).coerceAtLeast(0)))
+            KeepRule.NEUTRAL_NO_TEMP -> rh.gs(UiStrings.chip_details_keep_rule_neutral)
+            KeepRule.SAME_AS_BASAL   -> rh.gs(UiStrings.chip_details_keep_rule_basal)
+            KeepRule.LOW_CLOSE       -> rh.gs(UiStrings.chip_details_keep_rule_low)
+            KeepRule.HIGH_ENOUGH     -> rh.gs(UiStrings.chip_details_keep_rule_high)
+            KeepRule.ABORTED         -> rh.gs(UiStrings.chip_details_keep_rule_aborted)
+        }
+        return TbrKeep(asked = asked, running = running, runAt = dateUtil.timeString(runTime), rule = text)
     }
 
     /**
@@ -866,7 +953,9 @@ class TbrDetailsBuilder(
         val insulinReq = d.lowTempInsulinReq ?: return null
         val requested = d.requestedRate ?: return null
         val basal = d.algorithmBasal ?: algorithmBasal ?: return null
-        val result = rt.rate ?: return null
+        // When the running temp was kept: what the run asked for
+        val result = rt.rate ?: d.keepAskedRate ?: return null
+        val minutes = rt.duration ?: d.keepAskedMinutes ?: 0
         val df = source.decimalFormatter
         val factor = d.lowTempDeltaFactor
         val shown = 2 * minOf(0.0, (source.bgRounded(eventual) - source.bgRounded(target)) / source.bgRounded(sens)) * (factor?.let { round(it, 2) } ?: 1.0)
@@ -880,8 +969,7 @@ class TbrDetailsBuilder(
             basal = df.to2Decimal(basal),
             rate = df.to2Decimal(requested),
             rateApprox = df.to2Decimal(round(basal, 2) + 2 * round(insulinReq, 2)) != df.to2Decimal(requested),
-            result = df.to2Decimal(result),
-            duration = rt.duration?.let { source.rh.gs(CoreUiStrings.format_mins, it) }.orEmpty(),
+            result = rateTime(result, minutes),
             zeroTemp = requested <= 0.0
         )
     }
@@ -1150,6 +1238,12 @@ class TbrDetailsBuilder(
 
         /** The bars end a little above the largest rate. */
         private const val BAR_HEADROOM = 1.15
+
+        /** `naive_eventualBG < 40` sets a 30 min zero temp, in mg/dL. */
+        private const val NAIVE_FLOOR_MGDL = 40.0
+
+        /** `setTempBasal` keeps a temp with more than (asked minutes − 10) left. */
+        private const val KEEP_MINUTES_MARGIN = 10
 
         /** The SMB hold back: under 30 min a lower rate for 30 min, else a zero temp. */
         private const val SMB_LOW_TEMP_MINUTES = 30

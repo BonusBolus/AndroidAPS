@@ -151,15 +151,15 @@ class SensitivityOref1PluginTest : SensitivityTestBase() {
         assertThat(result.deviations24h).isNotNull()
     }
 
+    /** The plugin is shared by every store: a second run (the history browser) must not clear the arrays of the first. */
     @Test
-    fun detect_keepsTheDeviationArraysOnlyOnTheNewestResult() {
+    fun detect_doesNotClearTheArraysOfAnEarlierResult() {
         val ads = autosensDataStore(constantSeries(288, 0.5))
-        val older = detect(ads)
-        val newer = detect(ads)
-        assertThat(older.deviations8h).isNull()
-        assertThat(older.deviations24h).isNull()
-        assertThat(newer.deviations24h).isNotNull()
-        // The ratio is the same: the arrays are display only
-        assertThat(older.ratio).isEqualTo(newer.ratio)
+        val first = detect(ads)
+        val second = detect(ads)
+        assertThat(first.deviations8h).isNotNull()
+        assertThat(first.deviations24h).isNotNull()
+        assertThat(second.deviations24h).isNotNull()
+        assertThat(first.ratio).isEqualTo(second.ratio)
     }
 }

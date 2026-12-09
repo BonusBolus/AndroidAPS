@@ -55,7 +55,7 @@ private const val DOT_ALPHA = 0.6f
 /** What the autosens dialog shows. All values are display-ready. */
 @Immutable
 data class AutosensDetailsUiState(
-    /** The top lines, e.g. "Autosens: 1.00" and (bold) "Autosens in algorithm: 1.15": ratios, as the algorithm uses them. */
+    /** The top lines, e.g. "Autosens Value: 100%" and (bold) "Autosens in algorithm: 115%". */
     val lines: List<DialogLine>,
     /** How the autosens value is made (oref1 only). Null when it is not known: then that part is hidden. */
     val calc: AutosensCalc? = null,
@@ -71,7 +71,7 @@ data class AutosensDetailsUiState(
 /** oref1 autosens: the deviations, both periods and `min(8 h, 24 h) → limits = autosens`. */
 @Immutable
 data class AutosensCalc(
-    /** The autosens ratio, plain number, e.g. "1.00". */
+    /** The autosens value, with "%", e.g. "100%". */
     val autosensValue: String,
     /** The BG unit of the deviations, "mmol/L" or "mg/dL". */
     val bgUnit: String,
@@ -168,6 +168,8 @@ data class AutosensTdd(
     val carbsFactor: String,
     /** The ratio the algorithm uses, plain number, e.g. "1.15". */
     val algorithmRatio: String,
+    /** The same ratio in %, for the heading, e.g. "115%". */
+    val algorithmPercent: String = "",
     /** The scale under the sum: 1.00 and the result. */
     val scale: RatioScale,
     /** True when the shown numbers do not give the result exactly because of rounding: "≈". */
@@ -280,7 +282,7 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
         content = if (!hasContent) null else ({
             // 1. What the algorithm uses, and how it comes from the TDD.
             if (tdd != null) {
-                SectionHeader(stringResource(UiStrings.chip_details_autosens_in_algorithm, tdd.algorithmRatio), autosens)
+                SectionHeader(stringResource(UiStrings.chip_details_autosens_in_algorithm, tdd.algorithmPercent), autosens)
                 TddPart(tdd)
             }
             // 2. The autosens value itself.

@@ -110,6 +110,7 @@ class CobDetailsBuilder(
             withAbsorbed = withAbsorbed,
             deviation = source.deviation(last.deviation),
             minDeviation = source.deviation(minImpact),
+            minUsed = minImpact > last.deviation,
             // The popup of "MCI": setting × 12 × IC ÷ ISF in g/h, the lowest absorption it gives now
             minSum = if (last.sens > 0.0 && minImpact > 0.0)
                 CobMinSum(source.deviation(minImpact), df.to1Decimal(ic), source.bg(last.sens), df.to0Decimal(minImpact * 12 * ic / last.sens))
@@ -272,19 +273,30 @@ class CobDetailsBuilder(
     /**
      * The meals, oldest first. An extended entry is split into parts every 15 min (`AppRepository.expandCarbs`);
      * its started parts are in [active], its parts after now in [future]. They are put back together into one
-     * meal, so its future part moves into the started part as time goes on, e.g. 50(10) → 52(8). Every other
-     * active carb is its own meal.
+     * meal, so its future part moves into the started part as time goes on, e.g. 50(10) → 52(8). The wizard saves
+     * a meal as a normal entry and an extended one (its eCarbs, later) at the same moment: a normal entry made
+     * within [SAME_MEAL_MS] of an extended one, and not after its start, joins that meal. Every other active carb is
+     * its own meal.
      */
     internal fun meals(active: List<AutosensData.CarbsInPast>, entries: List<CA>, future: List<CA>): List<Meal> {
         val extended = entries.filter { it.duration > 0L }
         fun entryOf(time: Long) = extended.firstOrNull { time >= it.timestamp && time < it.timestamp + it.duration }
+        // The normal entry saved together with an extended entry
+        val normal = entries.filter { it.duration == 0L }
+        fun partnerOf(e: CA) = normal.firstOrNull { e.dateCreated > 0 && abs(it.dateCreated - e.dateCreated) <= SAME_MEAL_MS && it.timestamp <= e.timestamp }
+        val joined = mutableSetOf<Long>()
         val fromEntries = extended.mapNotNull { entry ->
             val parts = active.filter { entryOf(it.time) == entry }
             val toCome = future.filter { entryOf(it.timestamp) == entry }.sumOf { it.amount }
-            if (parts.isEmpty()) null
-            else Meal(parts.minOf { it.time }, parts.sumOf { it.carbs }, parts.sumOf { it.remaining }, toCome)
+            val partner = partnerOf(entry)?.let { n -> active.firstOrNull { it.time == n.timestamp && entryOf(it.time) == null } }
+            val all = parts + listOfNotNull(partner)
+            if (all.isEmpty()) null
+            else {
+                partner?.let { joined.add(it.time) }
+                Meal(all.minOf { it.time }, all.sumOf { it.carbs }, all.sumOf { it.remaining }, toCome)
+            }
         }
-        val single = active.filter { entryOf(it.time) == null }.map { Meal(it.time, it.carbs, it.remaining, 0.0) }
+        val single = active.filter { entryOf(it.time) == null && it.time !in joined }.map { Meal(it.time, it.carbs, it.remaining, 0.0) }
         return (fromEntries + single).sortedBy { it.time }
     }
 
@@ -345,6 +357,9 @@ class CobDetailsBuilder(
 
         /** The min carb impact in g/h counts as changed (IC or ISF changed) when it moves more than this. */
         private const val MIN_RATE_CHANGE = 0.5
+
+        /** A normal and an extended carb entry saved this close together are one meal (the wizard with eCarbs). */
+        private const val SAME_MEAL_MS = 60_000L
 
         /** An extended carb entry can start this many hours before its first active part. */
         private const val MAX_EXTENDED_HOURS = 12L

@@ -9,6 +9,7 @@ import app.aaps.core.data.time.SystemTimeZone
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.aps.AutosensData
 import app.aaps.core.interfaces.aps.AutosensDataStore
+import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.IobTotal
 import app.aaps.core.interfaces.aps.Sensitivity
 import app.aaps.core.interfaces.concurrent.AapsLock
@@ -321,5 +322,15 @@ class PrepareGraphDataRunnerTest : TestBaseWithProfile() {
         assertThat(readings.lastValue.single().utcOffset).isEqualTo(gv.utcOffset)
         // Terminal-only progress not emitted when emitFinalProgress = false
         verify(signals, never()).emitProgress(eq(ProgressData.DRAW_FINAL), any())
+    }
+
+    @Test
+    fun `only the newest published result keeps the deviation arrays`() {
+        val older = AutosensResult(deviations8h = doubleArrayOf(1.0), deviations24h = doubleArrayOf(1.0))
+        val newest = AutosensResult(deviations8h = doubleArrayOf(2.0), deviations24h = doubleArrayOf(2.0))
+        keepDeviationsOnNewest(listOf(older, newest))
+        assertThat(older.deviations8h).isNull()
+        assertThat(older.deviations24h).isNull()
+        assertThat(newest.deviations24h).isNotNull()
     }
 }

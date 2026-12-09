@@ -66,9 +66,6 @@ import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.overview.graphs.SECOND_TIER_ALPHA
 import kotlin.math.roundToInt
 
-/** Shade of the temp basal colour for the algorithm basal bar. */
-private const val ALGORITHM_ALPHA = 0.7f
-
 /** Alpha of the tint behind the guard row. */
 private const val GUARD_BOX_ALPHA = 0.12f
 
@@ -122,6 +119,10 @@ data class TbrDetailsUiState(
     val lowGuard: TbrLowGuard? = null,
     /** The low temp when eventual BG is below min BG. Null on every other path. */
     val lowTemp: TbrLowTemp? = null,
+    /** The check that ended the run on the basal (rising, delta, in range, IOB above max, naive below 40). Null otherwise. */
+    val check: TbrCheck? = null,
+    /** Why the running temp was kept. Null when the run set or cancelled a temp. */
+    val keep: TbrKeep? = null,
     /** The basal of the last hours and the new temp. Null when there is no basal history. */
     val basal: BasalChart? = null,
     /** The reason the algorithm gave, shown when no block explains the result. Empty otherwise. */
@@ -245,20 +246,36 @@ data class TbrLowTemp(
     /** basal + 2 × needed, after round_basal, e.g. "-0.62". */
     val rate: String,
     val rateApprox: Boolean = false,
-    /** The rate set, e.g. "0.00". */
+    /** The rate set (or asked for, when the running temp was kept) and its minutes, e.g. "0.00 U/h · 30 min". */
     val result: String,
-    /** Its duration, e.g. "30 min". */
-    val duration: String,
     /** True when the rate was 0 or less: a zero temp. */
     val zeroTemp: Boolean
 )
+
+/** Which check ended the run on the basal, see [TbrCheck]. */
+enum class TbrCheckKind { NAIVE_40, RISING, DELTA_BELOW, IN_RANGE, IOB_MAX }
+
+/**
+ * `left < right → result` (or `>`), as the check of [kind]: naive < 40, Δ min > Δ expected, Δ min < Δ expected,
+ * `min( eventual , Pred ↓ ) < max BG` ([left2] is Pred ↓), IOB > max IOB. [result] is the temp set or asked, e.g.
+ * "0.79 U/h · 30 min". [pick] how Δ min is made, for the two delta checks. Plain numbers in their units.
+ */
+@Immutable
+data class TbrCheck(val kind: TbrCheckKind, val left: String, val left2: String = "", val right: String, val result: String, val pick: DeltaPick? = null)
+
+/**
+ * Why the running temp was kept: [asked] the temp the run asked for (empty when it asked for none), [running] the
+ * temp that ran at [runAt] with its minutes left, [rule] the rule of `DetermineBasalSMB` that kept it.
+ */
+@Immutable
+data class TbrKeep(val asked: String, val running: String, val runAt: String, val rule: String)
 
 /** `profile basal × ratio = basal in algorithm`. Plain numbers in U/h; the ratio without unit. */
 @Immutable
 data class TbrBasalSum(
     val profile: String,
     val ratio: String,
-    /** What the ratio is: "Autosens", "TDD ratio", "Temporary target" or "Ratio". */
+    /** What the ratio is: "Autosens", "Algorithm autosens (TDD ratio)", "Temporary target" or "Ratio". */
     val ratioLabel: String,
     val algorithm: String,
     /** True when round_basal makes the shown numbers not give [algorithm] exactly: "≈". */
@@ -388,9 +405,7 @@ data class TbrSmbLowTemp(
     val minIob: String,
     /** Target in the BG unit, e.g. "4.8". */
     val target: String,
-    /** The rate the algorithm set in U/h, e.g. "0.00". Empty when it kept the running temp. */
-    val rate: String,
-    /** Its duration, e.g. "30 min". */
+    /** The duration of the temp the algorithm set, e.g. "30 min". Empty when it kept the running temp. */
     val duration: String,
     /** avg( naive , IOB ↓ ), e.g. "2.4". */
     val average: String = "",
@@ -400,10 +415,8 @@ data class TbrSmbLowTemp(
     val targetFraction: Float = 0f,
     /** True when the average is below target: the sign "<". */
     val belowTarget: Boolean = true,
-    /** True when the SMB part set its low temp ([rate], [duration]). */
+    /** True when the SMB part set its low temp. */
     val lowTempSet: Boolean = true,
-    /** True when the run went on to the same high temp as without SMB. */
-    val sameAsNoSmb: Boolean = false,
     /** Why there is no low temp although the average is below target. Empty otherwise. */
     val note: String = "",
     /** The hold back as asked and as the pump got it. Null when a value is not stored. */
@@ -582,6 +595,8 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
         // The early ends: the zero temp of low BG, the low temp below min BG
         state.lowGuard?.let { LowGuardSteps(it) }
         state.lowTemp?.let { LowTempRate(it) }
+        state.check?.let { CheckRow(it) }
+        state.keep?.let { KeepChain(it) }
         if (state.decisionEarly) {
             TbrDecision(state)
             AfterDecision(faded = true) { TbrRoutes(state) }
@@ -630,7 +645,9 @@ private fun TbrRoutes(state: TbrDetailsUiState) {
             BarRow(
                 label = stringResource(UiStrings.chip_details_algorithm),
                 bar = it,
-                color = tempBasal.copy(alpha = ALGORITHM_ALPHA),
+                // As the insulin needed of the SMB dialog: a light fill with a border in the basal colour
+                color = tempBasal,
+                style = SegmentStyle.LIGHT,
                 onLabelClick = if (state.basalSum != null) ({ showBasalSum = true }) else null,
                 onLabelClickLabel = stringResource(UiStrings.chip_details_basal_how)
             )
@@ -684,7 +701,7 @@ private fun TbrRoutes(state: TbrDetailsUiState) {
                         value = it.bar?.text ?: stringResource(UiStrings.chip_details_none_value),
                         segments = buildList {
                             val bar = it.bar ?: return@buildList
-                            add(TrackSegment(0f, bar.fraction, if (it.active) basal else grey))
+                            add(if (it.active) TrackSegment(0f, bar.fraction, tempBasal, style = SegmentStyle.LIGHT) else TrackSegment(0f, bar.fraction, grey))
                             state.notGiven?.takeIf { _ -> it.active }?.let { ng -> add(TrackSegment(state.maxBasalFraction ?: 1f, ng.requestedFraction, basal, outline = true)) }
                         },
                         onLabelClick = { option = label to it },
@@ -886,7 +903,6 @@ private fun RateSumBar(rate: TbrRate, state: TbrDetailsUiState, used: Boolean, o
                     EquationTerm(it, stringResource(UiStrings.chip_details_max_label), result = true, limit = true)
                 }
             }
-            EquationNote(stringResource(UiStrings.chip_details_rate_floor_note))
         }
         rate.bars?.let { RateBars(it) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
@@ -897,7 +913,7 @@ private fun RateSumBar(rate: TbrRate, state: TbrDetailsUiState, used: Boolean, o
                 onClick = onBasalClick,
                 onClickLabel = stringResource(UiStrings.chip_details_basal_how)
             )
-            if (state.maxBasal.isNotEmpty() && rate.bars?.maxRateFraction != null) LegendItem(stringResource(UiStrings.chip_details_max, state.maxBasal), limit, SwatchStyle.DASHED_LINE)
+            if (state.maxBasal.isNotEmpty() && rate.bars?.maxRateFraction != null) LegendItem(stringResource(UiStrings.chip_details_max, state.maxBasal), limit, SwatchStyle.LINE)
         }
     }
 }
@@ -908,23 +924,10 @@ private fun RateSumBar(rate: TbrRate, state: TbrDetailsUiState, used: Boolean, o
  */
 @Composable
 private fun SmbLowTempBar(low: TbrSmbLowTemp, smbGiven: Boolean) {
-    val tempBasal = AapsTheme.elementColors.tempBasal
-    val target = AapsTheme.elementColors.tempTarget
-    // First the sums, then the BG line and the rate charts
+    // First the BG line the sums are made from, then the sums and the rate charts
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-        EquationRow(compact = true) {
-            EquationTerm(low.average, stringResource(UiStrings.chip_details_average), tempBasal)
-            EquationOp(if (low.belowTarget) Op.LESS else Op.GREATER_EQUAL)
-            EquationTerm(low.target, stringResource(CoreUiStrings.target_label), target)
-            EquationOp(Op.ARROW)
-            when {
-                low.sameAsNoSmb       -> EquationTerm(stringResource(UiStrings.chip_details_same_as_no_smb), "", result = true)
-                low.rate.isNotEmpty() -> EquationTerm(low.rate, low.duration, tempBasal, result = true)
-                else                  -> EquationTerm(stringResource(UiStrings.chip_details_state_keep_title), "", result = true)
-            }
-        }
-        low.hold?.let { HoldBackSums(it, low) }
         SmbAverageLine(low)
+        low.hold?.let { HoldBackSums(it, low) }
         low.bars?.let { RateBars(it) }
         if (low.note.isNotEmpty()) EquationNote(low.note)
         if (smbGiven && low.lowTempSet) EquationNote(stringResource(UiStrings.chip_details_smb_holds_basal))
@@ -949,8 +952,8 @@ private fun RateBars(bars: TbrRateBars) {
     val highest = maxOf(1f, bars.askedRateFraction, bars.pumpRateFraction, bars.maxRateFraction ?: 0f)
     val top = if (highest > 1f) highest * RATE_HEADROOM else 1f
     val tick = bars.askedFraction.takeIf { bars.showTick && bars.askedMinutes > 0 && bars.askedOff == null }
-    // % axis: 0, 50, 100 and max basal when it is above 100 %
-    val axis = listOfNotNull(0f, HALF_RATE, 1f, bars.maxRateFraction?.takeIf { it > 1f })
+    // % axis: 0, 100 and max basal when it is above 100 %
+    val axis = listOfNotNull(0f, 1f, bars.maxRateFraction?.takeIf { it > 1f })
     val axisLabels = axis.map { stringResource(CoreUiStrings.units_format_percent, (it * FULL_PERCENT).roundToInt()) }
     val measurer = rememberTextMeasurer()
     val gutter = with(LocalDensity.current) { (axisLabels.maxOf { measurer.measure(it, label).size.width }.toDp()) + AapsSpacing.small }
@@ -1023,21 +1026,34 @@ private fun RateBar(
         val h = size.height
         fun y(r: Float) = h * (1 - (r / top).coerceIn(0f, 1f))
         val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))
-        // The % axis, each label centred on its height and kept inside the chart
-        axis.forEachIndexed { i, r ->
+        // The % axis, each label centred on its height and kept inside the chart. The highest first: a label that
+        // would touch one already drawn is left out (0 % goes first, max basal and 100 % stay)
+        val drawn = mutableListOf<ClosedFloatingPointRange<Float>>()
+        axis.indices.sortedByDescending { axis[it] }.forEach { i ->
             val layout = layouts[i]
-            val ly = (y(r) - layout.size.height / 2f).coerceIn(0f, h - layout.size.height)
-            drawText(layout, topLeft = Offset(left - layout.size.width - 4.dp.toPx(), ly))
+            val ly = (y(axis[i]) - layout.size.height / 2f).coerceIn(0f, h - layout.size.height)
+            val span = ly..(ly + layout.size.height)
+            if (drawn.none { it.start < span.endInclusive && span.start < it.endInclusive }) {
+                drawn.add(span)
+                drawText(layout, topLeft = Offset(left - layout.size.width - 4.dp.toPx(), ly))
+            }
         }
         drawRoundRect(track, Offset(left, 0f), Size(w, h), CornerRadius(4.dp.toPx()))
         val split = left + w * until.coerceIn(0f, 1f)
         val basalY = y(1f)
+        // As the basal of the main graph: a light fill with a solid line on top
+        val lineWidth = 2.dp.toPx()
+        val rateY = y(rate)
         // Full basal after the temp
-        if (split < size.width) drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(split, basalY), Size(size.width - split, h - basalY))
+        if (split < size.width) {
+            drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(split, basalY), Size(size.width - split, h - basalY))
+            drawLine(color, Offset(split, basalY), Offset(size.width, basalY), lineWidth)
+        }
         if (split > left) {
-            val rateY = y(rate)
             // The rate of the temp, filled from the bottom
             if (rate > 0f) drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(left, rateY), Size(split - left, h - rateY))
+            drawLine(color, Offset(left, rateY), Offset(split, rateY), lineWidth)
+            if (split < size.width) drawLine(color, Offset(split, rateY), Offset(split, basalY), lineWidth)
             // Below the basal: the held back part is hollow
             val stroke = 1.5.dp.toPx()
             if (rate < 1f && rateY - basalY > stroke)
@@ -1048,19 +1064,18 @@ private fun RateBar(
                 drawRect(zeroColor, Offset(left, h - line), Size(split - left, line))
             }
         }
-        // 100 % = the basal
+        // 100 % = the basal, dashed; max basal a solid line, so the two do not look alike
         drawLine(quiet, Offset(left, basalY), Offset(size.width, basalY), 1.dp.toPx(), pathEffect = dash)
-        maxRate?.let { m -> drawLine(limit, Offset(left, y(m)), Offset(size.width, y(m)), 1.5.dp.toPx(), pathEffect = dash) }
+        maxRate?.let { m -> drawLine(limit, Offset(left, y(m)), Offset(size.width, y(m)), 1.5.dp.toPx()) }
         tick?.let { drawLine(ink, Offset(left + w * it, 0f), Offset(left + w * it, h), 2.dp.toPx()) }
     }
 }
 
 /** The rate charts: their height, the strength of the given part, room above the highest rate and the axes. */
 private val RATE_BAR_HEIGHT = 96.dp
-private const val HOLD_FILL_ALPHA = 0.8f
+private const val HOLD_FILL_ALPHA = 0.35f
 private const val RATE_HEADROOM = 1.1f
 private const val FULL_PERCENT = 100
-private const val HALF_RATE = 0.5f
 private const val HOLD_AXIS_START = "0"
 private const val HOLD_AXIS_HALF = 30
 private const val HOLD_AXIS_END = 60
@@ -1111,7 +1126,7 @@ private fun HoldBackSums(hold: TbrHoldBack, low: TbrSmbLowTemp) {
             hold.zeroTemp?.let {
                 EquationTerm(hold.minutes, minutes)
                 EquationOp(Op.ARROW)
-                EquationTerm(it, stringResource(UiStrings.chip_details_zero_temp_rate), tempBasal, result = true)
+                EquationTerm(it, stringResource(UiStrings.chip_details_zero_temp), tempBasal, result = true)
             }
         }
     }
@@ -1174,9 +1189,68 @@ private fun LowGuardSteps(low: TbrLowGuard) {
                 EquationTerm(low.basal, stringResource(CoreUiStrings.basal), tempBasal)
             }
             EquationOp(Op.ARROW)
-            EquationTerm(low.duration, stringResource(UiStrings.chip_details_zero_temp_rate), tempBasal, result = true)
+            EquationTerm(low.duration, stringResource(UiStrings.chip_details_zero_temp), tempBasal, result = true)
         }
         EquationNote(stringResource(UiStrings.chip_details_zero_temp_steps))
+    }
+}
+
+/** The check that ended the run on the basal, then the temp it set or asked for. */
+@Composable
+private fun CheckRow(check: TbrCheck) {
+    val delta = AapsTheme.generalColors.bgDelta
+    val tempBasal = AapsTheme.elementColors.tempBasal
+    EquationBox {
+        // How Δ min is made, for the two delta checks
+        check.pick?.let { DeltaPickRow(it) }
+        EquationRow(compact = true) {
+            when (check.kind) {
+                TbrCheckKind.NAIVE_40    -> {
+                    EquationTerm(check.left, stringResource(UiStrings.chip_details_naive))
+                    EquationOp(Op.LESS)
+                    EquationTerm(check.right, "")
+                }
+                TbrCheckKind.RISING, TbrCheckKind.DELTA_BELOW -> {
+                    EquationTerm(check.left, stringResource(UiStrings.chip_details_min_delta_label), delta)
+                    EquationOp(if (check.kind == TbrCheckKind.RISING) Op.GREATER else Op.LESS)
+                    EquationTerm(check.right, stringResource(UiStrings.chip_details_expected_delta_label))
+                }
+                TbrCheckKind.IN_RANGE    -> {
+                    EquationOp(Op.MIN_OPEN)
+                    EquationTerm(check.left, stringResource(UiStrings.chip_details_eventual))
+                    EquationOp(Op.COMMA)
+                    EquationTerm(check.left2, stringResource(UiStrings.chip_details_pred_low))
+                    EquationOp(Op.CLOSE)
+                    EquationOp(Op.LESS)
+                    EquationTerm(check.right, stringResource(UiStrings.chip_details_max_bg), AapsTheme.elementColors.tempTarget)
+                }
+                TbrCheckKind.IOB_MAX     -> {
+                    EquationTerm(check.left, stringResource(CoreUiStrings.iob), iobColor())
+                    EquationOp(Op.GREATER)
+                    EquationTerm(check.right, stringResource(UiStrings.chip_details_max_iob), limit = true)
+                }
+            }
+            if (check.result.isNotEmpty()) {
+                EquationOp(Op.ARROW)
+                EquationTerm(check.result, stringResource(CoreUiStrings.temp_basal), tempBasal, result = true)
+            }
+        }
+    }
+}
+
+/** The running temp was kept: asked → running at the time of the run, then the rule that kept it. */
+@Composable
+private fun KeepChain(keep: TbrKeep) {
+    val tempBasal = AapsTheme.elementColors.tempBasal
+    EquationBox {
+        EquationRow(compact = true) {
+            if (keep.asked.isNotEmpty()) {
+                EquationTerm(keep.asked, stringResource(UiStrings.chip_details_asked), tempBasal)
+                EquationOp(Op.ARROW)
+            }
+            EquationTerm(keep.running, stringResource(UiStrings.chip_details_running_at, keep.runAt), tempBasal, result = true)
+        }
+        EquationNote(keep.rule)
     }
 }
 
@@ -1192,11 +1266,9 @@ private fun LowTempRate(low: TbrLowTemp) {
             EquationTerm(low.insulinReq, stringResource(UiStrings.chip_details_needed), insulin)
             EquationOp(Op.TIMES_2)
             EquationOp(if (low.rateApprox) Op.APPROX else Op.EQUALS)
-            EquationTerm(low.rate, stringResource(CoreUiStrings.units_insulin_rate), result = !low.zeroTemp)
-            if (low.zeroTemp) {
-                EquationOp(Op.ARROW)
-                EquationTerm(low.result, low.duration, tempBasal, result = true)
-            }
+            EquationTerm(low.rate, stringResource(CoreUiStrings.units_insulin_rate))
+            EquationOp(Op.ARROW)
+            EquationTerm(low.result, stringResource(if (low.zeroTemp) UiStrings.chip_details_zero_temp else CoreUiStrings.temp_basal), tempBasal, result = true)
         }
         if (low.zeroTemp) EquationNote(stringResource(UiStrings.chip_details_zero_temp_below_0))
     }

@@ -59,9 +59,6 @@ class SensitivityOref1Plugin(
     aapsLogger, rh, preferences, notificationManager
 ), PluginConstraints {
 
-    /** Display only: the result that holds the deviation arrays, see detectSensitivity. */
-    private var lastWithDeviations: AutosensResult? = null
-
     override fun detectSensitivity(
         ads: AutosensDataStore,
         fromTime: Long,
@@ -221,9 +218,7 @@ class SensitivityOref1Plugin(
         output.maxDailyBasal = profile.getMaxDailyBasal().finiteOrNull()
         output.deviations8h = sortedDeviations[0]
         output.deviations24h = sortedDeviations[1]
-        // Only the newest result keeps the arrays, so memory does not grow with the autosens history
-        lastWithDeviations?.let { it.deviations8h = null; it.deviations24h = null }
-        lastWithDeviations = output
+        // PrepareGraphDataRunner.publishAds keeps the arrays only on the newest result of the published store
         aapsLogger.debug(
             LTag.AUTOSENS, "Sensitivity to: "
                 + dateUtil.dateAndTimeString(toTime) +

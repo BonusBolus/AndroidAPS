@@ -7,6 +7,7 @@ import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.CurrentTemp
 import app.aaps.core.interfaces.aps.GlucoseStatus
 import app.aaps.core.interfaces.aps.IobTotal
+import app.aaps.core.interfaces.aps.KeepRule
 import app.aaps.core.interfaces.aps.MealData
 import app.aaps.core.interfaces.aps.OapsProfile
 import app.aaps.core.interfaces.aps.Predictions
@@ -151,6 +152,15 @@ class DetermineBasalSMB(
     private fun getMaxSafeBasal(profile: OapsProfile): Double =
         min(profile.max_basal, min(profile.max_daily_safety_multiplier * profile.max_daily_basal, profile.current_basal_safety_multiplier * profile.current_basal))
 
+    /** Display only: which rule kept the running temp, what was asked and what runs. */
+    private fun RtDetails.kept(rule: KeepRule, askedRate: Double?, askedMinutes: Int?, temp: CurrentTemp) {
+        keepRule = rule
+        keepAskedRate = askedRate?.finiteOrNull()
+        keepAskedMinutes = askedMinutes
+        keepTempRate = temp.rate.finiteOrNull()
+        keepTempMinutes = temp.duration
+    }
+
     fun setTempBasal(_rate: Double, duration: Int, profile: OapsProfile, rT: RT, currenttemp: CurrentTemp): RT {
         //var maxSafeBasal = min(profile.max_basal, 3 * profile.max_daily_basal, 4 * profile.current_basal);
 
@@ -173,7 +183,7 @@ class DetermineBasalSMB(
         val suggestedRate = round_basal(rate)
         if (currenttemp.duration > (duration - 10) && currenttemp.duration <= 120 && suggestedRate <= currenttemp.rate * 1.2 && suggestedRate >= currenttemp.rate * 0.8 && duration > 0) {
             rT.reason.append(" ${currenttemp.duration}m left and ${currenttemp.rate.withoutZeros()} ~ req ${suggestedRate.withoutZeros()}U/hr: no temp required")
-            rT.details?.keptRunningTemp = true // display only
+            rT.details?.kept(KeepRule.CLOSE_TO_ASKED, suggestedRate, duration, currenttemp) // display only
             return rT
         }
 
@@ -186,7 +196,7 @@ class DetermineBasalSMB(
                     return rT
                 } else {
                     reason(rT, "Suggested rate is same as profile rate, no temp basal is active, doing nothing")
-                    rT.details?.keptRunningTemp = true // display only
+                    rT.details?.kept(KeepRule.NEUTRAL_NO_TEMP, suggestedRate, duration, currenttemp) // display only
                     return rT
                 }
             } else {
@@ -228,7 +238,7 @@ class DetermineBasalSMB(
             rT.rate = 0.0
         } else {
             rT.reason.append("Temp ${currenttemp.rate} <= current basal ${round(basal, 2)}U/hr; doing nothing. ")
-            rT.details?.keptRunningTemp = true // display only
+            rT.details?.kept(KeepRule.ABORTED, null, null, currenttemp) // display only
         }
         return rT
     }
@@ -421,6 +431,7 @@ class DetermineBasalSMB(
         // Display only
         details.deviation = deviation.toDouble()
         details.bgi = bgi.finiteOrNull()
+        details.activity = iob_data.activity.finiteOrNull() // display only
         details.deviationDeltaFrom = deviationDeltaFrom
         details.deviationDelta = when (deviationDeltaFrom) {
             0    -> minDelta
@@ -1124,7 +1135,7 @@ class DetermineBasalSMB(
                 }
                 if (currenttemp.duration > 15 && (round_basal(basal) == round_basal(currenttemp.rate))) {
                     rT.reason.append(", temp " + currenttemp.rate + " ~ req " + round(basal, 2).withoutZeros() + "U/hr. ")
-                    details.keptRunningTemp = true // display only
+                    details.kept(KeepRule.SAME_AS_BASAL, round_basal(basal), 30, currenttemp) // display only
                     return rT
                 } else {
                     rT.reason.append("; setting current basal of ${round(basal, 2)} as temp. ")
@@ -1168,7 +1179,7 @@ class DetermineBasalSMB(
             }
             if (currenttemp.duration > 5 && rate >= currenttemp.rate * 0.8) {
                 rT.reason.append(", temp ${currenttemp.rate} ~< req ${round(rate, 2)}U/hr. ")
-                details.keptRunningTemp = true // display only
+                details.kept(KeepRule.LOW_CLOSE, rate, 30, currenttemp) // display only
                 return rT
             } else {
                 // calculate a long enough zero temp to eventually correct back up to target
@@ -1215,7 +1226,7 @@ class DetermineBasalSMB(
                 }
                 if (currenttemp.duration > 15 && (round_basal(basal) == round_basal(currenttemp.rate))) {
                     rT.reason.append(", temp " + currenttemp.rate + " ~ req " + round(basal, 2).withoutZeros() + "U/hr. ")
-                    details.keptRunningTemp = true // display only
+                    details.kept(KeepRule.SAME_AS_BASAL, round_basal(basal), 30, currenttemp) // display only
                     return rT
                 } else {
                     rT.reason.append("; setting current basal of ${round(basal, 2)} as temp. ")
@@ -1231,7 +1242,7 @@ class DetermineBasalSMB(
                 rT.reason.append("${convert_bg(eventualBG)}-${convert_bg(minPredBG)} in range: no temp required")
                 if (currenttemp.duration > 15 && (round_basal(basal) == round_basal(currenttemp.rate))) {
                     rT.reason.append(", temp ${currenttemp.rate} ~ req ${round(basal, 2).withoutZeros()}U/hr. ")
-                    details.keptRunningTemp = true // display only
+                    details.kept(KeepRule.SAME_AS_BASAL, round_basal(basal), 30, currenttemp) // display only
                     return rT
                 } else {
                     rT.reason.append("; setting current basal of ${round(basal, 2)} as temp. ")
@@ -1250,7 +1261,7 @@ class DetermineBasalSMB(
             rT.reason.append("IOB ${round(iob_data.iob, 2)} > max_iob $max_iob")
             if (currenttemp.duration > 15 && (round_basal(basal) == round_basal(currenttemp.rate))) {
                 rT.reason.append(", temp ${currenttemp.rate} ~ req ${round(basal, 2).withoutZeros()}U/hr. ")
-                details.keptRunningTemp = true // display only
+                details.kept(KeepRule.SAME_AS_BASAL, round_basal(basal), 30, currenttemp) // display only
                 return rT
             } else {
                 rT.reason.append("; setting current basal of ${round(basal, 2)} as temp. ")
@@ -1406,7 +1417,7 @@ class DetermineBasalSMB(
 
             if (currenttemp.duration > 5 && (round_basal(rate) <= round_basal(currenttemp.rate))) { // if required temp <~ existing temp basal
                 rT.reason.append("temp ${(currenttemp.rate).toFixed2()} >~ req ${round(rate, 2).withoutZeros()}U/hr. ")
-                details.keptRunningTemp = true // display only
+                details.kept(KeepRule.HIGH_ENOUGH, round_basal(rate), 30, currenttemp) // display only
                 return rT
             }
 

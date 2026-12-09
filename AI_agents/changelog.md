@@ -82,6 +82,20 @@
   ("0.00 · 30m"). Hold back labels are short ("Asked: −0.56 U · 42 min"), with the long text on a tap.
 - SMB dialog: guard lanes a bit lower; max IOB shows a needed below 0 as striped IOB that is too much.
 - COB Abs & dev: axis units and tick labels that never repeat. Target chart: steps stay vertical after a gap.
+- Algorithm: determine_basal stores the insulin activity and which rule kept the running temp, with the rate
+  asked and the temp it saw (RtDetails, KeepRule). Display only: no calculation changed.
+- Autosens: the 8 h and 24 h deviation charts no longer go empty. A calculation for another store (history
+  browser, a newer run) cleared the arrays of a result that was already shown; now each store drops the arrays
+  only of its own older results. Autosens is a percent again in the titles and headers.
+- Temp basal dialog: rates are "rate · min" everywhere (state box title, asked, results). A kept temp shows a
+  chain: asked → running at the time of the run, and the rule that kept it. The in range, delta and max IOB
+  checks are shown as sums. The zero temp guard shows also when the temp was kept. Rate charts: axis 0/100 %/max
+  with labels that never overlap, a solid max line and a light basal fill with a step line on top.
+- SMB dialog: BGI opens its sum (− activity × ISF × 5). Max delta and min delta show which delta was taken.
+  The max SMB popup: COB ÷ IC, then the IOB check, SMB | UAM minutes, the exact sum and a bar of the rounding to
+  0.1 U. The funnel max label moves one row down when it hits the "0".
+- COB dialog: the wizard's normal and eCarbs entries are one meal. In max(dev, MCI) only the used value is in
+  colour, the other is crossed out. Target chart: the temp target colour covers the whole temp target.
 ## UI
 
 - Overview: show the profile glucose target and the current sensitivity-adjusted target, with the active target highlighted. Use a direction arrow for the adjusted target.

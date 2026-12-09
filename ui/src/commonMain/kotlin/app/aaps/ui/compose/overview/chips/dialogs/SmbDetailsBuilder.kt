@@ -170,6 +170,10 @@ class SmbDetailsBuilder(
         val uamCheck = if (iob != null && cob != null && carbRatio != null && carbRatio > 0.0 && uamFlag != null && (iob > cob / carbRatio && iob > 0.0) == uamFlag)
             listOf(df.to2Decimal(iob), df.to0Decimal(cob), df.to1Decimal(carbRatio), df.to2Decimal(cob / carbRatio))
         else null
+        // round( basal × minutes ÷ 60 , 1 ) = maxBolus: the sum before the rounding, on its own 0..1 scale
+        val exactMax = d?.smbMinutes?.let { m -> currentBasal?.let { it * m / 60 } }
+        val maxScale = maxOf(exactMax ?: 0.0, maxBolus ?: 0.0).takeIf { it > 0.0 }?.times(MAX_SMB_HEADROOM) ?: 1.0
+        fun maxSmbAt(u: Double) = (u / maxScale).coerceIn(0.0, 1.0).toFloat()
         return SmbChain(
             needed = df.to2Decimal(needed),
             negative = needed <= 0.0,
@@ -201,7 +205,11 @@ class SmbDetailsBuilder(
             maxFraction = maxBolus?.let { at(it) },
             limitedFraction = if (ran && limited != null) at(limited) else at(0.0),
             smbFraction = if (ran && smb != null) at(smb) else at(0.0),
-            stepCount = if (ran && smb != null && step != null) (smb / step).roundToInt() else 0
+            stepCount = if (ran && smb != null && step != null) (smb / step).roundToInt() else 0,
+            maxSmbExact = exactMax?.let { df.to3Decimal(it) }.orEmpty(),
+            maxSmbExactFraction = exactMax?.let { maxSmbAt(it) } ?: 0f,
+            maxSmbRoundedFraction = maxBolus?.let { maxSmbAt(it) } ?: 0f,
+            maxSmbSteps = maxBolus?.let { (it / MAX_SMB_STEP).roundToInt() } ?: 0
         )
     }
 
@@ -252,6 +260,12 @@ class SmbDetailsBuilder(
 
         /** The needed → SMB bars: 0 at 12 % of the width. */
         private const val SMB_ZERO = 0.12
+
+        /** Max SMB is rounded to 0.1 U: `round( … , 1 )` in `DetermineBasalSMB`. */
+        private const val MAX_SMB_STEP = 0.1
+
+        /** Room after the larger of the exact and the rounded max SMB on their bars. */
+        private const val MAX_SMB_HEADROOM = 1.25
 
         /** The max IOB bars: 0 at 15 % of the width, max IOB (bar 1) or the insulin needed (bar 2) at 80 %. */
         private const val IOB_ZERO = 0.15

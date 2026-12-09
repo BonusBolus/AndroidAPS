@@ -34,9 +34,9 @@ class ChipDetailsDialogsTest {
     @Test
     fun `autosens dialog shows the bars and the sum`() {
         compose.setAapsContent(AapsScreenFixture()) { AutosensDetailsDialog(ChipDetailsSamples.autosens, onDismiss = {}) }
-        assertShown("Autosens 1.00", "Median 8 h", "1.05")
+        assertShown("Autosens 100%", "Median 8 h", "1.05")
         // How the ratio comes from the TDD is shown in the dialog itself
-        assertShown("Autosens in algorithm 1.15", "38.2 U", "25.6 U", "268 g", "180 g", "×1.49", "1.29", "1.15", "Carbs × 60%")
+        assertShown("Autosens in algorithm 115%", "38.2 U", "25.6 U", "268 g", "180 g", "×1.49", "1.29", "1.15", "Carbs × 60%")
         compose.onNodeWithContentDescription("Autosens range from 0.70 to 1.20. Ratio in the algorithm: 1.15").assertExists()
         // One description for both period charts
         compose.onAllNodesWithContentDescription("Deviations of the last 8 hours, median 0.02; of the last 24 hours, median 0.00").assertCountEquals(2)

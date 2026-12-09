@@ -16,6 +16,8 @@ import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.fr
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.niceRange
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.round
 import dev.zacsweers.metro.Inject
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Builds the target dialog. The sum is shown only when the algorithm says it changed the target
@@ -153,7 +155,11 @@ class TargetDetailsBuilder(
             currentReason = nowTempTarget?.reason,
             profile = steps(profile),
             algorithm = steps(algorithm),
-            tempTargets = tempParts.flatMap { (tt, list) -> steps(list).map { TempTargetPart(it, tt.reason) } },
+            // The colour covers the whole temp target, not only its loop runs: from its start (or the window start) to its end (or now)
+            tempTargets = tempParts.flatMap { (tt, list) ->
+                val full = listOf(max(tt.timestamp, start) to list.first().second) + list + (min(tt.timestamp + tt.duration, now) to list.last().second)
+                steps(full.distinctBy { it.first }).map { TempTargetPart(it, tt.reason) }
+            },
             floorY = if (floor in lo..hi) fraction(floor, lo, hi) else null,
             xTicks = source.timeTicks(start, now, now, 12),
             yTicks = source.valueTicks(ticks, lo, hi) { if (source.isMmol) df.to1Decimal(it) else df.to0Decimal(it) }

@@ -73,6 +73,8 @@ data class CobDetailsUiState(
     val deviation: String,
     /** The lowest deviation that is used (min carb impact), in the BG unit, e.g. "0.44". */
     val minDeviation: String,
+    /** True when the min carb impact is above the deviation, so max() takes it. */
+    val minUsed: Boolean = false,
     /** The IC in g/U, e.g. "10". */
     val ic: String,
     /** The ISF for carbs (average ISF of the last 24 h), in the BG unit, e.g. "5.1". */
@@ -208,6 +210,8 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
     val gramsPerHour = stringResource(UiStrings.chip_details_grams_per_hour)
     val badgeColor = MaterialTheme.colorScheme.outlineVariant
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    // The deviation colour of carb absorption, as the columns of the chart
+    val devColor = deviationColor(DeviationType.CSF)
     // Off by default: the BGI line, on the deviation scale
     var showBgi by rememberSaveable { mutableStateOf(false) }
     // The fully absorbed meals: off, unless there is no active meal
@@ -341,9 +345,10 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
         else EquationBox {
             EquationRow(dense = true) {
                 EquationOp(Op.MAX_OPEN)
-                EquationTerm(state.deviation, stringResource(UiStrings.chip_details_dev_short), onClick = { info = CobInfo.DEVIATION })
+                // Only the value max() takes is coloured, the other is crossed out
+                EquationTerm(state.deviation, stringResource(UiStrings.chip_details_dev_short), devColor.takeUnless { state.minUsed }, struck = state.minUsed, onClick = { info = CobInfo.DEVIATION })
                 EquationOp(Op.COMMA)
-                EquationTerm(state.minDeviation, stringResource(UiStrings.chip_details_mci_short), cob, onClick = { info = CobInfo.MIN })
+                EquationTerm(state.minDeviation, stringResource(UiStrings.chip_details_mci_short), cob.takeIf { state.minUsed }, struck = !state.minUsed, onClick = { info = CobInfo.MIN })
                 EquationOp(Op.CLOSE)
                 EquationOp(Op.TIMES)
                 EquationTerm(state.ic, stringResource(CoreUiStrings.ic_short), AapsTheme.elementColors.carbs)
@@ -403,7 +408,7 @@ private fun AbsDevInfo(chart: CobChart, minSum: CobMinSum?, cob: Color, quiet: C
             EquationNote(stringResource(UiStrings.chip_details_abs_info))
         }
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-            SectionHeader(stringResource(UiStrings.chip_details_deviation), quiet)
+            SectionHeader(stringResource(UiStrings.chip_details_deviation), deviationColor(DeviationType.CSF))
             EquationNote(stringResource(UiStrings.chip_details_dev_info))
         }
         // Why the MCI in g/h moves, before the charts that show it

@@ -22,9 +22,9 @@ internal object ChipDetailsSamples {
     )
 
     val autosens = AutosensDetailsUiState(
-        lines = listOf(DialogLine("Autosens: 1.00"), DialogLine("Autosens in algorithm: 1.15", emphasis = LineEmphasis.VALUE)),
+        lines = listOf(DialogLine("Autosens Value: 100%"), DialogLine("Autosens in algorithm: 115%", emphasis = LineEmphasis.VALUE)),
         calc = AutosensCalc(
-        autosensValue = "1.00",
+        autosensValue = "100%",
         bgUnit = "mmol/L",
         deviations = DeviationStrips(
             period8h = deviationColumns(listOf(0.28f, 0.37f, 0.43f, 0.47f, 0.5f, 0.51f, 0.52f, 0.54f, 0.55f, 0.58f, 0.62f, 0.67f, 0.73f, 0.81f), 0.525f),
@@ -47,6 +47,7 @@ internal object ChipDetailsSamples {
         carbs7dAvg = BarValue("180 g", 0.67f),
         carbsFactor = "1.29",
         algorithmRatio = "1.15",
+        algorithmPercent = "115%",
         scale = RatioScale(bandStart = null, bandEnd = null, one = 0.417f, result = 0.542f, minLabel = "0.70", maxLabel = "1.20", oneLabel = "1.00")
         ),
         history = RatioHistory(
@@ -329,7 +330,7 @@ internal object ChipDetailsSamples {
         state = StateBoxState("Zero temp", "With the SMB, basal is held back.", StateTone.ACTIVE),
         smbGiven = "0.30 U",
         smbLowTemp = TbrSmbLowTemp(
-            naive = "1.6", minIob = "3.2", target = "4.8", rate = "0.00", duration = "30 min",
+            naive = "1.6", minIob = "3.2", target = "4.8", duration = "30 min",
             average = "2.4", naiveFraction = 0.08f, minIobFraction = 0.46f, averageFraction = 0.27f, targetFraction = 0.83f,
             bars = TbrRateBars(askedFraction = 23 / 60f, askedMinutes = 23, asked = "-0.23 U · 23 min", pumpFraction = 0.5f, pumpRateFraction = 0.23f, pump = "-0.23 U · 30 min",
                 askedInfo = "The SMB route asks to hold back 0.23 U: 23 min of the profile basal 0.60 U/h.", pumpInfo = "The pump holds back 0.23 U: 0.14 U/h for 30 min.", hold = true),

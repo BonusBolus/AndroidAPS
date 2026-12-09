@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
@@ -148,8 +150,6 @@ internal object Op {
     const val LN_OPEN = "ln("
     const val PLUS_ONE_CLOSE = "+ 1 )"
     const val GREATER_EQUAL = "≥"
-    const val ROUND_OPEN = "round("
-    const val DIVIDE_60_ROUND_1 = "÷ 60 , 1 )"
     const val HALF_TIMES_OPEN = "½ × ("
     const val CARBS_DAMPING = "− 1 ) × 0.6 + 1"
 }
@@ -629,12 +629,13 @@ internal fun BarRow(
     markerFraction: Float? = null,
     markerColor: Color = Color.Unspecified,
     onLabelClick: (() -> Unit)? = null,
-    onLabelClickLabel: String? = null
+    onLabelClickLabel: String? = null,
+    style: SegmentStyle = SegmentStyle.SOLID
 ) =
     BarRow(
         label = label,
         value = bar.text,
-        segments = listOf(TrackSegment(0f, bar.fraction, color)),
+        segments = listOf(TrackSegment(0f, bar.fraction, color, style = style)),
         share = bar.share,
         markerFraction = markerFraction,
         markerColor = markerColor,
@@ -800,6 +801,8 @@ internal fun StackedBarRows(
     val zeroColor = MaterialTheme.colorScheme.onSurfaceVariant
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val label = limitLabel.takeIf { limitFraction != null }.orEmpty()
+    // The extra height when the limit label moved under the "0", in px: set by the layout of the label
+    var labelDrop by remember { mutableIntStateOf(0) }
     val band = when {
         label.isNotEmpty()     -> LIMIT_LABEL_SPACE
         zeroFraction != null   -> ZERO_LABEL_SPACE
@@ -811,7 +814,7 @@ internal fun StackedBarRows(
             .drawWithContent {
                 drawContent()
                 fun x(f: Float) = barX(f, size.width, spacing.toPx(), hasShare, rtl)
-                val bottom = size.height - band.toPx()
+                val bottom = size.height - band.toPx() - labelDrop
                 ramp?.let { (from, to) ->
                     val start = x(from)
                     val end = x(to)
@@ -834,7 +837,7 @@ internal fun StackedBarRows(
             }
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(spacing), content = content)
-        if (band > 0.dp) Box(modifier = Modifier.fillMaxWidth().height(band)) {
+        if (band > 0.dp) Box(modifier = Modifier.fillMaxWidth().heightIn(min = band)) {
             if (label.isNotEmpty() && limitFraction != null) Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
@@ -847,7 +850,14 @@ internal fun StackedBarRows(
                         val placeable = measurable.measure(constraints.copy(minWidth = 0))
                         val center = barX(limitFraction, constraints.maxWidth.toFloat(), spacing.toPx(), hasShare, rtl)
                         val left = (center - placeable.width / 2f).coerceIn(0f, (constraints.maxWidth - placeable.width).toFloat().coerceAtLeast(0f))
-                        layout(constraints.maxWidth, placeable.height) { placeable.place(left.toInt(), 0) }
+                        // Over the "0" of the zero line: one row lower
+                        val zero = zeroFraction?.let { z ->
+                            val zeroX = barX(z, constraints.maxWidth.toFloat(), spacing.toPx(), hasShare, rtl)
+                            val zeroLabel = measurer.measure(ZERO_LABEL, zeroStyle).size
+                            zeroLabel.height.takeIf { zeroX + zeroLabel.width / 2f + LABEL_GAP.toPx() > left && zeroX - zeroLabel.width / 2f - LABEL_GAP.toPx() < left + placeable.width }
+                        } ?: 0
+                        labelDrop = zero
+                        layout(constraints.maxWidth, placeable.height + zero) { placeable.place(left.toInt(), zero) }
                     }
                     .then(if (onLimitClick != null) Modifier.clickable(role = Role.Button, onClickLabel = onLimitClickLabel, onClick = onLimitClick) else Modifier)
             )
@@ -863,6 +873,9 @@ private val LIMIT_LABEL_SPACE = 18.dp
 
 /** Room under stacked bars for the "0" of the zero line. */
 private val ZERO_LABEL_SPACE = 14.dp
+
+/** The smallest gap between the limit label and the "0" of [StackedBarRows] before the limit label moves down. */
+private val LABEL_GAP = 4.dp
 
 /** The zero line is thinner than a limit line. */
 private const val ZERO_LINE_SHARE = 0.75f

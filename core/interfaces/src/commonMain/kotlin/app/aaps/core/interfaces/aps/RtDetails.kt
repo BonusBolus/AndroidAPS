@@ -55,6 +55,8 @@ data class RtDetails(
     var deviation: Double? = null,
     /** The BG change from insulin alone in mg/dL per 5 min: −activity × sens × 5. */
     var bgi: Double? = null,
+    /** The insulin activity of the run in U per minute, as [bgi] used it. */
+    var activity: Double? = null,
     /** The delta dev was made from in mg/dL per 5 min: min delta, else min avg delta (the lower of the short and long average), else the long average delta. */
     var deviationDelta: Double? = null,
     /** Which delta [deviationDelta] is: 0 = min delta, 1 = min avg delta, 2 = long average delta. */
@@ -198,8 +200,15 @@ data class RtDetails(
     var smbHoldBackMinutes: Int? = null,
     /** The rate of the 30 min SMB low temp in U/h, set only when less than 30 minutes are held back. */
     var smbLowTempRate: Double? = null,
-    /** True when the run ended and left the running temp basal (or no temp) as it was. */
-    var keptRunningTemp: Boolean? = null,
+    /** Which rule left the running temp basal (or no temp) as it was. Null when the run set or cancelled a temp. */
+    var keepRule: KeepRule? = null,
+    /** The rate the run asked for when it kept the running temp, in U/h. */
+    var keepAskedRate: Double? = null,
+    /** The minutes the run asked for when it kept the running temp. */
+    var keepAskedMinutes: Int? = null,
+    /** The running temp the run kept: its rate in U/h and its minutes left, as the run saw them. */
+    var keepTempRate: Double? = null,
+    var keepTempMinutes: Int? = null,
 
     // The predictions before the clamp to 39..401 mg/dL and before the flat end is cut off, rounded to
     // whole mg/dL. Set only when that changed the curve, so the device status stays small. Null when a
@@ -219,6 +228,34 @@ enum class TempBasalPath {
 
     /** The low temp that holds basal back after an SMB (worstCaseInsulinReq / durationReq). */
     SMB_LOW_TEMP
+}
+
+/**
+ * Why determine_basal left the running temp basal as it was.
+ *
+ * Do not add or rename values: an unknown enum value fails decoding of the stored and uploaded RT on an older
+ * build (ignoreUnknownKeys does not cover enum values). Add a new field instead.
+ */
+@Serializable
+enum class KeepRule {
+
+    /** `setTempBasal`: more than (asked minutes − 10) left, at most 120, and the asked rate within ±20 % of the temp. */
+    CLOSE_TO_ASKED,
+
+    /** `setTempBasal`: the asked rate is the profile basal, skip neutral temps is on and no temp runs. */
+    NEUTRAL_NO_TEMP,
+
+    /** The basal was asked: a temp with more than 15 minutes left runs at that basal (pump steps). */
+    SAME_AS_BASAL,
+
+    /** Low temp: a temp with more than 5 minutes left runs, and the asked rate is at least 80 % of it. */
+    LOW_CLOSE,
+
+    /** High temp: a temp with more than 5 minutes left runs at or above the asked rate (pump steps). */
+    HIGH_ENOUGH,
+
+    /** The run was aborted on a value that is not finite, and the temp was at or below the basal. */
+    ABORTED
 }
 
 /** The value, or null when it is not finite. */

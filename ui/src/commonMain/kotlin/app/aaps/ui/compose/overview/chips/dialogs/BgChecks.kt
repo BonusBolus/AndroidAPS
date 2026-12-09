@@ -97,7 +97,9 @@ data class DeltaRow(
     val limitFraction: Float,
     val broken: Boolean = false,
     val bad: Boolean = false,
-    val bg: String = ""
+    val bg: String = "",
+    /** How the delta is picked from the stored deltas. Null when they are not stored. */
+    val pick: DeltaPick? = null
 )
 
 /**
@@ -556,22 +558,34 @@ private fun DeltaRows(delta: DeltaCheck) {
     }
     delta.minDelta?.let { row ->
         val name = stringResource(UiStrings.chip_details_min_delta_label)
+        // Only with SMB off: say why this row is here
+        EquationNote(stringResource(UiStrings.chip_details_min_delta_smb_off))
         DeltaRowView(row, name, stringResource(UiStrings.chip_details_delta_expected, row.limit), color, onClick = { info = false }, onClickLabel = stringResource(UiStrings.chip_details_what_is, name))
     }
     info?.let { max ->
         InfoDialog(stringResource(if (max) UiStrings.chip_details_delta_info_title else UiStrings.chip_details_min_delta_info_title), onDismiss = { info = null }) {
-            val row = delta.maxDelta
-            if (max && row != null && row.bg.isNotEmpty()) EquationBox {
-                // max Δ < 20 % × BG = limit
-                EquationRow(compact = true) {
-                    EquationTerm(row.value, stringResource(UiStrings.chip_details_max_delta_label), if (row.bad) MaterialTheme.colorScheme.error else color)
-                    EquationOp(if (row.bad) Op.GREATER else Op.LESS)
-                    EquationTerm(stringResource(CoreUiStrings.units_format_percent, MAX_DELTA_PERCENT), "")
-                    EquationOp(Op.TIMES)
-                    EquationTerm(row.bg, stringResource(CoreUiStrings.bg_label))
-                    EquationOp(Op.EQUALS)
-                    EquationTerm(row.limit, stringResource(UiStrings.chip_details_limit_label), result = true, limit = true)
-                }
+            val row = if (max) delta.maxDelta else delta.minDelta
+            if (row != null) EquationBox {
+                // First how the delta is picked, then the check
+                row.pick?.let { DeltaPickRow(it) }
+                if (max && row.bg.isNotEmpty())
+                    // max Δ < 20 % × BG = limit
+                    EquationRow(compact = true) {
+                        EquationTerm(row.value, stringResource(UiStrings.chip_details_max_delta_label), if (row.bad) MaterialTheme.colorScheme.error else color)
+                        EquationOp(if (row.bad) Op.GREATER else Op.LESS)
+                        EquationTerm(stringResource(CoreUiStrings.units_format_percent, MAX_DELTA_PERCENT), "")
+                        EquationOp(Op.TIMES)
+                        EquationTerm(row.bg, stringResource(CoreUiStrings.bg_label))
+                        EquationOp(Op.EQUALS)
+                        EquationTerm(row.limit, stringResource(UiStrings.chip_details_limit_label), result = true, limit = true)
+                    }
+                if (!max)
+                    // min Δ < expected Δ: the basal (bad), else on to the rest of the run
+                    EquationRow(compact = true) {
+                        EquationTerm(row.value, stringResource(UiStrings.chip_details_min_delta_label), color)
+                        EquationOp(if (row.bad) Op.LESS else Op.GREATER_EQUAL)
+                        EquationTerm(row.limit, stringResource(UiStrings.chip_details_expected_delta_label), result = true)
+                    }
             }
             EquationNote(stringResource(if (max) UiStrings.chip_details_delta_info else UiStrings.chip_details_min_delta_info))
         }
@@ -590,8 +604,10 @@ private fun DeltaRowView(row: DeltaRow, name: String, limitLabel: String, color:
                 if (row.valueFraction >= row.zero) TrackSegment(row.zero, row.valueFraction, fill, broken = row.broken)
                 else TrackSegment(row.valueFraction, row.zero, fill, style = SegmentStyle.NEGATIVE)
             ),
-            // Only the limit label opens the popup: the name is plain
-            emphasis = color
+            emphasis = color,
+            // The name and the limit label open the same popup
+            onLabelClick = onClick,
+            onLabelClickLabel = onClickLabel
         )
     }
 }

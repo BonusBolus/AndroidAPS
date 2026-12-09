@@ -339,7 +339,7 @@ internal class ChipDetailsBuildersTest {
     @Test
     fun `smb path with an smb given shows the low temp and the rate without smb`() {
         val s = tbr().build(run(rt(smbDetails, rate = 0.0, duration = 30, units = 0.3), smbGiven = 0.3), 1.0, null, null)
-        assertThat(s.smbLowTemp!!.rate).isEqualTo("0.00")
+        assertThat(s.smbLowTemp!!.lowTempSet).isTrue()
         assertThat(s.smbLowTemp!!.belowTarget).isTrue()
         // Without SMB: basal + 2 × needed, "≈" because the running temp of the run is not known
         assertThat(s.noSmb.bar!!.text).isEqualTo("≈ 1.60 · 30m")
@@ -421,12 +421,10 @@ internal class ChipDetailsBuildersTest {
         assertThat(low.belowTarget).isTrue()
         assertThat(low.lowTempSet).isFalse()
         assertThat(low.note).isEqualTo("No low temp: the SMB is smaller than one pump step.")
-        assertThat(low.sameAsNoSmb).isTrue()
         // M1: the high temp 1.60 is not the same as without SMB (the basal)
         val m1Low = tbr().build(run(rt(m1, rate = 1.6, duration = 30).also { it.eventualBG = 140.0; it.insulinReq = 0.3 }), 1.0, null, null).smbLowTemp!!
         assertThat(m1Low.belowTarget).isFalse()
-        assertThat(m1Low.sameAsNoSmb).isFalse()
-        assertThat(m1Low.rate).isEqualTo("1.60")
+        assertThat(m1Low.lowTempSet).isFalse()
     }
 
     @Test
@@ -488,10 +486,10 @@ internal class ChipDetailsBuildersTest {
     @Test
     fun `the state box names the path`() {
         fun state(d: RtDetails, rate: Double = 1.0) = tbr().build(run(rt(d, rate = rate, duration = 30)), 1.0, null, null).state!!
-        assertThat(state(RtDetails(algorithmBasal = 1.0, basalInRange = true)).title).isEqualTo("Profile basal")
+        assertThat(state(RtDetails(algorithmBasal = 1.0, basalInRange = true)).title).isEqualTo("Profile basal · 1.00 U/h · 30 min")
         assertThat(state(RtDetails(algorithmBasal = 1.0, basalInRange = true)).reason).isEqualTo("Eventual BG or Pred ↓ is below max BG: in range.")
         assertThat(state(RtDetails(algorithmBasal = 1.0, basalIobAboveMax = true)).reason).isEqualTo("IOB is above max IOB.")
-        assertThat(state(highTemp, rate = 2.0).title).isEqualTo("High temp")
+        assertThat(state(highTemp, rate = 2.0).title).isEqualTo("High temp · 2.00 U/h · 30 min")
         assertThat(state(highTemp, rate = 0.5).reason).isEqualTo("The insulin needed is below 0.")
         assertThat(state(RtDetails(algorithmBasal = 1.0, lowGuardZeroTemp = true), rate = 0.0).tone).isEqualTo(StateTone.BAD)
     }
@@ -543,7 +541,7 @@ internal class ChipDetailsBuildersTest {
     @Test
     fun `algorithm basal is profile basal times the ratio`() {
         val s = tbr().build(run(rt(highTemp, rate = 2.0, duration = 30).also { it.sensitivityRatio = 1.0 }), 1.0, null, null, AutosensDetailsBuilder.RatioSource.TDD)
-        assertThat(listOf(s.basalSum?.profile, s.basalSum?.ratio, s.basalSum?.algorithm, s.basalSum?.ratioLabel)).containsExactly("1.00", "1.00", "1.00", "TDD ratio").inOrder()
+        assertThat(listOf(s.basalSum?.profile, s.basalSum?.ratio, s.basalSum?.algorithm, s.basalSum?.ratioLabel)).containsExactly("1.00", "1.00", "1.00", "Algorithm autosens (TDD ratio)").inOrder()
         assertThat(s.basalSum?.approx).isFalse()
     }
 
@@ -738,6 +736,23 @@ internal class ChipDetailsBuildersTest {
         // The normal entry is first (older) and has nothing to come
         assertThat(meals[0].future).isEqualTo(0.0)
         assertThat(listOf(meals[1].carbs, meals[1].remaining, meals[1].future)).containsExactly(30.0, 20.0, 30.0).inOrder()
+    }
+
+    @Test
+    fun `the wizard's normal and extended entries make one meal`() {
+        val start = 1_000_000L
+        val hour = 60 * 60_000L
+        // The wizard saves 50 g now and 12 g over 2 h starting 1 h later, both at the same moment
+        val normal = CA(timestamp = start, duration = 0L, amount = 50.0, dateCreated = start)
+        val extended = CA(timestamp = start + hour, duration = 2 * hour, amount = 12.0, dateCreated = start + 1_000L)
+        val active = listOf(
+            AutosensData.CarbsInPast(time = start, carbs = 50.0, remaining = 30.0),
+            AutosensData.CarbsInPast(time = start + hour, carbs = 6.0, remaining = 6.0)
+        )
+        val future = listOf(CA(timestamp = start + 2 * hour, duration = 0L, amount = 6.0))
+        val meal = cob().meals(active, listOf(normal, extended), future).single()
+        assertThat(listOf(meal.carbs, meal.remaining, meal.future)).containsExactly(56.0, 36.0, 6.0).inOrder()
+        assertThat(meal.time).isEqualTo(start)
     }
 
     @Test
@@ -1061,6 +1076,10 @@ internal class ChipDetailsBuildersTest {
                 part.points.forEach { p -> assertThat(h.algorithm.single().any { it.y == p.y }).isTrue() }
             }
         }
+        // The colour covers the whole temp target, from its start to its end, also before its first loop run
+        val part = b.history(cases[1].first, now, cases[1].second)!!.tempTargets.single().points
+        assertThat(part.first().x).isWithin(1e-6f).of((5 * hour - min).toFloat() / now)
+        assertThat(part.last().x).isWithin(1e-6f).of((6 * hour - min).toFloat() / now)
         // Only a temp target that runs now gives the dot of now
         assertThat(b.history(cases[2].first, now, cases[2].second)!!.currentReason).isEqualTo(TT.Reason.HYPOGLYCEMIA)
         assertThat(b.history(cases[1].first, now, cases[1].second)!!.currentReason).isNull()
@@ -1088,7 +1107,7 @@ internal class ChipDetailsBuildersTest {
         val d = RtDetails(algorithmBasal = 1.0, minGuardBG = 60.0, threshold = 70.0, sens = 50.0, lowGuardZeroTemp = true, worstCaseInsulinReq = 0.8, zeroTempMinutes = 60)
         val s = tbr().build(run(rt(d, rate = 0.0, duration = 60)), 1.0, null, null)
         val low = s.lowGuard!!
-        assertThat(listOf(low.value, low.low, low.target, low.isf, low.worstCase, low.duration)).containsExactly("60", "70", "100", "50", "0.80", "60 min").inOrder()
+        assertThat(listOf(low.value, low.low, low.target, low.isf, low.worstCase, low.duration)).containsExactly("60", "70", "100", "50", "0.80", "0.00 U/h · 60 min").inOrder()
         assertThat(s.reason).isEmpty()
     }
 
@@ -1098,7 +1117,7 @@ internal class ChipDetailsBuildersTest {
         val s = tbr().build(run(rt(d, rate = 0.0, duration = 60).also { it.eventualBG = 80.0 }), 1.0, null, null)
         val low = s.lowTemp!!
         // 2 × ( 80 − 100 ) ÷ 50 = −0.80; 1.00 + (−0.80) × 2 = −0.60 → 0.00 U/h
-        assertThat(listOf(low.eventual, low.target, low.insulinReq, low.rate, low.result)).containsExactly("80", "100", "-0.80", "-0.60", "0.00").inOrder()
+        assertThat(listOf(low.eventual, low.target, low.insulinReq, low.rate, low.result)).containsExactly("80", "100", "-0.80", "-0.60", "0.00 U/h · 60 min").inOrder()
         assertThat(low.approx).isFalse()
         assertThat(low.zeroTemp).isTrue()
         assertThat(s.reason).isEmpty()

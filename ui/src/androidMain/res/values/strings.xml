@@ -425,10 +425,8 @@
     <string name="chip_details_avg_isf" comment="Short for average ISF, label under a value in a sum">Avg ISF</string>
     <string name="chip_details_isf_average_note">1 value per 5 min · used by calculator and COB</string>
     <string name="a11y_isf_average_curve" comment="Screen-reader text of the 24 hour ISF chart. %1$s=average ISF, %2$s=ISF now. Example: Variable ISF of the last 24 hours. Average 5.1, now 5.6">Variable ISF of the last 24 hours. Average %1$s, now %2$s</string>
-    <string name="chip_details_autosens_line" comment="Top line of the sensitivity dialog. %1$s=autosens ratio. Example: Autosens: 1.00">Autosens: %1$s</string>
-    <string name="chip_details_algorithm_line" comment="Top line of the sensitivity dialog: the ratio the algorithm used. %1$s=ratio. Example: Autosens in algorithm: 1.15">Autosens in algorithm: %1$s</string>
-    <string name="chip_details_autosens_value" comment="Heading of the part that shows how autosens is made. %1$s=autosens ratio. Example: Autosens 1.00">Autosens %1$s</string>
-    <string name="chip_details_autosens_in_algorithm" comment="Heading of the part that shows the ratio the algorithm uses. %1$s=ratio. Example: Autosens in algorithm 1.49">Autosens in algorithm %1$s</string>
+    <string name="chip_details_autosens_value" comment="Heading of the part that shows how autosens is made. %1$s=autosens value. Example: Autosens 100%">Autosens %1$s</string>
+    <string name="chip_details_autosens_in_algorithm" comment="Heading of the part that shows the ratio the algorithm uses. %1$s=ratio in percent. Example: Autosens in algorithm 149%">Autosens in algorithm %1$s</string>
     <string name="chip_details_deviations" comment="Heading of a chart of BG deviations: how much BG changed beyond what insulin explains">Deviation (BG − insulin)</string>
     <string name="chip_details_deviations_info">A deviation is how much BG changed in 5 minutes, minus what insulin explains (BGI). Only times without carbs on board count. A positive deviation counts as 0 when BG is below 80 mg/dL (4.4 mmol/L). The data starts again after a site change or a profile switch. The 8 h window holds up to 96 values, the 24 h window up to 288. With little data, some zeros are added. The median of each window gives a ratio. The algorithm uses the 24 h ratio, or the 8 h ratio when it is lower.</string>
     <string name="chip_details_per_5_min" comment="A unit per 5 minutes. %1$s=unit. Example: mmol/L / 5 min">%1$s / 5 min</string>
@@ -470,7 +468,6 @@
     <string name="chip_details_basal_how">Basal calculation</string>
     <string name="chip_details_zero_temp">zero temp</string>
     <string name="chip_details_to_make_up" comment="Label under the insulin that a zero temp holds back, in U">To hold back</string>
-    <string name="chip_details_zero_temp_rate" comment="Label under the duration of a zero temp">at 0 U/h</string>
     <string name="chip_details_zero_temp_steps">60 × U ÷ basal = minutes, then in steps of 30 min, from 30 to 120 min.</string>
     <string name="chip_details_eventual" comment="Label under the eventual BG in a sum">Eventual</string>
     <string name="chip_details_delta_factor" comment="Label under min delta ÷ expected delta in a sum">Delta factor</string>
@@ -583,7 +580,6 @@
     <string name="chip_details_max_smb_how">Max SMB calculation</string>
     <string name="chip_details_minutes_label" comment="Label under a number of minutes in a sum">Minutes</string>
     <string name="chip_details_smb_steps_note" comment="%1$s=number of pump steps, %2$s=size of one step in U. Example: The SMB is rounded down to pump steps: 6 × 0.05 U.">The SMB is rounded down to pump steps: %1$s × %2$s U.</string>
-    <string name="chip_details_twice_needed" comment="Legend of the rate bar: two times the insulin needed, as a rate. %1$s=rate. Example: 2 × needed 1.72">2 × needed %1$s</string>
     <string name="chip_details_not_given_label" comment="Legend: the part of a bar that is needed but not given">Not given</string>
     <string name="chip_details_average_value" comment="Legend: the average of naive and IOB lowest. %1$s=BG. Example: avg 2.4">avg %1$s</string>
     <string name="chip_details_autosens_max_basal_note" comment="%1$s=rate in U/h. Example: Max basal here is the highest basal rate of your profile in the day: 0.90 U/h.">Max basal here is the highest basal rate of your profile in the day: %1$s U/h.</string>
@@ -616,7 +612,6 @@
     <string name="chip_details_profile_isf_short" comment="Short for profile ISF, label under a value in a sum">Profile ISF</string>
     <string name="chip_details_not_absorbing_yet">Not absorbing yet in the newest 5 min.</string>
     <string name="chip_details_absorption_at" comment="Absorption of the newest data, which is old. %1$s=time, %2$s=grams per hour. Example: Absorption at 13:50: 12 g/h">Absorption at %1$s: %2$s g/h</string>
-    <string name="chip_details_tdd_ratio" comment="Label under the TDD ratio of dynamic ISF in a sum">TDD ratio</string>
     <string name="chip_details_ratio_label" comment="Label under a ratio in a sum">Ratio</string>
     <string name="chip_details_guard_passed" comment="Screen-reader text of a check mark: the low BG guard is passed">Guard passed</string>
     <string name="chip_details_guard_failed" comment="Screen-reader text of a cross: the low BG guard is not passed">Guard not passed</string>
@@ -647,7 +642,28 @@
     <string name="chip_details_target_info" comment="%1$s = target, %2$s = min BG, %3$s = max BG, plain numbers in the BG unit">Target %1$s: the middle of min BG %2$s and max BG %3$s, your target range.</string>
     <string name="chip_details_smb_state_off">SMB off</string>
     <string name="chip_details_state_keep_reason">The loop changed nothing: the running temp stays.</string>
-    <string name="chip_details_keep_running" comment="%1$s=why the temp is kept (a sentence), %2$s=rate with unit, %3$s=time left. Example: The loop changed nothing. It runs 0.00 U/h for 18 min more.">%1$s It runs %2$s for %3$s more.</string>
+    <string name="chip_details_keep_running" comment="%1$s=why the temp is kept (a sentence), %2$s=rate and time left. Example: The loop changed nothing. Running: 0.00 U/h · 18 min.">%1$s Running: %2$s.</string>
+    <string name="chip_details_min_delta_smb_off">SMB is off, so the loop uses min delta: the lowest of the deltas below.</string>
+    <string name="chip_details_activity_label" comment="Label under a number: the insulin activity, how much insulin works now, in U per minute">Activity (U/min)</string>
+    <string name="chip_details_bgi_not_stored">This loop run did not store the insulin activity, so the sum cannot be shown.</string>
+    <string name="chip_details_bgi_info">BGI is how much BG should change in 5 min from the insulin alone. The deviation is the real change minus BGI.</string>
+    <string name="chip_details_max_smb_exact" comment="Label: the max SMB before rounding">Exact</string>
+    <string name="chip_details_max_smb_round_note">Max SMB is rounded to the nearest 0.1 U. The SMB itself is then rounded down to the pump step.</string>
+    <string name="chip_details_smb_minutes_short" comment="Short label: the max SMB minutes setting">SMB</string>
+    <string name="chip_details_uam_minutes_short" comment="Short label: the max UAM SMB minutes setting">UAM</string>
+    <string name="chip_details_rate_time" comment="A temp basal rate and how long it runs. %1$s=rate with unit, %2$s=time. Example: 0.00 U/h · 30 min">%1$s · %2$s</string>
+    <string name="chip_details_rate_time_left" comment="A running temp basal rate and the time it still runs. %1$s=rate with unit, %2$s=time. Example: 0.00 U/h · 18 min left">%1$s · %2$s left</string>
+    <string name="chip_details_keep_no_temp_short">No temp</string>
+    <string name="chip_details_keep_rule_close" comment="%1$s=time. Example: The running temp has more than 20 min left and is within 20%% of what was asked, so it is kept.">The running temp has more than %1$s left and is within 20%% of what was asked, so it is kept.</string>
+    <string name="chip_details_keep_rule_neutral">No temp runs and the loop asked for the basal, so no temp is set.</string>
+    <string name="chip_details_keep_rule_basal">The running temp is already the basal and has more than 15 min left, so it is kept.</string>
+    <string name="chip_details_keep_rule_low">The running low temp has more than 5 min left and what was asked is at least 80% of it, so it is kept.</string>
+    <string name="chip_details_keep_rule_high">The running temp has more than 5 min left and is at least what was asked, so it is kept.</string>
+    <string name="chip_details_keep_rule_aborted">A value of this run was not a number, so the run stopped and the running temp is kept.</string>
+    <string name="chip_details_state_with_rate" comment="Title of a box with the temp basal it set. %1$s=title, %2$s=rate and time. Example: Zero temp · 0.00 U/h · 60 min">%1$s · %2$s</string>
+    <string name="chip_details_running_at" comment="Label under a temp basal: the temp that ran at the time of the loop run. %1$s=clock time. Example: Running at 13:25">Running at %1$s</string>
+    <string name="chip_details_max_bg">Max BG</string>
+    <string name="chip_details_algorithm_autosens_tdd">Algorithm autosens (TDD ratio)</string>
     <string name="chip_details_keep_no_temp" comment="%1$s=why nothing was changed (a sentence)">%1$s No temp runs: the profile basal runs.</string>
     <string name="chip_details_basal_iob_info">Basal IOB is the insulin still active from basal that differs from the profile basal: a temp basal above the profile adds to it, a lower or zero temp takes from it.</string>
     <string name="chip_details_negative_basal_iob">Basal IOB below 0: less basal was given than the profile basal. It lowers the total IOB, and the loop uses the total.</string>
@@ -666,7 +682,6 @@
     <string name="chip_details_marker_end_name" comment="Label: the end of a prediction line. %1$s=line name. Example: COB →">%1$s →</string>
     <string name="chip_details_key_end" translatable="false">→</string>
     <string name="chip_details_key_low" translatable="false">↓</string>
-    <string name="chip_details_delta_label" translatable="false">Δ</string>
     <string name="chip_details_min_delta_label" comment="Short label of the smallest BG change per 5 min, next to a bar. Δ is the sign of change">Δ min</string>
     <string name="chip_details_short_avg_delta_label" comment="Short label of the short average BG change per 5 min. Δ is the sign of change">Δ short avg</string>
     <string name="chip_details_last_delta_label" comment="Short label of the last BG change per 5 min. Δ is the sign of change">Δ last</string>
@@ -703,7 +718,7 @@
     <string name="chip_details_pump_hold_steps_less" comment="%1$s=insulin held back, %2$s=temp rate, %3$s=temp time, %4$s=time asked, %5$s=insulin difference. Example: The pump holds back 0.43 U: 0.00 U/h for 30 min. Zero temps are set in steps of 30 min (at most 60 min), so 42 min becomes 30 min: 0.13 U less than asked. The next loop run checks again.">The pump holds back %1$s: %2$s for %3$s. Zero temps are set in steps of 30 min (at most 60 min), so %4$s becomes %3$s: %5$s less than asked. The next loop run checks again.</string>
     <string name="chip_details_pump_hold_steps_more" comment="%1$s=insulin held back, %2$s=temp rate, %3$s=temp time, %4$s=time asked, %5$s=insulin difference. Example: The pump holds back 0.86 U: 0.00 U/h for 60 min. Zero temps are set in steps of 30 min (at most 60 min), so 48 min becomes 60 min: 0.17 U more than asked. The next loop run checks again.">The pump holds back %1$s: %2$s for %3$s. Zero temps are set in steps of 30 min (at most 60 min), so %4$s becomes %3$s: %5$s more than asked. The next loop run checks again.</string>
     <string name="chip_details_pump_hold_none">The pump holds back nothing: no low temp was set in this run.</string>
-    <string name="chip_details_asked_rate_info" comment="%1$s=temp basal rate with unit, %2$s=time. Example: Without SMB the loop asks for 2.61 U/h for 30 min: basal + 2 × needed.">Without SMB the loop asks for %1$s for %2$s: basal + 2 × needed.</string>
+    <string name="chip_details_asked_rate_info" comment="%1$s=temp basal rate with unit, %2$s=time. Example: Without SMB the loop asks for 2.61 U/h: basal + 2 × needed. Without SMB this temp always runs 30 min.">Without SMB the loop asks for %1$s: basal + 2 × needed. Without SMB this temp always runs %2$s.</string>
     <string name="chip_details_pump_rate_info" comment="%1$s=temp basal rate with unit, %2$s=time. Example: The pump gets 1.20 U/h for 30 min.">The pump gets %1$s for %2$s.</string>
     <string name="chip_details_pump_rate_capped_info" comment="%1$s=temp basal rate with unit, %2$s=time. Example: Max basal cuts it: the pump gets 2.00 U/h for 30 min.">Max basal cuts it: the pump gets %1$s for %2$s.</string>
     <string name="chip_details_more_arrow" comment="At the end of a bar: the value is further to the right. %1$s=value with unit. Example: 96 min →">%1$s →</string>
@@ -748,8 +763,6 @@
     <string name="chip_details_avg_note_uam">Average: (IOB + UAM) ÷ 2, with the values at 4 h. Pred ↓ may not be above it.</string>
     <string name="chip_details_avg_note_iob">Average: the IOB value at 4 h. Pred ↓ may not be above it.</string>
     <string name="chip_details_avg_note_zt" comment="%1$s = BG in the BG unit. Example: The average may not be below ZT ↓ 95: a lower average is raised to it.">The average may not be below ZT ↓ %1$s: a lower average is raised to it.</string>
-    <string name="chip_details_rate_floor_note">A rate is not below 0 and not above max basal.</string>
-    <string name="chip_details_same_as_no_smb">same as without SMB</string>
     <string name="chip_details_smb_below_step">No low temp: the SMB is smaller than one pump step.</string>
     <string name="chip_details_smb_hold_zero">No low temp: the time to hold basal back rounds to 0 min.</string>
     <string name="chip_details_negative_iob_room" comment="Legend of the max IOB bar. %1$s=insulin with unit. Example: IOB below 0: 0.60 U more room">IOB below 0: %1$s more room</string>

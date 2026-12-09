@@ -6,6 +6,7 @@ import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.CurrentTemp
 import app.aaps.core.interfaces.aps.GlucoseStatusSMB
 import app.aaps.core.interfaces.aps.IobTotal
+import app.aaps.core.interfaces.aps.KeepRule
 import app.aaps.core.interfaces.aps.MealData
 import app.aaps.core.interfaces.aps.OapsProfile
 import app.aaps.core.interfaces.aps.RT
@@ -360,10 +361,11 @@ class DetermineBasalSMBTest : TestBaseWithProfile() {
         assertThat(d.microBolusAllowed).isTrue()
         assertThat(d.smbOnAlways).isTrue()
         assertThat(d.maxDelta).isEqualTo(5.0)
+        assertThat(d.activity).isNotNull()
         assertThat(d.smbHoldBackInsulin).isNotNull()
         assertThat(d.smbHoldBackMinutes).isEqualTo(29)
         assertThat(d.smbLowTempRate).isEqualTo(rt.rate)
-        assertThat(d.keptRunningTemp).isNull()
+        assertThat(d.keepRule).isNull()
     }
 
     /** ZT stays at 150 (no insulin activity) and its end is not cut: nothing to show. */
@@ -392,11 +394,16 @@ class DetermineBasalSMBTest : TestBaseWithProfile() {
         assertThat(result.reason.toString()).contains("no temp required")
         assertThat(result.rate).isNull()
         assertThat(result.duration).isNull()
-        assertThat(result.details!!.keptRunningTemp).isTrue()
+        val d = result.details!!
+        assertThat(d.keepRule).isEqualTo(KeepRule.CLOSE_TO_ASKED)
+        assertThat(d.keepAskedRate).isEqualTo(1.0)
+        assertThat(d.keepAskedMinutes).isEqualTo(30)
+        assertThat(d.keepTempRate).isEqualTo(1.0)
+        assertThat(d.keepTempMinutes).isEqualTo(30)
 
         val changed = sut.setTempBasal(2.0, 30, profile(), RT(algorithm = APSResult.Algorithm.SMB, runningDynamicIsf = false, details = RtDetails()), CurrentTemp(0, 0.0, null))
         assertThat(changed.rate).isEqualTo(2.0)
-        assertThat(changed.details!!.keptRunningTemp).isNull()
+        assertThat(changed.details!!.keepRule).isNull()
     }
 
     /** Each enable_smb rule sets only its own flag, and the result is the same as without details. */
