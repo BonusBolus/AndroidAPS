@@ -215,7 +215,9 @@ data class AutosensPeriod(
     /** The ratio of this period, e.g. "1.05". */
     val ratio: String,
     /** True when rounding makes the shown numbers not give [ratio] exactly: "≈". */
-    val approx: Boolean = false
+    val approx: Boolean = false,
+    /** False when min() took the other period: crossed out. */
+    val used: Boolean = true
 )
 
 /** A ratio scale. Positions are fractions 0..1 of the scale width. */
@@ -299,9 +301,10 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                     if (limits != null) LimitsBar(limits, calc.approx)
                     else EquationRow(dense = true) {
                         EquationOp(Op.MIN_OPEN)
-                        EquationTerm(calc.period8h.ratio, stringResource(UiStrings.chip_details_8h), autosens)
+                        // Only the value min() takes is coloured, the other is crossed out
+                        EquationTerm(calc.period8h.ratio, stringResource(UiStrings.chip_details_8h), autosens.takeIf { calc.period8h.used }, struck = !calc.period8h.used)
                         EquationOp(Op.COMMA)
-                        EquationTerm(calc.period24h.ratio, stringResource(UiStrings.chip_details_24h), autosens)
+                        EquationTerm(calc.period24h.ratio, stringResource(UiStrings.chip_details_24h), autosens.takeIf { calc.period24h.used }, struck = !calc.period24h.used)
                         EquationOp(Op.CLOSE)
                         EquationOp(Op.ARROW)
                         EquationTerm(range, stringResource(UiStrings.chip_details_limits))

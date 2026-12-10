@@ -124,7 +124,6 @@ class TbrDetailsBuilder(
                 basal = df.to2Decimal(algorithmBasal),
                 insulinReq = df.to2Decimal(insulinReq),
                 rate = df.to2Decimal(requested),
-                cappedAt = if (capped) df.to2Decimal(maxSafe) else null,
                 approx = df.to2Decimal(round(algorithmBasal, 2) + 2 * round(insulinReq, 2)) != df.to2Decimal(requested),
                 bars = noSmbBars(algorithmBasal, requested, maxSafe)
             ) else null
@@ -188,11 +187,12 @@ class TbrDetailsBuilder(
         } else null
         // Also when the running temp was kept: the sum still says why
         val lowGuard = if (d?.lowGuardZeroTemp == true) lowGuard(rt, basal, basalApprox) else null
-        val lowTemp = if (d?.lowTempInsulinReq != null && lowGuard == null) lowTemp(rt, basal) else null
+        val lowTemp = if (d?.lowTempInsulinReq != null && lowGuard == null) lowTemp(rt, basal, basal, maxSafe) else null
         // "Not given" only when the high temp asked for more than max basal (the SMB low temp also stores the
         // rate asked for, but does not use it), and no SMB went out in this run: an SMB gives that insulin anyway
         val notGiven = if (capped && path == TempBasalPath.HIGH_TEMP && smbGiven == null) TbrNotGiven(fraction(requested, 0.0, top), source.insulinUnits((requested - maxSafe) * 0.5)) else null
         val smbBox = smbStateBox(rh, d, smbGiven?.takeIf { it > 0.0 }?.let { source.insulinUnits(it) })
+        val route = if (d != null && rt.bg != null) route(rt, d) else null
         val state = tbrState(run)
         return TbrDetailsUiState(
             lines = lines,
@@ -227,12 +227,13 @@ class TbrDetailsBuilder(
             rate = rateSum,
             smbLowTemp = smbLowTemp,
             guardBar = d?.let { guardBar(rt, it) },
-            // Min delta keeps the basal only when SMB is not on
-            delta = d?.let { deltaCheck(rt, it, withMin = it.smbEnabled != true) },
+            // Min delta is always shown; grey when this run did not use it, with why it is used or not
+            delta = d?.let { deltaCheck(rt, it, withMin = true) }?.let { check ->
+                val (used, note) = minDeltaUse(route, d)
+                check.copy(minUsed = used, minNote = note)
+            },
+            route = route,
             mix = if (rt != null && d != null) mix(rt, d) else null,
-            // The run returned before the insulin needed: low BG, eventual BG below min BG, or the basal kept
-            decisionEarly = d == null || rt.bg == null || d.lowGuardZeroTemp == true || d.naiveBelow40 == true || d.basalRising == true ||
-                d.lowTempInsulinReq != null || d.basalDeltaBelowExpected == true || d.basalInRange == true || d.basalIobAboveMax == true,
             lowGuard = lowGuard,
             lowTemp = lowTemp,
             check = if (rt != null && d != null) check(rt, d, cancelled) else null,
@@ -726,13 +727,140 @@ class TbrDetailsBuilder(
         val bg = rt.bg
         val max = d.maxDelta?.takeIf { bg != null }?.let { delta ->
             val limit = MAX_DELTA_SHARE * bg!!
-            deltaRow(delta, limit, bad = delta > limit).copy(bg = source.bg(bg), pick = maxDeltaPick(d))
+            deltaRow(delta, limit, bad = delta > limit).copy(popup = maxDeltaPopup(d, delta, limit, bg))
         }
         val minDelta = d.minDelta
         val expected = d.expectedDelta
-        val min = if (withMin && minDelta != null && expected != null) deltaRow(minDelta, expected, bad = minDelta < expected).copy(pick = minDeltaPick(d)) else null
+        val min = if (withMin && minDelta != null && expected != null)
+            deltaRow(minDelta, expected, bad = minDelta < expected).copy(popup = minDeltaPopup(rt, d, minDelta, expected)) else null
         if (max == null && min == null) return null
         return DeltaCheck(max, min)
+    }
+
+    /** The values of [terms] (null when one is not stored) as positions on the scale [lo]..[hi], all in mg/dL. */
+    private fun deltaScale(terms: List<Double>, result: Double, limit: Double, lo: Double, hi: Double, bg: Double? = null): DeltaScale {
+        val span = (hi - lo).takeIf { it > 0.0 } ?: 1.0
+        fun at(u: Double) = ((u - lo) / span).toFloat()
+        return DeltaScale(at(0.0), terms.map { at(it).coerceIn(0f, 1f) }, at(result).coerceIn(0f, 1f), at(limit).coerceIn(0f, 1f), bg?.let { at(it) })
+    }
+
+    /**
+     * `max( Δ last , Δ short avg , Δ long avg )` as bars, then BG with its 20 % part as the limit of Δ max. Zoomed to
+     * the deltas and the limit, and on the full BG scale. Null when the three deltas are not stored.
+     */
+    private fun maxDeltaPopup(d: RtDetails, maxDelta: Double, limit: Double, bg: Double): DeltaPopup? {
+        val pick = maxDeltaPick(d) ?: return null
+        val values = listOfNotNull(d.delta, d.shortAvgDelta, d.longAvgDelta)
+        val lo = minOf(0.0, values.min())
+        val zoomHi = maxOf(limit, values.max(), 0.0) * DELTA_HEADROOM
+        val fullHi = maxOf(bg, values.max()) * FULL_HEADROOM
+        return DeltaPopup(
+            terms = pick.terms,
+            used = pick.used,
+            max = true,
+            result = source.deviation(maxDelta),
+            limit = source.deviation(limit),
+            bad = maxDelta > limit,
+            bg = source.bg(bg),
+            zoom = deltaScale(values, maxDelta, limit, lo, zoomHi, bg),
+            full = deltaScale(values, maxDelta, limit, lo, fullHi, bg)
+        )
+    }
+
+    /** `min( Δ last , Δ short avg )` as bars, how Δ expected is made, then Δ min against it. Null when the deltas are not stored. */
+    private fun minDeltaPopup(rt: RT, d: RtDetails, minDelta: Double, expected: Double): DeltaPopup? {
+        val pick = minDeltaPick(d) ?: return null
+        val values = listOfNotNull(d.delta, d.shortAvgDelta)
+        val lo = minOf(0.0, values.min(), expected)
+        val hi = maxOf(0.0, values.max(), expected)
+        val margin = ((hi - lo) * DELTA_MARGIN).coerceAtLeast(1.0)
+        return DeltaPopup(
+            terms = pick.terms,
+            used = pick.used,
+            max = false,
+            result = source.deviation(minDelta),
+            limit = source.deviation(expected),
+            bad = minDelta < expected,
+            // Only its first row (how Δ expected is made) is shown here; the factor is not used
+            expected = deltaFactorSum(rt, d, 1.0)?.takeIf { it.bgi != null && it.target != null && it.eventual != null },
+            zoom = deltaScale(values, minDelta, expected, lo - margin, hi + margin)
+        )
+    }
+
+    /**
+     * The route of this run, as `DetermineBasalSMB` checks them: the zero temp guard (BG or the guard below the low
+     * limit), eventual BG below min BG, else above it (with or without the SMB part). Null without a BG run.
+     */
+    internal fun route(rt: RT, d: RtDetails): TbrRouteState? {
+        val rh = source.rh
+        val eventual = rt.eventualBG
+        val minBg = d.thresholdMinBg
+        return when {
+            d.lowGuardZeroTemp == true -> {
+                val guard = d.minGuardBG
+                val low = d.threshold
+                val bg = rt.bg
+                val bgBelow = bg != null && low != null && bg < low && (guard == null || guard >= low)
+                val value = if (bgBelow) bg else guard
+                val reason = if (value != null && low != null) {
+                    val (v, l) = source.bgPair(value, low)
+                    rh.gs(UiStrings.chip_details_route_zero_reason, rh.gs(if (bgBelow) CoreUiStrings.bg_label else UiStrings.chip_details_guard_label), v, l)
+                } else ""
+                TbrRouteState(TbrRoute.ZERO_TEMP, null, reason)
+            }
+            eventual != null && minBg != null && eventual < minBg -> {
+                val (e, m) = source.bgPair(eventual, minBg)
+                TbrRouteState(TbrRoute.BELOW_TARGET, null, rh.gs(UiStrings.chip_details_route_below_reason, e, m))
+            }
+            d.lowTempInsulinReq != null || d.basalRising == true || d.naiveBelow40 == true -> TbrRouteState(TbrRoute.BELOW_TARGET, null, "")
+            eventual != null -> TbrRouteState(
+                TbrRoute.ABOVE_TARGET,
+                withSmb = d.maxBolus != null,
+                reason = minBg?.let { val (e, m) = source.bgPair(eventual, it); rh.gs(UiStrings.chip_details_route_above_reason, e, m) }.orEmpty()
+            )
+            else -> null
+        }
+    }
+
+    /**
+     * Whether this run used min delta, and why: below target it says BG rises (keep the basal) and scales the needed
+     * insulin; above target only with SMB off, where below Δ expected it keeps the basal. The zero temp guard ends the
+     * run before it.
+     */
+    internal fun minDeltaUse(route: TbrRouteState?, d: RtDetails): Pair<Boolean, String> {
+        val rh = source.rh
+        return when (route?.route) {
+            null                 -> true to ""
+            TbrRoute.ZERO_TEMP    -> false to rh.gs(UiStrings.chip_details_min_delta_not_reached)
+            TbrRoute.BELOW_TARGET -> true to rh.gs(UiStrings.chip_details_min_delta_below_target)
+            TbrRoute.ABOVE_TARGET -> if (d.smbEnabled != true) true to rh.gs(UiStrings.chip_details_min_delta_smb_off)
+            else false to rh.gs(UiStrings.chip_details_min_delta_not_used)
+        }
+    }
+
+    /**
+     * A zero temp as two bars of 0..120 min: asked = [insulin] U to make up at [basal] (exact minutes), pump = the
+     * [minutes] the run set (steps of 30, from 30 to 120 min). Null when the basal is not known.
+     */
+    internal fun zeroBars(insulin: Double, basal: Double?, minutes: Int): TbrRateBars? {
+        val b = basal?.takeIf { it > 0.0 } ?: return null
+        val rh = source.rh
+        val asked = (insulin.coerceAtLeast(0.0) * 60 / b).roundToInt()
+        fun mins(m: Int) = rh.gs(CoreUiStrings.format_mins, m)
+        fun held(u: Double, m: Int) = rh.gs(UiStrings.chip_details_hold_value, source.insulinUnits(-u), mins(m))
+        return TbrRateBars(
+            askedFraction = asked.coerceAtMost(ZERO_BAR_MINUTES) / ZERO_BAR_MINUTES.toFloat(),
+            askedMinutes = asked,
+            asked = held(insulin.coerceAtLeast(0.0), asked),
+            askedOff = if (asked > ZERO_BAR_MINUTES) rh.gs(UiStrings.chip_details_more_arrow, mins(asked)) else null,
+            pumpFraction = minutes.coerceAtMost(ZERO_BAR_MINUTES) / ZERO_BAR_MINUTES.toFloat(),
+            pumpRateFraction = 0f,
+            pump = held(b * minutes / 60, minutes),
+            askedInfo = rh.gs(UiStrings.chip_details_zero_asked_info, source.insulinUnits(insulin.coerceAtLeast(0.0)), mins(asked), source.rateUnits(b)),
+            pumpInfo = rh.gs(UiStrings.chip_details_zero_pump_info, mins(minutes)),
+            hold = true,
+            axisMinutes = ZERO_BAR_MINUTES
+        )
     }
 
     /** One delta on its own scale: 0 at 12 % and the limit at 80 % when the limit is above 0, else around both. */
@@ -799,7 +927,8 @@ class TbrDetailsBuilder(
             worstCase = df.to2Decimal(worst),
             // On a client the master's current basal is not known: the client's profile basal, "≈"
             basal = currentBasal?.let { approxText(df.to2Decimal(it), basalApprox) }.orEmpty(),
-            duration = rateTime(0.0, minutes)
+            duration = rateTime(0.0, minutes),
+            bars = zeroBars(worst, currentBasal, minutes)
         )
     }
 
@@ -832,7 +961,7 @@ class TbrDetailsBuilder(
                 val eventual = rt.eventualBG
                 val minPred = d.minPredBG
                 val maxBg = d.maxBg
-                if (eventual != null && minPred != null && maxBg != null) TbrCheck(TbrCheckKind.IN_RANGE, source.bg(eventual), source.bg(minPred), source.bg(maxBg), result) else null
+                if (eventual != null && minPred != null && maxBg != null) TbrCheck(TbrCheckKind.IN_RANGE, source.bg(eventual), source.bg(minPred), source.bg(maxBg), result, leftUsed = if (eventual == minPred) null else eventual < minPred) else null
             }
             d.basalIobAboveMax == true -> {
                 val iob = rt.IOB
@@ -945,7 +1074,7 @@ class TbrDetailsBuilder(
      * The low temp when eventual BG is below min BG: `2 × ( eventual − target ) ÷ ISF = needed` (negative), then
      * `basal + 2 × needed = rate`. A rate of 0 or less is a zero temp.
      */
-    internal fun lowTemp(rt: RT, algorithmBasal: Double?): TbrLowTemp? {
+    internal fun lowTemp(rt: RT, algorithmBasal: Double?, profileBasal: Double? = null, maxSafe: Double? = null): TbrLowTemp? {
         val d = rt.details ?: return null
         val eventual = rt.eventualBG ?: return null
         val target = rt.targetBG ?: return null
@@ -970,7 +1099,12 @@ class TbrDetailsBuilder(
             rate = df.to2Decimal(requested),
             rateApprox = df.to2Decimal(round(basal, 2) + 2 * round(insulinReq, 2)) != df.to2Decimal(requested),
             result = rateTime(result, minutes),
-            zeroTemp = requested <= 0.0
+            zeroTemp = requested <= 0.0,
+            // A zero temp: its minutes come from naive eventual BG; else the lower rate for 30 min
+            bars = if (requested <= 0.0) d.worstCaseInsulinReq?.let { u -> d.zeroTempMinutes?.takeIf { it > 0 }?.let { zeroBars(u, profileBasal, it) } }
+            else noSmbBars(basal, requested, maxSafe)?.copy(
+                askedInfo = source.rh.gs(UiStrings.chip_details_low_asked_info, source.rh.gs(CoreUiStrings.pump_base_basal_rate, requested.coerceAtLeast(0.0)))
+            )
         )
     }
 
@@ -1271,6 +1405,18 @@ class TbrDetailsBuilder(
 
         /** SMB is off when the max delta is more than 20 % of BG (`maxDelta > 0.20 * bg`). */
         private const val MAX_DELTA_SHARE = 0.2
+
+        /** The zoomed delta popup: room above the highest delta or limit. */
+        private const val DELTA_HEADROOM = 1.25
+
+        /** The full range delta popup: room above BG. */
+        private const val FULL_HEADROOM = 1.05
+
+        /** Margin around the min delta popup scale, as a share of its range. */
+        private const val DELTA_MARGIN = 0.1
+
+        /** The zero temp bars run to 120 min, the longest zero temp. */
+        private const val ZERO_BAR_MINUTES = 120
 
         /** A delta row: 0 at 12 % of the width, the limit at 80 %. */
         private const val DELTA_ZERO = 0.12

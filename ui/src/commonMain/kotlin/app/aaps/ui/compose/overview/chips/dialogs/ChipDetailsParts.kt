@@ -105,6 +105,10 @@ private const val SHARE_WEIGHT = 0.6f
 /** A label with a time and minutes, e.g. "12:52 (5m)": wider than [LABEL_WEIGHT]. */
 internal const val TIME_LABEL_WEIGHT = 1.6f
 
+/** Label and value width of the numbered meal rows: a small number, a long value such as "39/80(10) g". */
+internal const val MEAL_LABEL_WEIGHT = 0.5f
+internal const val MEAL_VALUE_WEIGHT = 1.6f
+
 /** Alpha and width of the line under an equation value. */
 private const val UNDERLINE_ALPHA = 0.4f
 private val UNDERLINE_WIDTH = 1.dp
@@ -566,7 +570,9 @@ internal fun BarRow(
     /** False: the marker line is solid. */
     markerDashed: Boolean = true,
     /** The width share of the label. Give all rows of one list the same, so their bars line up. */
-    labelWeight: Float = LABEL_WEIGHT
+    labelWeight: Float = LABEL_WEIGHT,
+    /** The width share of the value, wider for long values such as "39/80(10) g". */
+    valueWeight: Float = VALUE_WEIGHT
 ) {
     // [emphasis]: label and value bold in this colour (the route the loop used); [struck]: grey and crossed out.
     // [valueStruck]: only the value crossed out (insulin that was not given)
@@ -605,7 +611,7 @@ internal fun BarRow(
             textDecoration = if (valueStruck) TextDecoration.LineThrough else null,
             textAlign = TextAlign.End,
             maxLines = 1,
-            modifier = Modifier.weight(VALUE_WEIGHT)
+            modifier = Modifier.weight(valueWeight)
         )
         if (share.isNotEmpty()) {
             Text(
@@ -619,6 +625,46 @@ internal fun BarRow(
         }
     }
 }
+
+/**
+ * BG as a line in the layout of a [BarRow], so it lines up with the bars of the same [StackedBarRows]: a thin
+ * line from [zero] to BG at [bg] (an arrow at the end when BG is past the bar, [bg] > 1), and the part from [zero]
+ * to [share] thick in [color] (20 % of BG). The limit line of the [StackedBarRows] runs down from its end.
+ */
+@Composable
+internal fun BgShareRow(label: String, value: String, zero: Float, share: Float, bg: Float, color: Color) {
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1, modifier = Modifier.weight(LABEL_WEIGHT))
+        Canvas(modifier = Modifier.weight(BAR_WEIGHT).height(BG_LINE_HEIGHT)) {
+            fun x(f: Float) = (if (rtl) 1f - f.coerceIn(0f, 1f) else f.coerceIn(0f, 1f)) * size.width
+            val y = size.height / 2
+            val thin = CHART_STROKE.toPx()
+            drawLine(ink, Offset(x(zero), y), Offset(x(bg), y), thin)
+            if (bg > 1f) {
+                // BG is past the bar: an arrow at the end
+                val head = BG_ARROW.toPx()
+                val end = x(1f)
+                val back = if (rtl) head else -head
+                drawLine(ink, Offset(end, y), Offset(end + back, y - head / 2), thin)
+                drawLine(ink, Offset(end, y), Offset(end + back, y + head / 2), thin)
+            } else drawCircle(ink, BG_DOT.toPx(), Offset(x(bg), y))
+            drawLine(color, Offset(x(zero), y), Offset(x(share), y), BG_SHARE_STROKE.toPx(), cap = StrokeCap.Round)
+        }
+        Text(value, style = MaterialTheme.typography.labelMedium, color = ink, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.weight(VALUE_WEIGHT))
+    }
+}
+
+/** Height, dot, arrow head and thick part of [BgShareRow]. */
+private val BG_LINE_HEIGHT = 16.dp
+private val BG_DOT = 3.dp
+private val BG_ARROW = 6.dp
+private val BG_SHARE_STROKE = 4.dp
 
 /** A bar filled from the start to [BarValue.fraction] in [color]. */
 @Composable

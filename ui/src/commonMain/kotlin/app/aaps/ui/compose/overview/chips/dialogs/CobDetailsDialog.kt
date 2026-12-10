@@ -210,8 +210,6 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
     val gramsPerHour = stringResource(UiStrings.chip_details_grams_per_hour)
     val badgeColor = MaterialTheme.colorScheme.outlineVariant
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    // The deviation colour of carb absorption, as the columns of the chart
-    val devColor = deviationColor(DeviationType.CSF)
     // Off by default: the BGI line, on the deviation scale
     var showBgi by rememberSaveable { mutableStateOf(false) }
     // The fully absorbed meals: off, unless there is no active meal
@@ -253,7 +251,9 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                         // Extended carbs still to come: they move into COB as time goes on
                         TrackSegment(meal.absorbed + meal.remaining, meal.absorbed + meal.remaining + meal.future, cob, style = SegmentStyle.EXTENDED)
                     ),
-                    numbered = true
+                    numbered = true,
+                    labelWeight = MEAL_LABEL_WEIGHT,
+                    valueWeight = MEAL_VALUE_WEIGHT
                 )
             }
             LegendRow(note = stringResource(UiStrings.chip_details_oldest_first)) {
@@ -346,7 +346,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
             EquationRow(dense = true) {
                 EquationOp(Op.MAX_OPEN)
                 // Only the value max() takes is coloured, the other is crossed out
-                EquationTerm(state.deviation, stringResource(UiStrings.chip_details_dev_short), devColor.takeUnless { state.minUsed }, struck = state.minUsed, onClick = { info = CobInfo.DEVIATION })
+                EquationTerm(state.deviation, stringResource(UiStrings.chip_details_dev_short), struck = state.minUsed, onClick = { info = CobInfo.DEVIATION })
                 EquationOp(Op.COMMA)
                 EquationTerm(state.minDeviation, stringResource(UiStrings.chip_details_mci_short), cob.takeIf { state.minUsed }, struck = !state.minUsed, onClick = { info = CobInfo.MIN })
                 EquationOp(Op.CLOSE)

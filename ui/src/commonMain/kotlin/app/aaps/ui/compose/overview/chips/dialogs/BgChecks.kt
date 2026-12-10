@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -86,7 +88,6 @@ data class SmbGuardBar(
 /**
  * One BG change against its limit on a fixed scale: 0 at [zero], the limit at [limitFraction]. Plain numbers in
  * the BG unit per 5 min. [broken]: the value goes past the end of the bar. [bad]: the value switched something off.
- * [bg]: BG of the run, for `20 % × BG = limit`; empty for a limit not made from BG.
  */
 @Immutable
 data class DeltaRow(
@@ -97,17 +98,46 @@ data class DeltaRow(
     val limitFraction: Float,
     val broken: Boolean = false,
     val bad: Boolean = false,
-    val bg: String = "",
-    /** How the delta is picked from the stored deltas. Null when they are not stored. */
-    val pick: DeltaPick? = null
+    /** The popup: how the delta is picked and its limit made, as bars. Null when the deltas are not stored. */
+    val popup: DeltaPopup? = null
 )
 
 /**
- * [maxDelta] against 20 % of BG: above it SMB is off. [minDelta] against the expected delta: only shown where
- * the loop used it to keep the basal (temp basal, SMB off). Null rows are not shown.
+ * The popup of a delta row. Max delta: `max( Δ last , Δ short avg , Δ long avg )` as bars with a line at the one
+ * taken, then BG with its 20 % part, which runs down as the limit line of the Δ max bar. Min delta:
+ * `min( Δ last , Δ short avg )`, then how Δ expected is made, then Δ min against it. Plain numbers in the BG unit
+ * (per 5 min). [zoom] fits the deltas; [full] (max delta only) is the whole BG scale.
  */
 @Immutable
-data class DeltaCheck(val maxDelta: DeltaRow?, val minDelta: DeltaRow? = null)
+data class DeltaPopup(
+    val terms: List<DeltaTerm>,
+    /** The index of the term taken; the others are grey and crossed out. */
+    val used: Int,
+    val max: Boolean,
+    /** Δ max or Δ min, e.g. "0.3". */
+    val result: String,
+    /** 20 % of BG, or Δ expected. */
+    val limit: String,
+    val bad: Boolean,
+    /** BG of the run (max delta only). */
+    val bg: String? = null,
+    /** How Δ expected is made (min delta only): `BGI + ( target − eventual ) ÷ 24`. Null when not stored. */
+    val expected: DeltaFactorSum? = null,
+    val zoom: DeltaScale,
+    val full: DeltaScale? = null
+)
+
+/** Positions 0..1 on one delta scale. [bg] can be above 1: then BG is off the bar, an arrow. */
+@Immutable
+data class DeltaScale(val zero: Float, val terms: List<Float>, val result: Float, val limit: Float, val bg: Float? = null)
+
+/**
+ * [maxDelta] against 20 % of BG: above it SMB is off. [minDelta] against the expected delta (temp basal only). The
+ * min delta row is always shown; grey when this run did not use it ([minUsed]), with [minNote] saying why it is used
+ * or not. Null rows are not shown.
+ */
+@Immutable
+data class DeltaCheck(val maxDelta: DeltaRow?, val minDelta: DeltaRow? = null, val minUsed: Boolean = true, val minNote: String = "")
 
 /** The colour of a prediction line in the BG checks. */
 @Composable
@@ -546,7 +576,7 @@ private fun MinBgDialog(minBg: String, onDismiss: () -> Unit) {
 /**
  * The delta rows in their own purple: max delta against 20 % of BG, and min delta against the expected delta.
  * One zero line and one limit line each, the limit value under its line; a tap on the name or the limit
- * explains the check.
+ * explains the check. Min delta is grey when the run did not use it, with a note on why it is used or not.
  */
 @Composable
 private fun DeltaRows(delta: DeltaCheck) {
@@ -558,43 +588,98 @@ private fun DeltaRows(delta: DeltaCheck) {
     }
     delta.minDelta?.let { row ->
         val name = stringResource(UiStrings.chip_details_min_delta_label)
-        // Only with SMB off: say why this row is here
-        EquationNote(stringResource(UiStrings.chip_details_min_delta_smb_off))
-        DeltaRowView(row, name, stringResource(UiStrings.chip_details_delta_expected, row.limit), color, onClick = { info = false }, onClickLabel = stringResource(UiStrings.chip_details_what_is, name))
+        // Why min delta counts in this run, or why not
+        if (delta.minNote.isNotEmpty()) EquationNote(delta.minNote)
+        DeltaRowView(
+            row, name, stringResource(UiStrings.chip_details_delta_expected, row.limit), if (delta.minUsed) color else notUsedColor(),
+            onClick = { info = false }, onClickLabel = stringResource(UiStrings.chip_details_what_is, name), used = delta.minUsed
+        )
     }
     info?.let { max ->
         InfoDialog(stringResource(if (max) UiStrings.chip_details_delta_info_title else UiStrings.chip_details_min_delta_info_title), onDismiss = { info = null }) {
             val row = if (max) delta.maxDelta else delta.minDelta
-            if (row != null) EquationBox {
-                // First how the delta is picked, then the check
-                row.pick?.let { DeltaPickRow(it) }
-                if (max && row.bg.isNotEmpty())
-                    // max Δ < 20 % × BG = limit
-                    EquationRow(compact = true) {
-                        EquationTerm(row.value, stringResource(UiStrings.chip_details_max_delta_label), if (row.bad) MaterialTheme.colorScheme.error else color)
-                        EquationOp(if (row.bad) Op.GREATER else Op.LESS)
-                        EquationTerm(stringResource(CoreUiStrings.units_format_percent, MAX_DELTA_PERCENT), "")
-                        EquationOp(Op.TIMES)
-                        EquationTerm(row.bg, stringResource(CoreUiStrings.bg_label))
-                        EquationOp(Op.EQUALS)
-                        EquationTerm(row.limit, stringResource(UiStrings.chip_details_limit_label), result = true, limit = true)
-                    }
-                if (!max)
-                    // min Δ < expected Δ: the basal (bad), else on to the rest of the run
-                    EquationRow(compact = true) {
-                        EquationTerm(row.value, stringResource(UiStrings.chip_details_min_delta_label), color)
-                        EquationOp(if (row.bad) Op.LESS else Op.GREATER_EQUAL)
-                        EquationTerm(row.limit, stringResource(UiStrings.chip_details_expected_delta_label), result = true)
-                    }
+            if (row != null) {
+                // First how the delta is picked and its limit made, as bars, then the check as a sum
+                row.popup?.let { DeltaPopupView(it, color) }
+                EquationBox {
+                    val bg = row.popup?.bg
+                    if (max && bg != null)
+                        // max Δ < 20 % × BG = limit
+                        EquationRow(compact = true) {
+                            EquationTerm(row.value, stringResource(UiStrings.chip_details_max_delta_label), if (row.bad) MaterialTheme.colorScheme.error else color)
+                            EquationOp(if (row.bad) Op.GREATER else Op.LESS)
+                            EquationTerm(stringResource(CoreUiStrings.units_format_percent, MAX_DELTA_PERCENT), "")
+                            EquationOp(Op.TIMES)
+                            EquationTerm(bg, stringResource(CoreUiStrings.bg_label))
+                            EquationOp(Op.EQUALS)
+                            EquationTerm(row.limit, stringResource(UiStrings.chip_details_limit_label), result = true, limit = true)
+                        }
+                    if (!max)
+                        // min Δ < expected Δ: the basal (bad), else on to the rest of the run
+                        EquationRow(compact = true) {
+                            EquationTerm(row.value, stringResource(UiStrings.chip_details_min_delta_label), color)
+                            EquationOp(if (row.bad) Op.LESS else Op.GREATER_EQUAL)
+                            EquationTerm(row.limit, stringResource(UiStrings.chip_details_expected_delta_label), result = true)
+                        }
+                }
             }
             EquationNote(stringResource(if (max) UiStrings.chip_details_delta_info else UiStrings.chip_details_min_delta_info))
         }
     }
 }
 
+/**
+ * The deltas as bars with a line at the one taken, a divider, then the limit: max delta shows BG as a line with its
+ * 20 % part, which runs down as the limit line of the Δ max bar; min delta shows how Δ expected is made and Δ min
+ * against it. Max delta has a "Full range" toggle: the whole BG scale.
+ */
+@Composable
+private fun DeltaPopupView(p: DeltaPopup, color: Color) {
+    var full by remember { mutableStateOf(false) }
+    val s = p.full?.takeIf { full } ?: p.zoom
+    val quiet = notUsedColor()
+    val fill = if (p.bad) MaterialTheme.colorScheme.error else color
+    val resultName = stringResource(if (p.max) UiStrings.chip_details_max_delta_label else UiStrings.chip_details_min_delta_label)
+    fun segment(from: Float, to: Float, c: Color) =
+        if (to >= from) TrackSegment(from, to, c) else TrackSegment(to, from, c, style = SegmentStyle.NEGATIVE)
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+        if (p.full != null) Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            CompactToggle(stringResource(UiStrings.chip_details_full_range), selected = full, onClick = { full = !full })
+        }
+        // 1. The deltas, a line at the one max() or min() takes
+        StackedBarRows(s.result, color, zeroFraction = s.zero, limitLabel = resultName) {
+            p.terms.forEachIndexed { i, term ->
+                val used = i == p.used
+                BarRow(
+                    label = deltaLabel(term.kind),
+                    value = term.value,
+                    segments = listOf(segment(s.zero, s.terms[i], if (used) color else quiet)),
+                    emphasis = if (used) color else null,
+                    struck = !used
+                )
+            }
+        }
+        HorizontalDivider()
+        // 2. The limit, then the delta against it
+        val bg = p.bg
+        val bgAt = s.bg
+        if (bg != null && bgAt != null)
+            StackedBarRows(s.limit, limitColor(p.bad), zeroFraction = s.zero, limitLabel = stringResource(UiStrings.chip_details_bg_share_limit, p.limit)) {
+                BgShareRow(stringResource(CoreUiStrings.bg_label), bg, s.zero, s.limit, bgAt, color)
+                BarRow(resultName, p.result, listOf(segment(s.zero, s.result, fill)), emphasis = color, valueBold = true)
+            }
+        else {
+            p.expected?.let { e -> ExpectedDeltaRow(e) }
+            StackedBarRows(s.limit, limitColor(p.bad), zeroFraction = s.zero, limitLabel = stringResource(UiStrings.chip_details_delta_expected, p.limit)) {
+                BarRow(resultName, p.result, listOf(segment(s.zero, s.result, fill)), emphasis = color, valueBold = true)
+            }
+        }
+    }
+}
+
 /** One delta as a bar from the zero line, striped below 0, red when it switched something off. A tap on the limit label opens [onClick]. */
 @Composable
-private fun DeltaRowView(row: DeltaRow, name: String, limitLabel: String, color: Color, onClick: () -> Unit, onClickLabel: String) {
+private fun DeltaRowView(row: DeltaRow, name: String, limitLabel: String, color: Color, onClick: () -> Unit, onClickLabel: String, used: Boolean = true) {
     val fill = if (row.bad) MaterialTheme.colorScheme.error else color
     StackedBarRows(row.limitFraction, limitColor(row.bad), zeroFraction = row.zero, limitLabel = limitLabel, onLimitClick = onClick, onLimitClickLabel = onClickLabel) {
         BarRow(
@@ -604,7 +689,9 @@ private fun DeltaRowView(row: DeltaRow, name: String, limitLabel: String, color:
                 if (row.valueFraction >= row.zero) TrackSegment(row.zero, row.valueFraction, fill, broken = row.broken)
                 else TrackSegment(row.valueFraction, row.zero, fill, style = SegmentStyle.NEGATIVE)
             ),
-            emphasis = color,
+            // Not used in this run: grey and crossed out
+            emphasis = if (used) color else null,
+            struck = !used,
             // The name and the limit label open the same popup
             onLabelClick = onClick,
             onLabelClickLabel = onClickLabel

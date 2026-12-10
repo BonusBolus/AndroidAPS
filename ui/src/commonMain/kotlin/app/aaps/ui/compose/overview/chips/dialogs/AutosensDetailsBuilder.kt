@@ -144,8 +144,9 @@ class AutosensDetailsBuilder(
             autosensValue = source.rh.gs(CoreUiStrings.units_format_percent, (result.ratio * 100).roundToInt()),
             bgUnit = source.bgUnit,
             deviations = strips(result),
-            period8h = period(median8h, ratio8h),
-            period24h = period(median24h, ratio24h),
+            // min() of the two rounded ratios: a tie uses both
+            period8h = period(median8h, ratio8h).copy(used = round(ratio8h, 2) <= round(ratio24h, 2)),
+            period24h = period(median24h, ratio24h).copy(used = round(ratio24h, 2) <= round(ratio8h, 2)),
             autosensRatio = ratioText,
             minLabel = df.to2Decimal(autosensMin),
             maxLabel = df.to2Decimal(autosensMax),

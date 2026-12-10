@@ -290,11 +290,11 @@ internal class ChipDetailsBuildersTest {
         assertThat(needed.approx).isFalse()
         // 1.00 + 1.20 × 2 = 3.40 → max 2.00
         assertThat(s.rate!!.rate).isEqualTo("3.40")
-        assertThat(s.rate!!.cappedAt).isEqualTo("2.00")
+        assertThat(s.rate!!.bars!!.pumpRateFraction).isLessThan(s.rate!!.bars!!.askedRateFraction)
         assertThat(s.notGiven!!.amount).isEqualTo("0.70 U")
         assertThat(s.smbLowTemp).isNull()
-        // The run made the sum: the decision line comes after the routes
-        assertThat(s.decisionEarly).isFalse()
+        // The run made the sum: the above target route
+        assertThat(s.route!!.route).isEqualTo(TbrRoute.ABOVE_TARGET)
         assertThat(s.reason).isEmpty()
         assertThat(s.tempSet).isTrue()
         // The run time is in the loop timer, not in the top lines
@@ -368,7 +368,7 @@ internal class ChipDetailsBuildersTest {
         val s = tbr().build(run(rt(highTemp, rate = 2.0, duration = 30, units = 0.4), smbGiven = 0.4), 1.0, null, null)
         assertThat(s.smbGiven).isEqualTo("0.40 U")
         assertThat(s.notGiven).isNull()
-        assertThat(s.rate!!.cappedAt).isEqualTo("2.00")
+        assertThat(s.rate!!.bars!!.pumpRateFraction).isLessThan(s.rate!!.bars!!.askedRateFraction)
     }
 
     @Test
@@ -659,7 +659,7 @@ internal class ChipDetailsBuildersTest {
     fun `cob with a meal shows the sum of the last 5 min`() {
         // max(5, 8) × 10 ÷ 50 = 1.6 g per 5 min, × 12 = 19 g/h
         val s = cob().build(listOf(cobData(0L, 10.0, 2.0, false), cobData(300_000L, 5.0, 1.6, true)), "30 g", 10.0, 300_000L)
-        assertThat(s.meals.single().text).isEqualTo("30 / 40 g")
+        assertThat(s.meals.single().text).isEqualTo("30/40 g")
         assertThat(listOf(s.deviation, s.minDeviation, s.isf, s.per5min, s.rate)).containsExactly("5.0", "8.0", "50", "1.6", "19").inOrder()
         assertThat(s.approx).isFalse()
         assertThat(s.notYet).isFalse()
@@ -680,8 +680,8 @@ internal class ChipDetailsBuildersTest {
         val data = listOf(cobData(0L, 10.0, 2.0, false), cobData(300_000L, 5.0, 1.6, true), cobData(600_000L, 5.0, 1.6, true))
         data.forEach { whenever(it.activeCarbsList).thenReturn(list) }
         val s = cob().build(data, "15 g", 10.0, 600_000L)
-        assertThat(s.meals.map { it.text }).containsExactly("15 / 15 g")
-        assertThat(s.withAbsorbed!!.meals.map { it.text }).containsExactly("0 / 68 g", "15 / 15 g").inOrder()
+        assertThat(s.meals.map { it.text }).containsExactly("15/15 g")
+        assertThat(s.withAbsorbed!!.meals.map { it.text }).containsExactly("0/68 g", "15/15 g").inOrder()
         // Without the absorbed meal the time axis starts at the active meal
         assertThat(s.chart.mealX).containsExactly(0f)
         // ISF, IC and MCI over the same time for the popup of "Abs & dev": IC = 1.6 × 50 ÷ 8 = 10
@@ -753,6 +753,8 @@ internal class ChipDetailsBuildersTest {
         val meal = cob().meals(active, listOf(normal, extended), future).single()
         assertThat(listOf(meal.carbs, meal.remaining, meal.future)).containsExactly(56.0, 36.0, 6.0).inOrder()
         assertThat(meal.time).isEqualTo(start)
+        // Its eCarbs entry starts 1 h after the meal: it is part of the meal, not an absorbed meal of its own
+        assertThat(cob().absorbedMeals(listOf(meal), listOf(normal, extended), start + 2 * hour)).isEmpty()
     }
 
     @Test
@@ -971,6 +973,57 @@ internal class ChipDetailsBuildersTest {
         assertThat(delta.maxDelta!!.valueFraction).isGreaterThan(delta.maxDelta!!.limitFraction)
         assertThat(delta.minDelta!!.bad).isTrue()
         assertThat(tbr().deltaCheck(r, d, withMin = false)!!.minDelta).isNull()
+    }
+
+    @Test
+    fun `the delta popup puts the deltas, BG and its 20 percent on one scale`() {
+        val d = RtDetails(maxDelta = 9.0, delta = 9.0, shortAvgDelta = 4.0, longAvgDelta = -2.0, minDelta = 4.0, expectedDelta = 1.0)
+        val popup = tbr().deltaCheck(rt(d), d, withMin = true)!!.maxDelta!!.popup!!
+        // max( 9 , 4 , −2 ) = 9, limit 20 % of BG 120 = 24
+        assertThat(popup.used).isEqualTo(0)
+        assertThat(popup.limit).isEqualTo("24.0")
+        // Zoomed: 0..24 × 1.25, BG past the end; full range: BG on the bar
+        assertThat(popup.zoom.limit).isWithin(1e-3f).of(24f / (24f * 1.25f + 2f) + 2f / (24f * 1.25f + 2f))
+        assertThat(popup.zoom.bg!!).isGreaterThan(1f)
+        assertThat(popup.full!!.bg!!).isLessThan(1f)
+        // A negative delta sits left of the zero line
+        assertThat(popup.zoom.terms[2]).isLessThan(popup.zoom.zero)
+        val min = tbr().deltaCheck(rt(d), d, withMin = true)!!.minDelta!!.popup!!
+        assertThat(min.max).isFalse()
+        assertThat(min.full).isNull()
+        assertThat(min.used).isEqualTo(1)
+    }
+
+    @Test
+    fun `the route is the first one the code takes and says why min delta counts`() {
+        val b = tbr()
+        val zero = RtDetails(lowGuardZeroTemp = true, minGuardBG = 60.0, threshold = 70.0, thresholdMinBg = 100.0, smbEnabled = true)
+        val zeroRoute = b.route(rt(zero), zero)!!
+        assertThat(zeroRoute.route).isEqualTo(TbrRoute.ZERO_TEMP)
+        assertThat(zeroRoute.reason).isEqualTo("Guard 60 is below the low limit 70")
+        assertThat(b.minDeltaUse(zeroRoute, zero).first).isFalse()
+        val below = RtDetails(thresholdMinBg = 100.0, smbEnabled = true)
+        val r = rt(below).also { it.eventualBG = 90.0 }
+        val belowRoute = b.route(r, below)!!
+        assertThat(belowRoute.route).isEqualTo(TbrRoute.BELOW_TARGET)
+        assertThat(b.minDeltaUse(belowRoute, below).first).isTrue()
+        // Above target: min delta counts only with SMB off
+        val above = RtDetails(thresholdMinBg = 100.0, smbEnabled = true, maxBolus = 1.0)
+        val aboveRoute = b.route(rt(above), above)!!
+        assertThat(aboveRoute.withSmb).isTrue()
+        assertThat(b.minDeltaUse(aboveRoute, above).first).isFalse()
+        assertThat(b.minDeltaUse(aboveRoute, above.copy(smbEnabled = false)).first).isTrue()
+    }
+
+    @Test
+    fun `the zero temp bars show the asked minutes and the steps of 30 on 120 min`() {
+        // 0.85 U at 0.60 U/h = 85 min asked; the pump gets 90 min
+        val bars = tbr().zeroBars(0.85, 0.6, 90)!!
+        assertThat(bars.askedMinutes).isEqualTo(85)
+        assertThat(bars.axisMinutes).isEqualTo(120)
+        assertThat(bars.pumpFraction).isEqualTo(0.75f)
+        assertThat(bars.pumpRateFraction).isEqualTo(0f)
+        assertThat(tbr().zeroBars(0.85, null, 90)).isNull()
     }
 
     @Test

@@ -465,12 +465,18 @@ private fun EventualSum(e: SmbEventual, onDevClick: () -> Unit) {
         Text(stringResource(UiStrings.chip_details_eventual_how), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
         EquationRow(compact = true) {
             if (ends.isNotEmpty()) EquationOp(Op.MAX_OPEN)
-            EquationTerm(e.naive, stringResource(UiStrings.chip_details_naive), MaterialTheme.colorScheme.onSurface)
+            // max() takes one term ([SmbEventual.from], null = naive + dev): the others are crossed out
+            val naiveStruck = ends.isNotEmpty() && e.from != null
+            EquationTerm(e.naive, stringResource(UiStrings.chip_details_naive), MaterialTheme.colorScheme.onSurface.takeUnless { naiveStruck }, struck = naiveStruck)
             EquationOp(Op.PLUS)
-            EquationTerm(e.dev.ifEmpty { none }, dev, AapsTheme.generalColors.bgDelta, onClick = onDevClick, onClickLabel = stringResource(UiStrings.chip_details_dev_how))
+            EquationTerm(
+                e.dev.ifEmpty { none }, dev, AapsTheme.generalColors.bgDelta.takeUnless { naiveStruck }, struck = naiveStruck,
+                onClick = onDevClick, onClickLabel = stringResource(UiStrings.chip_details_dev_how)
+            )
             ends.forEach { (curve, value) ->
+                val endStruck = e.from != curve
                 EquationOp(Op.COMMA)
-                EquationTerm(value, stringResource(UiStrings.chip_details_marker_end_name, guardCurveName(curve)), guardCurveColor(curve))
+                EquationTerm(value, stringResource(UiStrings.chip_details_marker_end_name, guardCurveName(curve)), guardCurveColor(curve).takeUnless { endStruck }, struck = endStruck)
             }
             if (ends.isNotEmpty()) EquationOp(Op.CLOSE)
             EquationOp(Op.EQUALS)
@@ -549,7 +555,7 @@ private fun BgiDialog(sum: BgiSum?, onDismiss: () -> Unit) {
 
 /** The short label of a delta, e.g. "Δ short avg". */
 @Composable
-private fun deltaLabel(kind: DeltaKind): String = stringResource(
+internal fun deltaLabel(kind: DeltaKind): String = stringResource(
     when (kind) {
         DeltaKind.LAST      -> UiStrings.chip_details_last_delta_label
         DeltaKind.SHORT_AVG -> UiStrings.chip_details_short_avg_delta_label
@@ -630,9 +636,10 @@ internal fun LowSourceDialog(low: SmbLowSource, onDismiss: () -> Unit) {
             low.lgs?.let { lgs ->
                 EquationRow(compact = true) {
                     EquationOp(Op.MAX_OPEN)
-                    EquationTerm(low.fromMinBg, stringResource(UiStrings.chip_details_low_label), limit)
+                    // max() takes the higher one, the other is crossed out (a tie keeps both)
+                    EquationTerm(low.fromMinBg, stringResource(UiStrings.chip_details_low_label), limit, struck = low.fromMinBg != low.result)
                     EquationOp(Op.COMMA)
-                    EquationTerm(lgs, stringResource(UiStrings.chip_details_lgs_threshold), limit)
+                    EquationTerm(lgs, stringResource(UiStrings.chip_details_lgs_threshold), limit, struck = lgs != low.result)
                     EquationOp(Op.CLOSE)
                     EquationOp(Op.EQUALS)
                     EquationTerm(low.result, stringResource(UiStrings.chip_details_low_label), limit, result = true)

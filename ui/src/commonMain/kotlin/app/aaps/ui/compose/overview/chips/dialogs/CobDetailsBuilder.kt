@@ -254,7 +254,8 @@ class CobDetailsBuilder(
         val from = now - T.hours(ABSORBED_HOURS).msecs()
         return entries
             .filter { it.amount > 0.0 && it.timestamp in from..now }
-            .filter { e -> active.none { m -> m.time >= e.timestamp && m.time < e.timestamp + max(e.duration, 1L) } }
+            // A joined wizard meal starts at its normal entry, before its eCarbs entry: compare the whole time it covers
+            .filter { e -> active.none { m -> m.time < e.timestamp + max(e.duration, 1L) && m.until >= e.timestamp } }
             .map { Meal(it.timestamp, it.amount, 0.0, 0.0) }
     }
 
@@ -267,8 +268,8 @@ class CobDetailsBuilder(
         return if (used > 0.0 && d.usedMinCarbsImpact > 0.0 && d.this5MinAbsorption > 0.0) d.this5MinAbsorption * d.usedMinCarbsImpact / used else null
     }
 
-    /** One carb entry with its parts that started ([carbs], [remaining]) and its parts still to come ([future]). */
-    internal data class Meal(val time: Long, val carbs: Double, val remaining: Double, val future: Double)
+    /** One carb entry with its parts that started ([carbs], [remaining]) and its parts still to come ([future]). It covers [time]..[until]. */
+    internal data class Meal(val time: Long, val carbs: Double, val remaining: Double, val future: Double, val until: Long = time)
 
     /**
      * The meals, oldest first. An extended entry is split into parts every 15 min (`AppRepository.expandCarbs`);
@@ -293,7 +294,7 @@ class CobDetailsBuilder(
             if (all.isEmpty()) null
             else {
                 partner?.let { joined.add(it.time) }
-                Meal(all.minOf { it.time }, all.sumOf { it.carbs }, all.sumOf { it.remaining }, toCome)
+                Meal(all.minOf { it.time }, all.sumOf { it.carbs }, all.sumOf { it.remaining }, toCome, until = entry.timestamp + entry.duration - 1)
             }
         }
         val single = active.filter { entryOf(it.time) == null && it.time !in joined }.map { Meal(it.time, it.carbs, it.remaining, 0.0) }

@@ -93,7 +93,7 @@ class ChipDetailsDialogsTest {
     fun `temp basal dialog shows two steps on the high temp path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp, onDismiss = {}) }
         // The sum of the rate is shown before its rate charts
-        assertShown("max 2.0 U/h", "Pred ↓", "0.86", "Basal 0.89", "2.61", "Max", "Asked: 2.61 U/h", "Without SMB", "With SMB")
+        assertShown("max 2.0 U/h", "Pred ↓", "0.86", "Basal 0.89", "2.61", "Asked: 2.61 U/h", "Without SMB", "With SMB")
         compose.onAllNodesWithText("Min IOB").assertCountEquals(0)
         compose.onNodeWithContentDescription("Predicted BG for +4h. Lowest 9.6, eventual 16.0, target 4.8").assertExists()
     }

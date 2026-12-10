@@ -301,12 +301,12 @@ internal object ChipDetailsSamples {
         noSmb = TbrOption(BarValue("2.0", 0.8f), active = true, info = listOf("Basal + 2 × needed, up to max basal.")),
         withSmb = TbrOption(info = listOf("SMB off")),
         state = StateBoxState("High temp", "More insulin is needed.", StateTone.ACTIVE),
-        decisionEarly = false,
+        route = TbrRouteState(TbrRoute.ABOVE_TARGET, withSmb = false, reason = "Eventual BG 9.6 is at or above min BG 5.5"),
         maxBasalFraction = 0.8f,
         maxBasal = "2.0 U/h",
         prediction = prediction,
         needed = TbrNeeded(lowest = "9.6", target = "4.8", isf = "5.6", insulinReq = "0.86", insulinReqText = "0.86 U"),
-        rate = TbrRate(basal = "0.89", insulinReq = "0.86", rate = "2.61", cappedAt = "2.0",
+        rate = TbrRate(basal = "0.89", insulinReq = "0.86", rate = "2.61",
             bars = TbrRateBars(askedFraction = 0.5f, askedMinutes = 30, asked = "2.61 U/h", askedRateFraction = 2.93f, pumpFraction = 0.5f, pumpRateFraction = 2.25f, pump = "2.0 U/h", maxRateFraction = 2.25f, showTick = false)),
         guardBar = SmbGuardBar(
             points = listOf(GuardBarMark(0.55f, "6.4", PredictionCurve.IOB, partOfGuard = true)),
@@ -329,6 +329,7 @@ internal object ChipDetailsSamples {
         withSmb = TbrOption(BarValue("0.00", 0f), active = true, info = listOf("With SMB: SMB 0.30 U is given anyway.")),
         state = StateBoxState("Zero temp", "With the SMB, basal is held back.", StateTone.ACTIVE),
         smbGiven = "0.30 U",
+        route = TbrRouteState(TbrRoute.ABOVE_TARGET, withSmb = true, reason = "Eventual BG 9.6 is at or above min BG 5.5"),
         smbLowTemp = TbrSmbLowTemp(
             naive = "1.6", minIob = "3.2", target = "4.8", duration = "30 min",
             average = "2.4", naiveFraction = 0.08f, minIobFraction = 0.46f, averageFraction = 0.27f, targetFraction = 0.83f,
@@ -349,7 +350,7 @@ internal object ChipDetailsSamples {
             lowFraction = 0.36f, low = "3.9", guardFraction = 0.3f, guard = "3.6", allowed = false,
             guardFrom = listOf(PredictionCurve.IOB), minBgFraction = 0.7f, minBg = "5.6", eventualFraction = 0.5f, eventual = "4.4", eventualOk = false
         ),
-        decisionEarly = true,
+        route = TbrRouteState(TbrRoute.ZERO_TEMP, withSmb = null, reason = "Guard 3.6 is below the low limit 3.9"),
         needed = null,
         rate = null,
         reason = "minGuardBG 3.6 < 3.9"
