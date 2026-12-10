@@ -348,7 +348,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 // Only the value max() takes is coloured, the other is crossed out
                 EquationTerm(state.deviation, stringResource(UiStrings.chip_details_dev_short), struck = state.minUsed, onClick = { info = CobInfo.DEVIATION })
                 EquationOp(Op.COMMA)
-                EquationTerm(state.minDeviation, stringResource(UiStrings.chip_details_mci_short), cob.takeIf { state.minUsed }, struck = !state.minUsed, onClick = { info = CobInfo.MIN })
+                EquationTerm(state.minDeviation, stringResource(UiStrings.chip_details_mci_short), cob, struck = !state.minUsed, onClick = { info = CobInfo.MIN })
                 EquationOp(Op.CLOSE)
                 EquationOp(Op.TIMES)
                 EquationTerm(state.ic, stringResource(CoreUiStrings.ic_short), AapsTheme.elementColors.carbs)
@@ -408,7 +408,7 @@ private fun AbsDevInfo(chart: CobChart, minSum: CobMinSum?, cob: Color, quiet: C
             EquationNote(stringResource(UiStrings.chip_details_abs_info))
         }
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-            SectionHeader(stringResource(UiStrings.chip_details_deviation), deviationColor(DeviationType.CSF))
+            SectionHeader(stringResource(UiStrings.chip_details_deviation), MaterialTheme.colorScheme.onSurface)
             EquationNote(stringResource(UiStrings.chip_details_dev_info))
         }
         // Why the MCI in g/h moves, before the charts that show it

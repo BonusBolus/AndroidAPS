@@ -27,6 +27,7 @@ import com.patrykandpatrick.vico.compose.cartesian.layer.LineCartesianLayer
 import com.patrykandpatrick.vico.compose.common.Fill
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -211,11 +212,11 @@ data class BasalChart(
 enum class TbrRoute { ZERO_TEMP, BELOW_TARGET, ABOVE_TARGET }
 
 /**
- * The route block: [route] taken, with [withSmb] for the above target route (null on the others), and [reason] one
- * short line with the values that chose it, e.g. "Eventual BG 7.1 is at or above min BG 5.5".
+ * The route tree: [route] taken, and [withSmb] whether SMB was on in this run (the split of the above target route).
+ * The questions with their values, e.g. "Guard 3.6 < low 3.9?" and "Eventual 7.1 < min BG 5.5?"; empty when not known.
  */
 @Immutable
-data class TbrRouteState(val route: TbrRoute, val withSmb: Boolean?, val reason: String)
+data class TbrRouteState(val route: TbrRoute, val withSmb: Boolean, val lowQuestion: String = "", val eventualQuestion: String = "")
 
 /**
  * Low glucose suspend: `guard < low → zero temp`, `( target − guard ) ÷ ISF = U to make up`, which sets how long
@@ -341,6 +342,9 @@ data class DeltaFactorSum(
     val bgi: String?,
     val target: String?,
     val eventual: String?,
+    /** ( target − ( naive + dev ) ) ÷ 24 from the shown numbers, [toTargetApprox] when that is rounded. */
+    val toTarget: String? = null,
+    val toTargetApprox: Boolean = false,
     val expected: String,
     val expectedApprox: Boolean,
     val deltas: DeltaPick?,
@@ -371,28 +375,57 @@ enum class PredLowBranch {
     IOB_ZT_UAM
 }
 
-/** The parts of Pred ↓ (minPredBG). Plain numbers in the BG unit; shares as percent, e.g. "43%". */
+/** A value in a step of Pred ↓. */
+enum class PredLowTerm { IOB, COB, ZT_UAM, BLEND, GUARD, PRED_LOW, AVERAGE, COB_MAX, EVENTUAL }
+
+/** One value of a [PredLowStep]: its text, where it is on the BG scale of the steps (0..1), and whether the step took it. */
+@Immutable
+data class PredLowBar(val term: PredLowTerm, val value: String, val fraction: Float, val used: Boolean)
+
+/** `max( … )` or `min( … )` of Pred ↓ as bars, with a line at the [result]. Plain numbers in the BG unit. */
+@Immutable
+data class PredLowStep(val max: Boolean, val bars: List<PredLowBar>, val result: String, val resultFraction: Float)
+
+/**
+ * How the average is made from the line ends (the values at 4 h): `carbs left × COB → + rest × UAM →`, `( IOB → +
+ * COB → ) ÷ 2` ([half]) or IOB → alone, = [value]; then raised to ZT ↓ ([raisedTo]) = [avg]. Plain numbers in the BG
+ * unit. [approx]: the shown line ends do not give the stored average exactly.
+ */
+@Immutable
+data class PredLowAverage(
+    val parts: List<Pair<PredictionCurve, String>>,
+    val carbsShare: String?,
+    val restShare: String?,
+    val half: Boolean,
+    val value: String,
+    val approx: Boolean,
+    val raisedTo: String?,
+    val avg: String
+)
+
+/**
+ * The parts of Pred ↓ (minPredBG), in the order of `DetermineBasalSMB`: the blend, the branch max(), the average
+ * min(), the COB min() and the min() with eventual BG. Plain numbers in the BG unit; shares as percent, e.g. "43%".
+ */
 @Immutable
 data class PredLowSource(
     val branch: PredLowBranch,
-    val iob: String,
     val cob: String? = null,
     val ztUam: String? = null,
     val blend: String? = null,
     val carbsShare: String? = null,
     val restShare: String? = null,
-    val guard: String? = null,
-    /** The branch result, before the average lid. */
-    val mix: String,
-    val avg: String,
-    /** min( mix , avg ). */
-    val afterAvg: String,
-    /** The last COB value above the highest IOB value up to then (not the highest COB value), when it made Pred ↓ lower. */
-    val maxCob: String? = null,
     val minPred: String,
-    val eventual: String,
+    val branchStep: PredLowStep,
+    /** How the average is made. Null when a line end is not stored. */
+    val average: PredLowAverage? = null,
+    val avgStep: PredLowStep,
+    /** min( Pred ↓ , COB above IOB ): only when that COB value made Pred ↓ lower. */
+    val cobStep: PredLowStep? = null,
+    /** How eventual BG is made. */
+    val eventualSum: SmbEventual? = null,
     /** min( Pred ↓ , eventual ): what the needed sum uses. */
-    val lowest: String,
+    val lowestStep: PredLowStep,
     /** How the average is made in this run, one note each. */
     val avgNotes: List<String> = emptyList()
 )
@@ -611,25 +644,25 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
         state.prediction?.let { chart -> PredictionSection(chart, onInfo = { info = it }) }
         BgChecks(state.guardBar, state.delta, state.mix, state.prediction?.lowSource)
         HorizontalDivider()
-        // Which route this run took; a tap explains the three routes
-        state.route?.let { RouteBlock(it) }
+        // Which route this run took, as a decision tree; a tap explains the three routes
+        state.route?.let { RouteTree(it) }
         // The insulin needed, always here: the sum of the route the run took, with the BG it used
         if (state.route?.route == TbrRoute.ZERO_TEMP) state.lowGuard?.let { LowGuardNeeded(it) }
         else state.needed?.let { NeededCard(it) }
         // A check that ended the run on the basal before the route's own temp
         state.check?.let { CheckRow(it) }
+        // The routes, with the decision line right after the part of the route taken
         TbrRoutes(state)
-        state.keep?.let { KeepChain(it) }
-        TbrDecision(state)
         state.basal?.let { BasalSection(it) }
         if (state.reason.isNotEmpty()) ReasonBox(state.reason)
     }
     info?.let { PredictionInfoDialog(it, state.prediction?.naive, onDismiss = { info = null }) }
 }
 
-/** The decision line with the state box under it. */
+/** The decision line with the state box under it, after the chain of a kept temp. */
 @Composable
 private fun TbrDecision(state: TbrDetailsUiState) {
+    state.keep?.let { KeepChain(it) }
     state.state?.let {
         DecisionLine(it.title, state.decisionTone)
         StateBox(it)
@@ -640,6 +673,7 @@ private fun TbrDecision(state: TbrDetailsUiState) {
  * The reference bars (profile and algorithm basal with max basal), then the three routes in the order of the code,
  * each under its name: the route taken in the basal colour with its sums and rate charts, the others grey and crossed
  * out. Above target has two parts, With SMB and Without SMB (the one not used faded). At the end all 4 basal bars.
+ * The decision line comes right after the route taken (at the end without a route); all parts after it are faded.
  */
 @Composable
 private fun TbrRoutes(state: TbrDetailsUiState) {
@@ -683,15 +717,25 @@ private fun TbrRoutes(state: TbrDetailsUiState) {
             if (used) content()
         }
     }
+    // Part i of the routes (0 zero temp, 1 below, 2 above target, 3 the summary): faded after the decision line
+    val decideAfter = route?.ordinal ?: SUMMARY_PART
+    @Composable
+    fun Part(i: Int, content: @Composable ColumnScope.() -> Unit) {
+        AfterDecision(faded = i > decideAfter, content = content)
+        if (i == decideAfter) TbrDecision(state)
+    }
     // Each part: first its sums, then its picture. The 4 basal bars at the end compare the two above target parts.
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraLarge)) {
         if (state.profileBasal != null || state.algorithmBasal != null)
             StackedBarRows(state.maxBasalFraction, limit, zeroFraction = 0f, limitLabel = maxLabel, onLimitClick = onMaxClick, onLimitClickLabel = stringResource(UiStrings.chip_details_max_basal_how)) { ReferenceRows() }
-        RoutePart(TbrRoute.ZERO_TEMP) { state.lowGuard?.let { LowGuardMinutes(it) } }
-        HorizontalDivider()
-        RoutePart(TbrRoute.BELOW_TARGET) { state.lowTemp?.let { LowTempRate(it) } }
-        HorizontalDivider()
-        RoutePart(TbrRoute.ABOVE_TARGET) {
+        Part(TbrRoute.ZERO_TEMP.ordinal) { RoutePart(TbrRoute.ZERO_TEMP) { state.lowGuard?.let { LowGuardMinutes(it) } } }
+        Part(TbrRoute.BELOW_TARGET.ordinal) {
+            HorizontalDivider()
+            RoutePart(TbrRoute.BELOW_TARGET) { state.lowTemp?.let { LowTempRate(it) } }
+        }
+        Part(TbrRoute.ABOVE_TARGET.ordinal) {
+            HorizontalDivider()
+            RoutePart(TbrRoute.ABOVE_TARGET) {
             // With SMB first, then Without SMB; the part not used is faded, as the parts after the decision in the SMB dialog
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
                 SectionHeader(withSmbLabel, if (state.withSmb.active) basalText else grey, struck = !state.withSmb.active)
@@ -706,7 +750,9 @@ private fun TbrRoutes(state: TbrDetailsUiState) {
                         ?: BarTrack(segments = emptyList())
                 }
             }
+            }
         }
+        Part(SUMMARY_PART) {
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
             if (state.smbLine.isNotEmpty()) EquationNote(state.smbLine, toneColor(state.smbTone))
             state.notGiven?.let {
@@ -744,6 +790,7 @@ private fun TbrRoutes(state: TbrDetailsUiState) {
                     )
                 }
             }
+        }
         }
     }
     state.maxBasalSource?.let { if (showMaxBasal) MaxBasalDialog(it, onDismiss = { showMaxBasal = false }) }
@@ -803,111 +850,158 @@ internal fun NeededCard(needed: TbrNeeded) {
     needed.predLow?.let { if (showPredLow) PredLowDialog(it, onDismiss = { showPredLow = false }) }
 }
 
-/** How Pred ↓ is made: the branch of `DetermineBasalSMB`, then the average lid, then the COB lid. */
+/**
+ * How Pred ↓ is made, step by step as `DetermineBasalSMB` makes it: the blend of COB and ZT·UAM, then each max() and
+ * min() as bars on one BG scale with a line at the result (the value not taken crossed out, its bar in its colour),
+ * with where the average and eventual BG come from before their step. Dividers between the steps.
+ */
 @Composable
 private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
-    val iobColor = AapsTheme.generalColors.iobPrediction
     val cobColor = AapsTheme.generalColors.cobPrediction
     val uamColor = AapsTheme.generalColors.uamPrediction
-    val iobLow = stringResource(UiStrings.chip_details_marker_lowest_name, stringResource(CoreUiStrings.iob))
     val cobLow = stringResource(UiStrings.chip_details_marker_lowest_name, stringResource(CoreUiStrings.cob))
     val ztUamLow = stringResource(UiStrings.chip_details_zt_uam_low)
-    val blendLabel = stringResource(UiStrings.chip_details_blend)
-    val predLow = stringResource(UiStrings.chip_details_pred_low)
+    var devInfo by remember { mutableStateOf(false) }
     InfoDialog(stringResource(UiStrings.chip_details_pred_low_how), onDismiss) {
         // The result first, in one line; the steps below are for who wants to follow them
         EquationNote(stringResource(UiStrings.chip_details_pred_low_result, p.minPred))
-        EquationBox {
-            // The blend of COB and ZT·UAM, when that branch was taken
-            if (p.branch == PredLowBranch.IOB_COB_BLEND && p.blend != null && p.cob != null && p.ztUam != null) {
-                EquationRow(compact = true) {
-                    p.carbsShare?.let {
-                        EquationTerm(it, stringResource(UiStrings.chip_details_carbs_left_label))
-                        EquationOp(Op.TIMES)
-                    }
-                    EquationTerm(p.cob, cobLow, cobColor)
-                    EquationOp(Op.PLUS)
-                    p.restShare?.let {
-                        EquationTerm(it, stringResource(UiStrings.chip_details_rest_label))
-                        EquationOp(Op.TIMES)
-                    }
-                    EquationTerm(p.ztUam, ztUamLow, uamColor)
-                    EquationOp(Op.APPROX)
-                    EquationTerm(p.blend, blendLabel, result = true)
-                }
-            }
-            // In each min() and max() the value not taken is crossed out (shown values that are equal: both kept)
-            fun off(value: String?, result: String) = value != result
+        // 1. The blend of COB and ZT·UAM, when that branch was taken
+        if (p.branch == PredLowBranch.IOB_COB_BLEND && p.blend != null && p.cob != null && p.ztUam != null) EquationBox {
             EquationRow(compact = true) {
-                when (p.branch) {
-                    PredLowBranch.IOB           -> EquationTerm(p.iob, iobLow, iobColor)
-                    PredLowBranch.GUARD         -> EquationTerm(p.guard.orEmpty(), stringResource(UiStrings.chip_details_guard_label))
-                    PredLowBranch.ZT_UAM        -> EquationTerm(p.ztUam.orEmpty(), ztUamLow, uamColor)
-                    PredLowBranch.IOB_COB       -> {
-                        EquationOp(Op.MAX_OPEN)
-                        EquationTerm(p.iob, iobLow, iobColor.takeUnless { off(p.iob, p.mix) }, struck = off(p.iob, p.mix))
-                        EquationOp(Op.COMMA)
-                        EquationTerm(p.cob.orEmpty(), cobLow, cobColor.takeUnless { off(p.cob, p.mix) }, struck = off(p.cob, p.mix))
-                        EquationOp(Op.CLOSE)
-                    }
-                    PredLowBranch.IOB_COB_BLEND -> {
-                        EquationOp(Op.MAX_OPEN)
-                        EquationTerm(p.iob, iobLow, iobColor.takeUnless { off(p.iob, p.mix) }, struck = off(p.iob, p.mix))
-                        EquationOp(Op.COMMA)
-                        EquationTerm(p.cob.orEmpty(), cobLow, cobColor.takeUnless { off(p.cob, p.mix) }, struck = off(p.cob, p.mix))
-                        EquationOp(Op.COMMA)
-                        EquationTerm(p.blend.orEmpty(), blendLabel, struck = off(p.blend, p.mix))
-                        EquationOp(Op.CLOSE)
-                    }
-                    PredLowBranch.IOB_ZT_UAM    -> {
-                        EquationOp(Op.MAX_OPEN)
-                        EquationTerm(p.iob, iobLow, iobColor.takeUnless { off(p.iob, p.mix) }, struck = off(p.iob, p.mix))
-                        EquationOp(Op.COMMA)
-                        EquationTerm(p.ztUam.orEmpty(), ztUamLow, uamColor.takeUnless { off(p.ztUam, p.mix) }, struck = off(p.ztUam, p.mix))
-                        EquationOp(Op.CLOSE)
-                    }
+                p.carbsShare?.let {
+                    EquationTerm(it, stringResource(UiStrings.chip_details_carbs_left_label))
+                    EquationOp(Op.TIMES)
                 }
-                EquationOp(Op.EQUALS)
-                EquationTerm(p.mix, predLow, result = true)
-            }
-            // The average lid: Pred ↓ may not be above the average of the eventual values
-            EquationRow(compact = true) {
-                EquationOp(Op.MIN_OPEN)
-                EquationTerm(p.mix, predLow, struck = off(p.mix, p.afterAvg))
-                EquationOp(Op.COMMA)
-                EquationTerm(p.avg, stringResource(UiStrings.chip_details_average), struck = off(p.avg, p.afterAvg))
-                EquationOp(Op.CLOSE)
-                EquationOp(Op.EQUALS)
-                EquationTerm(p.afterAvg, predLow, result = p.maxCob == null)
-            }
-            p.maxCob?.let { maxCob ->
-                EquationRow(compact = true) {
-                    EquationOp(Op.MIN_OPEN)
-                    EquationTerm(p.afterAvg, predLow, struck = off(p.afterAvg, p.minPred))
-                    EquationOp(Op.COMMA)
-                    EquationTerm(maxCob, stringResource(UiStrings.chip_details_cob_max), cobColor.takeUnless { off(maxCob, p.minPred) }, struck = off(maxCob, p.minPred))
-                    EquationOp(Op.CLOSE)
-                    EquationOp(Op.EQUALS)
-                    EquationTerm(p.minPred, predLow, result = true)
+                EquationTerm(p.cob, cobLow, cobColor)
+                EquationOp(Op.PLUS)
+                p.restShare?.let {
+                    EquationTerm(it, stringResource(UiStrings.chip_details_rest_label))
+                    EquationOp(Op.TIMES)
                 }
+                EquationTerm(p.ztUam, ztUamLow, uamColor)
+                EquationOp(Op.APPROX)
+                EquationTerm(p.blend, stringResource(UiStrings.chip_details_blend), result = true)
             }
-            // The needed sum takes the lower of Pred ↓ and eventual BG
-            EquationRow(compact = true) {
-                EquationOp(Op.MIN_OPEN)
-                EquationTerm(p.minPred, predLow, struck = off(p.minPred, p.lowest))
-                EquationOp(Op.COMMA)
-                EquationTerm(p.eventual, stringResource(UiStrings.chip_details_eventual), struck = off(p.eventual, p.lowest))
-                EquationOp(Op.CLOSE)
-                EquationOp(Op.EQUALS)
-                EquationTerm(p.lowest, stringResource(UiStrings.chip_details_lowest), result = true)
+        }
+        // 2. The branch: the highest value
+        PredLowStepView(p.branchStep)
+        if (p.ztUam != null && p.branch in listOf(PredLowBranch.IOB_COB_BLEND, PredLowBranch.ZT_UAM, PredLowBranch.IOB_ZT_UAM)) EquationNote(stringResource(UiStrings.chip_details_zt_uam_note))
+        // 3. Where the average comes from, then the average lid
+        HorizontalDivider()
+        p.average?.let { PredAverageSum(it) }
+        p.avgNotes.forEach { EquationNote(it) }
+        PredLowStepView(p.avgStep)
+        // 4. The COB lid
+        p.cobStep?.let {
+            HorizontalDivider()
+            PredLowStepView(it)
+            EquationNote(stringResource(UiStrings.chip_details_cob_max_note))
+        }
+        // 5. Where eventual BG comes from, then the needed sum takes the lower of Pred ↓ and eventual BG
+        HorizontalDivider()
+        p.eventualSum?.let { EventualSum(it, onDevClick = { devInfo = true }) }
+        PredLowStepView(p.lowestStep)
+        EquationNote(stringResource(UiStrings.chip_details_pred_low_note))
+    }
+    p.eventualSum?.let { e -> if (devInfo) DevDialog(e, onDismiss = { devInfo = false }) }
+}
+
+/** One max() or min() of Pred ↓: its title, then the values as bars with a line at the result. */
+@Composable
+private fun PredLowStepView(step: PredLowStep) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+        SectionHeader(stringResource(if (step.max) UiStrings.chip_details_max_step else UiStrings.chip_details_min_step), ink)
+        StackedBarRows(step.resultFraction, ink, limitLabel = step.result, labelWeight = PRED_LABEL_WEIGHT) {
+            step.bars.forEach { bar ->
+                val color = predLowColor(bar.term)
+                BarRow(
+                    label = predLowName(bar.term),
+                    value = bar.value,
+                    // The bar keeps its colour; a value the step did not take is crossed out
+                    segments = listOf(TrackSegment(0f, bar.fraction, color.copy(alpha = PRED_BAR_ALPHA))),
+                    emphasis = color,
+                    struck = !bar.used,
+                    labelWeight = PRED_LABEL_WEIGHT
+                )
             }
-            EquationNote(stringResource(UiStrings.chip_details_pred_low_note))
-            if (p.ztUam != null && p.branch in listOf(PredLowBranch.IOB_COB_BLEND, PredLowBranch.ZT_UAM, PredLowBranch.IOB_ZT_UAM)) EquationNote(stringResource(UiStrings.chip_details_zt_uam_note))
-            p.avgNotes.forEach { EquationNote(it) }
-            if (p.maxCob != null) EquationNote(stringResource(UiStrings.chip_details_cob_max_note))
         }
     }
 }
+
+/** The colour of a value of Pred ↓: its prediction line, else the text colour. */
+@Composable
+private fun predLowColor(term: PredLowTerm): Color = when (term) {
+    PredLowTerm.IOB              -> AapsTheme.generalColors.iobPrediction
+    PredLowTerm.COB,
+    PredLowTerm.COB_MAX          -> AapsTheme.generalColors.cobPrediction
+    PredLowTerm.ZT_UAM           -> AapsTheme.generalColors.uamPrediction
+    PredLowTerm.BLEND,
+    PredLowTerm.GUARD,
+    PredLowTerm.PRED_LOW,
+    PredLowTerm.AVERAGE,
+    PredLowTerm.EVENTUAL         -> MaterialTheme.colorScheme.onSurface
+}
+
+/** The short name of a value of Pred ↓. */
+@Composable
+private fun predLowName(term: PredLowTerm): String = when (term) {
+    PredLowTerm.IOB      -> stringResource(UiStrings.chip_details_marker_lowest_name, stringResource(CoreUiStrings.iob))
+    PredLowTerm.COB      -> stringResource(UiStrings.chip_details_marker_lowest_name, stringResource(CoreUiStrings.cob))
+    PredLowTerm.ZT_UAM   -> stringResource(UiStrings.chip_details_zt_uam_low)
+    PredLowTerm.BLEND    -> stringResource(UiStrings.chip_details_blend)
+    PredLowTerm.GUARD    -> stringResource(UiStrings.chip_details_guard_label)
+    PredLowTerm.PRED_LOW -> stringResource(UiStrings.chip_details_pred_low)
+    PredLowTerm.AVERAGE  -> stringResource(UiStrings.chip_details_average)
+    PredLowTerm.COB_MAX  -> stringResource(UiStrings.chip_details_cob_max)
+    PredLowTerm.EVENTUAL -> stringResource(UiStrings.chip_details_eventual)
+}
+
+/** Where the average comes from: the line ends mixed as `DetermineBasalSMB` mixes them, then raised to ZT ↓. */
+@Composable
+private fun PredAverageSum(a: PredLowAverage) {
+    val average = stringResource(UiStrings.chip_details_average)
+    EquationBox {
+        Text(stringResource(UiStrings.chip_details_avg_from), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
+        EquationRow(compact = true) {
+            if (a.half) EquationOp(Op.OPEN)
+            val shares = listOf(a.carbsShare to UiStrings.chip_details_carbs_left_label, a.restShare to UiStrings.chip_details_rest_label)
+            a.parts.forEachIndexed { i, (curve, value) ->
+                if (i > 0) EquationOp(Op.PLUS)
+                shares.getOrNull(i)?.first?.let {
+                    EquationTerm(it, stringResource(shares[i].second))
+                    EquationOp(Op.TIMES)
+                }
+                EquationTerm(value, stringResource(UiStrings.chip_details_marker_end_name, guardCurveName(curve)), guardCurveColor(curve))
+            }
+            if (a.half) {
+                EquationOp(Op.CLOSE)
+                EquationOp(Op.DIVIDE)
+                EquationOp("2")
+            }
+            EquationOp(if (a.approx || a.carbsShare != null) Op.APPROX else Op.EQUALS)
+            EquationTerm(a.value, average, result = a.raisedTo == null)
+        }
+        // Raised to the lowest ZT value when that is higher
+        a.raisedTo?.let { zt ->
+            EquationRow(compact = true) {
+                EquationOp(Op.MAX_OPEN)
+                EquationTerm(a.value, average, struck = true)
+                EquationOp(Op.COMMA)
+                EquationTerm(zt, stringResource(UiStrings.chip_details_marker_lowest_name, guardCurveName(PredictionCurve.ZT)), guardCurveColor(PredictionCurve.ZT))
+                EquationOp(Op.CLOSE)
+                EquationOp(Op.EQUALS)
+                EquationTerm(a.avg, average, result = true)
+            }
+        }
+    }
+}
+
+/** The bars of Pred ↓ are lighter than their text, as the prediction lines. */
+private const val PRED_BAR_ALPHA = 0.7f
+
+/** Room for "COB above IOB". */
+private const val PRED_LABEL_WEIGHT = 1.4f
 
 /**
  * The rate without SMB as two rate charts: asked (basal + 2 × needed) and what the pump gets (up to max basal).
@@ -1323,22 +1417,43 @@ private fun routeName(route: TbrRoute): String = stringResource(
 )
 
 /**
- * The route block: the route taken (with With SMB or Without SMB above target) and one line why. A tap explains the
- * three routes: when each is taken, which needed sum it uses and what follows.
+ * The route as a decision tree: the questions in the order `DetermineBasalSMB` asks them, each with its values, and
+ * where each answer leads. The path this run took is in the basal colour, the rest grey. A tap explains the routes.
  */
 @Composable
-private fun RouteBlock(route: TbrRouteState) {
+private fun RouteTree(route: TbrRouteState) {
     var open by remember { mutableStateOf(false) }
-    val name = routeName(route.route)
-    val title = route.withSmb?.let { stringResource(UiStrings.chip_details_route_part, name, if (it) stringResource(UiStrings.chip_details_with_smb) else noSmbLabel()) } ?: name
     val tint = AapsTheme.elementColors.tempBasal
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
+    val none = stringResource(UiStrings.chip_details_none_value)
+    val zero = route.route == TbrRoute.ZERO_TEMP
+    val below = route.route == TbrRoute.BELOW_TARGET
+    val above = route.route == TbrRoute.ABOVE_TARGET
+    val withSmb = stringResource(UiStrings.chip_details_with_smb)
+    val noSmb = noSmbLabel()
+    val name = routeName(route.route)
+    val title = if (above) stringResource(UiStrings.chip_details_route_part, name, if (route.withSmb) withSmb else noSmb) else name
+    @Composable
+    fun Node(text: String, on: Boolean, bold: Boolean = false) =
+        Text(text, style = MaterialTheme.typography.labelMedium, color = if (on) tint else grey, fontWeight = if (bold && on) FontWeight.Bold else null)
+    /** A question, and its yes branch to [target]. [asked]: the run came to this question. */
+    @Composable
+    fun Question(question: String, asked: Boolean, yes: Boolean, target: String) =
+        Row(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium), verticalAlignment = Alignment.CenterVertically) {
+            Node(question.ifEmpty { none }, asked)
+            Node(stringResource(UiStrings.chip_details_route_yes), yes)
+            Node(target, yes, bold = true)
+        }
+    @Composable
+    fun No(on: Boolean) = Box(modifier = Modifier.padding(start = AapsSpacing.large)) { Node(stringResource(UiStrings.chip_details_route_no_down), on) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.small)
             .background(tint.copy(alpha = GUARD_BOX_ALPHA))
             .clickable(role = Role.Button, onClickLabel = stringResource(UiStrings.chip_details_route_how), onClick = { open = true })
-            .padding(AapsSpacing.medium)
+            .padding(AapsSpacing.medium),
+        verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)
     ) {
         Text(
             stringResource(UiStrings.chip_details_route_title, title),
@@ -1347,7 +1462,25 @@ private fun RouteBlock(route: TbrRouteState) {
             color = tint,
             textDecoration = TextDecoration.Underline
         )
-        if (route.reason.isNotEmpty()) Text(route.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Question(route.lowQuestion, asked = true, yes = zero, target = routeName(TbrRoute.ZERO_TEMP))
+        No(!zero)
+        Question(route.eventualQuestion, asked = !zero, yes = below, target = routeName(TbrRoute.BELOW_TARGET))
+        No(above)
+        // Above target splits on SMB
+        Row(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+            Node(routeName(TbrRoute.ABOVE_TARGET), above, bold = true)
+            Node(stringResource(UiStrings.chip_details_route_question_smb), above)
+            Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+                    Node(stringResource(UiStrings.chip_details_route_yes), above && route.withSmb)
+                    Node(withSmb, above && route.withSmb, bold = true)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+                    Node(stringResource(UiStrings.chip_details_route_no_side), above && !route.withSmb)
+                    Node(noSmb, above && !route.withSmb, bold = true)
+                }
+            }
+        }
     }
     if (open) InfoDialog(stringResource(UiStrings.chip_details_route_how), onDismiss = { open = false }) {
         EquationNote(stringResource(UiStrings.chip_details_route_order))
@@ -1357,12 +1490,15 @@ private fun RouteBlock(route: TbrRouteState) {
             TbrRoute.ABOVE_TARGET to UiStrings.chip_details_route_above_info
         ).forEach { (r, text) ->
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-                SectionHeader(routeName(r), if (r == route.route) tint else MaterialTheme.colorScheme.onSurfaceVariant)
+                SectionHeader(routeName(r), if (r == route.route) tint else grey)
                 EquationNote(stringResource(text))
             }
         }
     }
 }
+
+/** The part index of the 4-bar summary, after the three routes. */
+private const val SUMMARY_PART = 3
 
 /** How max basal is made: one row per candidate, the smallest one is used. */
 @Composable
@@ -1509,16 +1645,16 @@ internal fun NeededRow(needed: TbrNeeded, onLowestClick: (() -> Unit)? = null) {
     needed.deltaFactorSum?.let { if (showFactor) DeltaFactorDialog(it, onDismiss = { showFactor = false }) }
 }
 
-/** How the delta factor is made: expected Δ, then Δ min, then Δ min ÷ expected Δ. */
-/** `BGI + ( target − ( naive + dev ) ) ÷ 24 = expected Δ`. Nothing when a value is not stored. */
+/** `( target − ( naive + dev ) ) ÷ 24 = to target`, then `BGI + to target = expected Δ`. Nothing when a value is not stored. */
 @Composable
-internal fun ExpectedDeltaRow(sum: DeltaFactorSum) {
+internal fun ExpectedDeltaRows(sum: DeltaFactorSum) {
     val bgi = sum.bgi ?: return
     val target = sum.target ?: return
     val eventual = sum.eventual ?: return
+    val toTarget = sum.toTarget ?: return
+    val toTargetLabel = stringResource(UiStrings.chip_details_to_target_label)
+    // ( target − ( naive + dev ) ) ÷ 24 = to target
     EquationRow(compact = true) {
-        EquationTerm(bgi, stringResource(UiStrings.chip_details_bgi), iobColor())
-        EquationOp(Op.PLUS)
         EquationOp(Op.OPEN)
         EquationTerm(target, stringResource(CoreUiStrings.target_label), AapsTheme.elementColors.tempTarget)
         EquationOp(Op.MINUS)
@@ -1526,18 +1662,27 @@ internal fun ExpectedDeltaRow(sum: DeltaFactorSum) {
         EquationOp(Op.CLOSE)
         EquationOp(Op.DIVIDE)
         EquationOp(EXPECTED_STEPS_TEXT)
+        EquationOp(if (sum.toTargetApprox) Op.APPROX else Op.EQUALS)
+        EquationTerm(toTarget, toTargetLabel)
+    }
+    // BGI + to target = Δ expected
+    EquationRow(compact = true) {
+        EquationTerm(bgi, stringResource(UiStrings.chip_details_bgi), iobColor())
+        EquationOp(Op.PLUS)
+        EquationTerm(toTarget, toTargetLabel)
         EquationOp(if (sum.expectedApprox) Op.APPROX else Op.EQUALS)
         EquationTerm(sum.expected, stringResource(UiStrings.chip_details_expected_delta_label), AapsTheme.generalColors.bgDelta, result = true)
     }
 }
 
+/** How the delta factor is made: expected Δ, then Δ min, then Δ min ÷ expected Δ. */
 @Composable
 private fun DeltaFactorDialog(sum: DeltaFactorSum, onDismiss: () -> Unit) {
     val delta = AapsTheme.generalColors.bgDelta
     val expectedLabel = stringResource(UiStrings.chip_details_expected_delta_label)
     InfoDialog(stringResource(UiStrings.chip_details_delta_factor_how), onDismiss) {
         EquationBox {
-            ExpectedDeltaRow(sum)
+            ExpectedDeltaRows(sum)
             sum.deltas?.let { DeltaPickRow(it) }
             EquationRow(compact = true) {
                 EquationTerm(sum.minDelta, stringResource(UiStrings.chip_details_min_delta_label), delta)

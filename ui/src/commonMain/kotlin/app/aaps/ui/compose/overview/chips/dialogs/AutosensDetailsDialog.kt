@@ -301,10 +301,10 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                     if (limits != null) LimitsBar(limits, calc.approx)
                     else EquationRow(dense = true) {
                         EquationOp(Op.MIN_OPEN)
-                        // Only the value min() takes is coloured, the other is crossed out
-                        EquationTerm(calc.period8h.ratio, stringResource(UiStrings.chip_details_8h), autosens.takeIf { calc.period8h.used }, struck = !calc.period8h.used)
+                        // The value min() does not take is crossed out
+                        EquationTerm(calc.period8h.ratio, stringResource(UiStrings.chip_details_8h), autosens, struck = !calc.period8h.used)
                         EquationOp(Op.COMMA)
-                        EquationTerm(calc.period24h.ratio, stringResource(UiStrings.chip_details_24h), autosens.takeIf { calc.period24h.used }, struck = !calc.period24h.used)
+                        EquationTerm(calc.period24h.ratio, stringResource(UiStrings.chip_details_24h), autosens, struck = !calc.period24h.used)
                         EquationOp(Op.CLOSE)
                         EquationOp(Op.ARROW)
                         EquationTerm(range, stringResource(UiStrings.chip_details_limits))

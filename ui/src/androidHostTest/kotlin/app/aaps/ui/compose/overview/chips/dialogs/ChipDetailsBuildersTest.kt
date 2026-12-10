@@ -511,9 +511,32 @@ internal class ChipDetailsBuildersTest {
         )
         val p = tbr().build(run(rt(d, rate = 2.0, duration = 30)), 1.0, null, null).needed!!.predLow!!
         assertThat(p.branch).isEqualTo(PredLowBranch.IOB_COB_BLEND)
-        assertThat(listOf(p.iob, p.cob, p.blend, p.mix, p.avg, p.afterAvg, p.maxCob, p.minPred, p.lowest))
-            .containsExactly("150", "170", "158", "170", "165", "165", "160", "160", "160").inOrder()
+        // Each max() and min() as bars, the value taken marked
+        assertThat(p.branchStep.bars.map { it.term to it.value }).containsExactly(PredLowTerm.IOB to "150", PredLowTerm.COB to "170", PredLowTerm.BLEND to "158").inOrder()
+        assertThat(p.branchStep.bars.map { it.used }).containsExactly(false, true, false).inOrder()
+        assertThat(listOf(p.branchStep.result, p.avgStep.result, p.cobStep!!.result, p.lowestStep.result, p.minPred))
+            .containsExactly("170", "165", "160", "160", "160").inOrder()
+        assertThat(p.avgStep.bars.map { it.value }).containsExactly("170", "165").inOrder()
+        // One BG scale: a higher value is further right
+        assertThat(p.branchStep.bars[1].fraction).isGreaterThan(p.branchStep.bars[0].fraction)
         assertThat(listOf(p.carbsShare, p.restShare)).containsExactly("60%", "40%").inOrder()
+    }
+
+    @Test
+    fun `pred low shows where the average comes from`() {
+        val d = highTemp.copy(
+            minIOBPredBG = 150.0, minCOBPredBG = 170.0, carbsEntered = true, guardUsesUam = false, minPredBGMix = 170.0, avgPredBG = 165.0
+        )
+        // COB without UAM: ( IOB end 140 + COB end 190 ) ÷ 2 = 165
+        val r = rt(d, rate = 2.0, duration = 30).also { it.predBGs = Predictions(IOB = listOf(150, 140), COB = listOf(150, 190)) }
+        val a = tbr().build(run(r), 1.0, null, null).needed!!.predLow!!.average!!
+        assertThat(a.parts.map { it.second }).containsExactly("140", "190").inOrder()
+        assertThat(listOf(a.half, a.approx)).containsExactly(true, false).inOrder()
+        assertThat(a.value).isEqualTo("165")
+        assertThat(a.raisedTo).isNull()
+        // A stored average the shown ends do not give: about
+        val off = rt(d.copy(avgPredBG = 168.0), rate = 2.0, duration = 30).also { it.predBGs = r.predBGs }
+        assertThat(tbr().build(run(off), 1.0, null, null).needed!!.predLow!!.average!!.approx).isTrue()
     }
 
     @Test
@@ -541,7 +564,7 @@ internal class ChipDetailsBuildersTest {
     @Test
     fun `algorithm basal is profile basal times the ratio`() {
         val s = tbr().build(run(rt(highTemp, rate = 2.0, duration = 30).also { it.sensitivityRatio = 1.0 }), 1.0, null, null, AutosensDetailsBuilder.RatioSource.TDD)
-        assertThat(listOf(s.basalSum?.profile, s.basalSum?.ratio, s.basalSum?.algorithm, s.basalSum?.ratioLabel)).containsExactly("1.00", "1.00", "1.00", "Algorithm autosens (TDD ratio)").inOrder()
+        assertThat(listOf(s.basalSum?.profile, s.basalSum?.ratio, s.basalSum?.algorithm, s.basalSum?.ratioLabel)).containsExactly("1.00", "1.00", "1.00", "TDD ratio").inOrder()
         assertThat(s.basalSum?.approx).isFalse()
     }
 
@@ -986,8 +1009,9 @@ internal class ChipDetailsBuildersTest {
         assertThat(popup.zoom.limit).isWithin(1e-3f).of(24f / (24f * 1.25f + 2f) + 2f / (24f * 1.25f + 2f))
         assertThat(popup.zoom.bg!!).isGreaterThan(1f)
         assertThat(popup.full!!.bg!!).isLessThan(1f)
-        // A negative delta sits left of the zero line
-        assertThat(popup.zoom.terms[2]).isLessThan(popup.zoom.zero)
+        // The deltas on their own scale: up to the max delta, a negative delta left of the zero line
+        assertThat(popup.top.result).isEqualTo(1f)
+        assertThat(popup.top.terms[2]).isLessThan(popup.top.zero)
         val min = tbr().deltaCheck(rt(d), d, withMin = true)!!.minDelta!!.popup!!
         assertThat(min.max).isFalse()
         assertThat(min.full).isNull()
@@ -1000,7 +1024,7 @@ internal class ChipDetailsBuildersTest {
         val zero = RtDetails(lowGuardZeroTemp = true, minGuardBG = 60.0, threshold = 70.0, thresholdMinBg = 100.0, smbEnabled = true)
         val zeroRoute = b.route(rt(zero), zero)!!
         assertThat(zeroRoute.route).isEqualTo(TbrRoute.ZERO_TEMP)
-        assertThat(zeroRoute.reason).isEqualTo("Guard 60 is below the low limit 70")
+        assertThat(zeroRoute.lowQuestion).isEqualTo("Guard 60 < low 70?")
         assertThat(b.minDeltaUse(zeroRoute, zero).first).isFalse()
         val below = RtDetails(thresholdMinBg = 100.0, smbEnabled = true)
         val r = rt(below).also { it.eventualBG = 90.0 }

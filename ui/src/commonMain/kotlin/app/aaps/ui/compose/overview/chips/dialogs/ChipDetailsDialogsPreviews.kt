@@ -301,7 +301,7 @@ internal object ChipDetailsSamples {
         noSmb = TbrOption(BarValue("2.0", 0.8f), active = true, info = listOf("Basal + 2 × needed, up to max basal.")),
         withSmb = TbrOption(info = listOf("SMB off")),
         state = StateBoxState("High temp", "More insulin is needed.", StateTone.ACTIVE),
-        route = TbrRouteState(TbrRoute.ABOVE_TARGET, withSmb = false, reason = "Eventual BG 9.6 is at or above min BG 5.5"),
+        route = TbrRouteState(TbrRoute.ABOVE_TARGET, withSmb = false, lowQuestion = "Guard 6.1 < low 3.9?", eventualQuestion = "Eventual 9.6 < min BG 5.5?"),
         maxBasalFraction = 0.8f,
         maxBasal = "2.0 U/h",
         prediction = prediction,
@@ -329,7 +329,7 @@ internal object ChipDetailsSamples {
         withSmb = TbrOption(BarValue("0.00", 0f), active = true, info = listOf("With SMB: SMB 0.30 U is given anyway.")),
         state = StateBoxState("Zero temp", "With the SMB, basal is held back.", StateTone.ACTIVE),
         smbGiven = "0.30 U",
-        route = TbrRouteState(TbrRoute.ABOVE_TARGET, withSmb = true, reason = "Eventual BG 9.6 is at or above min BG 5.5"),
+        route = TbrRouteState(TbrRoute.ABOVE_TARGET, withSmb = true, lowQuestion = "Guard 6.1 < low 3.9?", eventualQuestion = "Eventual 9.6 < min BG 5.5?"),
         smbLowTemp = TbrSmbLowTemp(
             naive = "1.6", minIob = "3.2", target = "4.8", duration = "30 min",
             average = "2.4", naiveFraction = 0.08f, minIobFraction = 0.46f, averageFraction = 0.27f, targetFraction = 0.83f,
@@ -350,7 +350,7 @@ internal object ChipDetailsSamples {
             lowFraction = 0.36f, low = "3.9", guardFraction = 0.3f, guard = "3.6", allowed = false,
             guardFrom = listOf(PredictionCurve.IOB), minBgFraction = 0.7f, minBg = "5.6", eventualFraction = 0.5f, eventual = "4.4", eventualOk = false
         ),
-        route = TbrRouteState(TbrRoute.ZERO_TEMP, withSmb = null, reason = "Guard 3.6 is below the low limit 3.9"),
+        route = TbrRouteState(TbrRoute.ZERO_TEMP, withSmb = true, lowQuestion = "Guard 3.6 < low 3.9?", eventualQuestion = "Eventual 4.2 < min BG 5.5?"),
         needed = null,
         rate = null,
         reason = "minGuardBG 3.6 < 3.9"

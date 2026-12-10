@@ -96,6 +96,16 @@
   0.1 U. The funnel max label moves one row down when it hits the "0".
 - COB dialog: the wizard's normal and eCarbs entries are one meal. In max(dev, MCI) only the used value is in
   colour, the other is crossed out. Target chart: the temp target colour covers the whole temp target.
+- Chip dialogs: a value crossed out in a min() or max() keeps its own colour; only the line shows it is not used.
+- Delta popups: a time line shows when each delta is measured; the deltas get their own scale and their time
+  range in the label ("Δ last (2.5–7.5 min)"); unused labels are grey and crossed out, the bars stay purple. Max
+  delta: BG drawn like the guard line with its 20 % lane and "lim", and the Full range toggle only for BG and
+  Δ max. Min delta: BG → naive → naive + dev on one line, and Δ expected in two rows. The sum is only the check
+  ("0.4 < 2.8 limit"). Main screen: "lim: 2.00". A min delta that this run did not use is faded.
+- Temp basal dialog: the route is a decision tree with all questions and their values, the path taken in the
+  basal colour. The decision line comes right after the route taken; the rest, also the 4-bar summary, is faded.
+  Pred ↓ popup: each max() and min() as bars, with where the average and eventual BG come from.
+- Algorithm basal popup: "TDD ratio". COB: the Deviation heading is white again.
 ## UI
 
 - Overview: show the profile glucose target and the current sensitivity-adjusted target, with the active target highlighted. Use a direction arrow for the adjusted target.

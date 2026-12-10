@@ -443,7 +443,6 @@
     <string name="chip_details_predicted_bg">Predicted BG</string>
     <string name="chip_details_no_smb" comment="Bar and label: the temp basal rate it would be without an SMB">Without SMB</string>
     <string name="chip_details_with_smb" comment="Bar label: the temp basal rate set because an SMB was given">With SMB</string>
-    <string name="chip_details_lowest" comment="Label under the lowest predicted BG in a sum">Lowest</string>
     <string name="chip_details_needed" comment="Label under the insulin needed in a sum">Needed</string>
     <string name="chip_details_naive" comment="Label under the naive eventual BG (without carbs) in a sum">Naive</string>
     <string name="chip_details_target_line" comment="Label of the target line in the prediction chart. %1$s=target. Example: target 4.8">target %1$s</string>
@@ -644,9 +643,8 @@
     <string name="chip_details_keep_running" comment="%1$s=why the temp is kept (a sentence), %2$s=rate and time left. Example: The loop changed nothing. Running: 0.00 U/h · 18 min.">%1$s Running: %2$s.</string>
     <string name="chip_details_min_delta_smb_off">SMB is off and eventual BG is above target: when min delta is below the expected delta, BG rises slower than expected and the loop keeps the basal.</string>
     <string name="chip_details_min_delta_below_target">Eventual BG is below target: when min delta is above the expected delta, BG rises and the loop keeps the basal. Min delta also makes the insulin needed smaller (delta factor).</string>
-    <string name="chip_details_min_delta_not_used">Not used in this run: min delta counts only when eventual BG is below target, or when SMB is off.</string>
-    <string name="chip_details_min_delta_not_reached">Not used in this run: the zero temp guard ended the run before min delta.</string>
-    <string name="chip_details_bg_share_limit" comment="Label under the limit line of the max delta: 20 percent of BG. %1$s=the limit in the BG unit. Example: 20% of BG: 36">20%% of BG: %1$s</string>
+    <string name="chip_details_min_delta_not_used">Not used: SMB is on.</string>
+    <string name="chip_details_min_delta_not_reached">Not used: the zero temp ended the run first.</string>
     <string name="chip_details_route_zero">Zero temp</string>
     <string name="chip_details_route_below">Below target</string>
     <string name="chip_details_route_above">Above target</string>
@@ -654,9 +652,6 @@
     <string name="chip_details_route_title" comment="Title of the route block. %1$s=the route. Example: Route: Below target">Route: %1$s</string>
     <string name="chip_details_route_how">How the loop picks a route</string>
     <string name="chip_details_route_order">The loop checks the routes in this order and takes the first one that fits.</string>
-    <string name="chip_details_route_zero_reason" comment="%1$s=BG or Guard, %2$s=its value, %3$s=the low limit, in the BG unit. Example: Guard 3.2 is below the low limit 3.9">%1$s %2$s is below the low limit %3$s</string>
-    <string name="chip_details_route_below_reason" comment="%1$s=eventual BG, %2$s=min BG, in the BG unit. Example: Eventual BG 5.2 is below min BG 5.5">Eventual BG %1$s is below min BG %2$s</string>
-    <string name="chip_details_route_above_reason" comment="%1$s=eventual BG, %2$s=min BG, in the BG unit. Example: Eventual BG 7.1 is at or above min BG 5.5">Eventual BG %1$s is at or above min BG %2$s</string>
     <string name="chip_details_route_zero_info">BG or the guard is below the low limit. Needed = (target − guard) ÷ ISF: the insulin to make up. Then a zero temp for that insulin at the basal, in steps of 30 min, from 30 to 120 min. The run ends here.</string>
     <string name="chip_details_route_below_info">Eventual BG is below min BG. Needed = 2 × (eventual BG − target) ÷ ISF, smaller when BG falls slower than expected (delta factor). When BG rises faster than expected, the loop keeps the basal. Then basal + 2 × needed for 30 min; at 0 or less a zero temp, with its minutes from naive eventual BG.</string>
     <string name="chip_details_route_above_info">Eventual BG is at or above min BG. Needed = (min(Pred ↓, eventual BG) − target) ÷ ISF, up to max IOB. With SMB off the loop first keeps the basal when min delta is below the expected delta or BG stays below max BG. With SMB: part of the needed as SMB, and basal held back from (target − average of naive and IOB ↓) ÷ ISF. Without SMB: basal + 2 × needed for 30 min.</string>
@@ -682,7 +677,7 @@
     <string name="chip_details_state_with_rate" comment="Title of a box with the temp basal it set. %1$s=title, %2$s=rate and time. Example: Zero temp · 0.00 U/h · 60 min">%1$s · %2$s</string>
     <string name="chip_details_running_at" comment="Label under a temp basal: the temp that ran at the time of the loop run. %1$s=clock time. Example: Running at 13:25">Running at %1$s</string>
     <string name="chip_details_max_bg">Max BG</string>
-    <string name="chip_details_algorithm_autosens_tdd">Algorithm autosens (TDD ratio)</string>
+    <string name="chip_details_algorithm_autosens_tdd">TDD ratio</string>
     <string name="chip_details_keep_no_temp" comment="%1$s=why nothing was changed (a sentence)">%1$s No temp runs: the profile basal runs.</string>
     <string name="chip_details_basal_iob_info">Basal IOB is the insulin still active from basal that differs from the profile basal: a temp basal above the profile adds to it, a lower or zero temp takes from it.</string>
     <string name="chip_details_negative_basal_iob">Basal IOB below 0: less basal was given than the profile basal. It lowers the total IOB, and the loop uses the total.</string>
@@ -800,4 +795,24 @@
     <string name="chip_details_smb_wait_not_relevant">SMB interval: not relevant now</string>
     <string name="chip_details_uam_share" comment="%1$s = percent. Example: UAM 57%">UAM %1$s</string>
     <string name="chip_details_carbs_damped_how">Carbs × 60% calculation</string>
+    <string name="chip_details_last_delta_range" comment="A delta label with its time range. %1$s=the label, e.g. Δ last. Example: Δ last (2.5–7.5 min)">%1$s (2.5–7.5 min)</string>
+    <string name="chip_details_short_avg_delta_range" comment="A delta label with its time range. %1$s=the label, e.g. Δ short avg. Example: Δ short avg (2.5–17.5 min)">%1$s (2.5–17.5 min)</string>
+    <string name="chip_details_long_avg_delta_range" comment="A delta label with its time range. %1$s=the label, e.g. Δ long avg. Example: Δ long avg (17.5–42.5 min)">%1$s (17.5–42.5 min)</string>
+    <string name="chip_details_minutes_ago" comment="Time label on a chart axis. %1$d=minutes before now. Example: −20 min">−%1$d min</string>
+    <string name="chip_details_limit_short" comment="Short label under a limit line. %1$s=the limit. Example: lim: 2.00">lim: %1$s</string>
+    <string name="chip_details_limit_tiny" comment="Very short label of a limit on a BG line. %1$s=the limit in the BG unit. Example: lim 24">lim %1$s</string>
+    <string name="chip_details_to_target_label" comment="Label under a value in a sum: the BG change per 5 min that brings BG to the target in 2 hours">to target</string>
+    <string name="chip_details_iob_isf_step" comment="Step on a BG line from BG to naive eventual BG. %1$s=minus IOB × ISF in the BG unit. Example: −IOB × ISF −2.1">−IOB × ISF %1$s</string>
+    <string name="chip_details_dev_step" comment="Step on a BG line from naive eventual BG to naive + dev. %1$s=dev in the BG unit, with its sign. Example: dev +0.9">dev %1$s</string>
+    <string name="chip_details_naive_dev_value" comment="Label on a BG line. %1$s=naive eventual BG + dev in the BG unit. Example: naive + dev 6.0">naive + dev %1$s</string>
+    <string name="chip_details_bg_value_short" comment="Label on a BG line. %1$s=BG in the BG unit. Example: BG 7.2">BG %1$s</string>
+    <string name="chip_details_route_question_low" comment="A question in the route tree. %1$s=BG or Guard, %2$s=its value, %3$s=the low limit, in the BG unit. Example: Guard 3.6 &lt; low 3.9?">%1$s %2$s &lt; low %3$s?</string>
+    <string name="chip_details_route_question_eventual" comment="A question in the route tree. %1$s=eventual BG, %2$s=min BG, in the BG unit. Example: Eventual 7.1 &lt; min BG 5.5?">Eventual %1$s &lt; min BG %2$s?</string>
+    <string name="chip_details_route_question_smb">SMB on?</string>
+    <string name="chip_details_route_yes" comment="A branch of the route tree: the answer yes leads to the route on the right">yes →</string>
+    <string name="chip_details_route_no_down" comment="A branch of the route tree: the answer no leads to the next question below">no ↓</string>
+    <string name="chip_details_route_no_side" comment="A branch of the route tree: the answer no leads to the route on the right">no →</string>
+    <string name="chip_details_max_step" comment="Title of a step in how Pred ↓ is made: the highest value is taken">Highest value</string>
+    <string name="chip_details_min_step" comment="Title of a step in how Pred ↓ is made: the lowest value is taken">Lowest value</string>
+    <string name="chip_details_avg_from" comment="Title of how the average of the eventual values is made">Where the average comes from</string>
 </resources>

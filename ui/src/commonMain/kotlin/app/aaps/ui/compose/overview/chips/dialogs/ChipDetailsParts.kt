@@ -572,7 +572,9 @@ internal fun BarRow(
     /** The width share of the label. Give all rows of one list the same, so their bars line up. */
     labelWeight: Float = LABEL_WEIGHT,
     /** The width share of the value, wider for long values such as "39/80(10) g". */
-    valueWeight: Float = VALUE_WEIGHT
+    valueWeight: Float = VALUE_WEIGHT,
+    /** 2: a long label, e.g. with a time range, may wrap. */
+    labelMaxLines: Int = 1
 ) {
     // [emphasis]: label and value bold in this colour (the route the loop used); [struck]: grey and crossed out.
     // [valueStruck]: only the value crossed out (insulin that was not given)
@@ -590,7 +592,7 @@ internal fun BarRow(
                 style = MaterialTheme.typography.labelMedium,
                 color = textColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = if (emphasis != null && !struck) FontWeight.Bold else null,
-                maxLines = 1,
+                maxLines = labelMaxLines,
                 // A label with a tap explains the bar: underlined, as the other tappable values
                 textDecoration = TextDecoration.combine(listOfNotNull(TextDecoration.Underline.takeIf { onLabelClick != null }, strike)),
                 modifier = if (onLabelClick != null) Modifier.clickable(role = Role.Button, onClickLabel = onLabelClickLabel, onClick = onLabelClick) else Modifier
@@ -627,44 +629,118 @@ internal fun BarRow(
 }
 
 /**
- * BG as a line in the layout of a [BarRow], so it lines up with the bars of the same [StackedBarRows]: a thin
- * line from [zero] to BG at [bg] (an arrow at the end when BG is past the bar, [bg] > 1), and the part from [zero]
- * to [share] thick in [color] (20 % of BG). The limit line of the [StackedBarRows] runs down from its end.
+ * BG as a line in the layout of a [BarRow], drawn like the guard line, so it lines up with the bars of the same
+ * [StackedBarRows]: the line with a dot at BG ([bg]; past the bar when above 1: an arrow at the end) and its value
+ * above it, and under the line a lane in [color] from [zero] to [share] (20 % of BG) with [limit] under its end. The
+ * limit line of the [StackedBarRows] starts at the lane ([BG_SHARE_LIMIT_TOP]) and runs down into the next bar.
  */
 @Composable
-internal fun BgShareRow(label: String, value: String, zero: Float, share: Float, bg: Float, color: Color) {
-    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+internal fun BgShareRow(label: String, value: String, limit: String, zero: Float, share: Float, bg: Float, color: Color, labelWeight: Float = LABEL_WEIGHT) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val ink = MaterialTheme.colorScheme.onSurface
+    val track = MaterialTheme.colorScheme.outlineVariant
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelSmall
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
     ) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1, modifier = Modifier.weight(LABEL_WEIGHT))
-        Canvas(modifier = Modifier.weight(BAR_WEIGHT).height(BG_LINE_HEIGHT)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = quiet, maxLines = 1, modifier = Modifier.weight(labelWeight))
+        Canvas(modifier = Modifier.weight(BAR_WEIGHT).height(BG_SHARE_HEIGHT)) {
             fun x(f: Float) = (if (rtl) 1f - f.coerceIn(0f, 1f) else f.coerceIn(0f, 1f)) * size.width
-            val y = size.height / 2
-            val thin = CHART_STROKE.toPx()
-            drawLine(ink, Offset(x(zero), y), Offset(x(bg), y), thin)
+            val lineY = BG_SHARE_LINE_Y.toPx()
+            val laneY = BG_SHARE_LIMIT_TOP.toPx() + BG_SHARE_LANE.toPx() / 2
+            // The line, as the guard line
+            drawLine(track, Offset(x(0f), lineY), Offset(x(1f), lineY), CHART_STROKE.toPx())
+            val r = CHART_DOT_RADIUS.toPx() * 0.8f
+            val bx = x(bg)
             if (bg > 1f) {
                 // BG is past the bar: an arrow at the end
                 val head = BG_ARROW.toPx()
-                val end = x(1f)
                 val back = if (rtl) head else -head
-                drawLine(ink, Offset(end, y), Offset(end + back, y - head / 2), thin)
-                drawLine(ink, Offset(end, y), Offset(end + back, y + head / 2), thin)
-            } else drawCircle(ink, BG_DOT.toPx(), Offset(x(bg), y))
-            drawLine(color, Offset(x(zero), y), Offset(x(share), y), BG_SHARE_STROKE.toPx(), cap = StrokeCap.Round)
+                drawLine(ink, Offset(bx, lineY), Offset(bx + back, lineY - head / 2), CHART_STROKE.toPx())
+                drawLine(ink, Offset(bx, lineY), Offset(bx + back, lineY + head / 2), CHART_STROKE.toPx())
+            } else drawCircle(ink, r, Offset(bx, lineY))
+            // BG above its dot, kept inside the bar
+            val bgText = measurer.measure(value, style.copy(color = ink, fontWeight = FontWeight.Bold))
+            val tx = (bx - bgText.size.width / 2f).coerceIn(0f, (size.width - bgText.size.width).coerceAtLeast(0f))
+            drawText(bgText, topLeft = Offset(tx, lineY - r - bgText.size.height))
+            // The 20 % lane under the line, from 0 to its end
+            val h = BG_SHARE_LANE.toPx()
+            val from = minOf(x(zero), x(share))
+            drawRoundRect(color.copy(alpha = BG_SHARE_ALPHA), Offset(from, laneY - h / 2), Size(abs(x(share) - x(zero)), h), CornerRadius(h / 2))
+            drawLine(quiet, Offset(x(zero), lineY), Offset(x(zero), laneY), CHART_STROKE.toPx() * ZERO_LINE_SHARE)
+            // The limit under the end of the lane, beside the limit line that starts there
+            val limitText = measurer.measure(limit, style.copy(color = ink))
+            val gap = LABEL_GAP.toPx()
+            val end = x(share)
+            val after = if (rtl) end - gap - limitText.size.width else end + gap
+            val lx = if (after >= 0f && after + limitText.size.width <= size.width) after else if (rtl) end + gap else end - gap - limitText.size.width
+            drawText(limitText, topLeft = Offset(lx.coerceIn(0f, (size.width - limitText.size.width).coerceAtLeast(0f)), laneY + h / 2))
         }
-        Text(value, style = MaterialTheme.typography.labelMedium, color = ink, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.weight(VALUE_WEIGHT))
+        Spacer(Modifier.weight(VALUE_WEIGHT))
     }
 }
 
-/** Height, dot, arrow head and thick part of [BgShareRow]. */
-private val BG_LINE_HEIGHT = 16.dp
-private val BG_DOT = 3.dp
+/** Height, line, lane and arrow head of [BgShareRow]. The limit line of its [StackedBarRows] starts at [BG_SHARE_LIMIT_TOP]. */
+private val BG_SHARE_HEIGHT = 46.dp
+private val BG_SHARE_LINE_Y = 18.dp
+internal val BG_SHARE_LIMIT_TOP = 26.dp
+private val BG_SHARE_LANE = 6.dp
+private const val BG_SHARE_ALPHA = 0.6f
 private val BG_ARROW = 6.dp
-private val BG_SHARE_STROKE = 4.dp
+
+/**
+ * When each delta is measured: a time line from [DELTA_TIMELINE_MINUTES] min ago to now, one lane per delta in the
+ * order of [ranges] (minutes ago, from..to), in the layout of a [BarRow] so it lines up with the delta bars below it.
+ */
+@Composable
+internal fun DeltaTimeline(ranges: List<Pair<Float, Float>>, color: Color, labelWeight: Float = LABEL_WEIGHT) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val track = MaterialTheme.colorScheme.outlineVariant
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelSmall.copy(color = quiet)
+    val ticks = listOf(40, 20).map { it to stringResource(UiStrings.chip_details_minutes_ago, it) } + (0 to stringResource(UiStrings.chip_details_now_tick))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
+    ) {
+        Spacer(Modifier.weight(labelWeight))
+        Canvas(modifier = Modifier.weight(BAR_WEIGHT).height(TIMELINE_LANE * ranges.size + TIMELINE_LANE_GAP * ranges.size + TIMELINE_AXIS)) {
+            fun x(minutesAgo: Float): Float {
+                val f = 1f - minutesAgo / DELTA_TIMELINE_MINUTES
+                return (if (rtl) 1f - f else f) * size.width
+            }
+            val lane = TIMELINE_LANE.toPx()
+            val step = lane + TIMELINE_LANE_GAP.toPx()
+            val axisY = step * ranges.size
+            ranges.forEachIndexed { i, (from, to) ->
+                val a = x(from)
+                val b = x(to)
+                drawRoundRect(color, Offset(minOf(a, b), i * step), Size(abs(b - a), lane), CornerRadius(lane / 2))
+            }
+            drawLine(track, Offset(0f, axisY), Offset(size.width, axisY), CHART_STROKE.toPx() / 2)
+            ticks.forEach { (minutes, text) ->
+                val tx = x(minutes.toFloat())
+                drawLine(quiet, Offset(tx, 0f), Offset(tx, axisY), CHART_STROKE.toPx() * ZERO_LINE_SHARE / 2, pathEffect = dotEffect())
+                val layout = measurer.measure(text, style)
+                drawText(layout, topLeft = Offset((tx - layout.size.width / 2f).coerceIn(0f, (size.width - layout.size.width).coerceAtLeast(0f)), axisY + 1.dp.toPx()))
+            }
+        }
+        Spacer(Modifier.weight(VALUE_WEIGHT))
+    }
+}
+
+/** The start of the delta time line, in minutes before now. */
+internal const val DELTA_TIMELINE_MINUTES = 42.5f
+
+/** One lane of [DeltaTimeline], the gap under it, and the room for the axis labels. */
+private val TIMELINE_LANE = 5.dp
+private val TIMELINE_LANE_GAP = 4.dp
+private val TIMELINE_AXIS = 16.dp
 
 /** A bar filled from the start to [BarValue.fraction] in [color]. */
 @Composable
@@ -813,11 +889,11 @@ private const val NARROW_FILL_ALPHA = 0.6f
 private const val EDGE_PX = 0.5f
 
 /** Where a share [f] of the bar of a [BarRow] is, in a row of [width] px: label | bar | value (| share) with [spacing] px between. */
-private fun barX(f: Float, width: Float, spacing: Float, hasShare: Boolean, rtl: Boolean): Float {
+private fun barX(f: Float, width: Float, spacing: Float, hasShare: Boolean, rtl: Boolean, labelWeight: Float = LABEL_WEIGHT): Float {
     val gaps = if (hasShare) 3 else 2
-    val weights = LABEL_WEIGHT + BAR_WEIGHT + VALUE_WEIGHT + if (hasShare) SHARE_WEIGHT else 0f
+    val weights = labelWeight + BAR_WEIGHT + VALUE_WEIGHT + if (hasShare) SHARE_WEIGHT else 0f
     val unit = (width - spacing * gaps) / weights
-    val ltr = unit * LABEL_WEIGHT + spacing + unit * BAR_WEIGHT * f.coerceIn(0f, 1f)
+    val ltr = unit * labelWeight + spacing + unit * BAR_WEIGHT * f.coerceIn(0f, 1f)
     return if (rtl) width - ltr else ltr
 }
 
@@ -839,6 +915,10 @@ internal fun StackedBarRows(
     /** A soft band over the bars that rises from nothing at its start to full at its end, 0..1 of the bars. */
     ramp: Pair<Float, Float>? = null,
     rampColor: Color = Color.Unspecified,
+    /** The label width of the rows: the same as their [BarRow.labelWeight]. */
+    labelWeight: Float = LABEL_WEIGHT,
+    /** Where the limit line starts, from the top: below a first row that draws its own start of the line. */
+    limitTop: Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val spacing = AapsSpacing.medium
@@ -859,7 +939,7 @@ internal fun StackedBarRows(
             .fillMaxWidth()
             .drawWithContent {
                 drawContent()
-                fun x(f: Float) = barX(f, size.width, spacing.toPx(), hasShare, rtl)
+                fun x(f: Float) = barX(f, size.width, spacing.toPx(), hasShare, rtl, labelWeight)
                 val bottom = size.height - band.toPx() - labelDrop
                 ramp?.let { (from, to) ->
                     val start = x(from)
@@ -879,7 +959,7 @@ internal fun StackedBarRows(
                     drawText(zero, topLeft = Offset(x(z) - zero.size.width / 2f, bottom))
                 }
                 val limit = limitFraction ?: return@drawWithContent
-                drawLine(limitColor, Offset(x(limit), 0f), Offset(x(limit), bottom), CHART_STROKE.toPx(), pathEffect = dashEffect())
+                drawLine(limitColor, Offset(x(limit), limitTop.toPx()), Offset(x(limit), bottom), CHART_STROKE.toPx(), pathEffect = dashEffect())
             }
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(spacing), content = content)
@@ -894,11 +974,11 @@ internal fun StackedBarRows(
                     // Centred under the line, kept inside the row
                     .layout { measurable, constraints ->
                         val placeable = measurable.measure(constraints.copy(minWidth = 0))
-                        val center = barX(limitFraction, constraints.maxWidth.toFloat(), spacing.toPx(), hasShare, rtl)
+                        val center = barX(limitFraction, constraints.maxWidth.toFloat(), spacing.toPx(), hasShare, rtl, labelWeight)
                         val left = (center - placeable.width / 2f).coerceIn(0f, (constraints.maxWidth - placeable.width).toFloat().coerceAtLeast(0f))
                         // Over the "0" of the zero line: one row lower
                         val zero = zeroFraction?.let { z ->
-                            val zeroX = barX(z, constraints.maxWidth.toFloat(), spacing.toPx(), hasShare, rtl)
+                            val zeroX = barX(z, constraints.maxWidth.toFloat(), spacing.toPx(), hasShare, rtl, labelWeight)
                             val zeroLabel = measurer.measure(ZERO_LABEL, zeroStyle).size
                             zeroLabel.height.takeIf { zeroX + zeroLabel.width / 2f + LABEL_GAP.toPx() > left && zeroX - zeroLabel.width / 2f - LABEL_GAP.toPx() < left + placeable.width }
                         } ?: 0

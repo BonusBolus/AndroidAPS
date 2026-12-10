@@ -456,7 +456,7 @@ internal fun GuardMixDialog(mix: SmbGuardMix, onDismiss: () -> Unit) {
 
 /** `max( naive + dev , COB → , UAM → ) = eventual`; without a line end only `naive + dev = eventual`. */
 @Composable
-private fun EventualSum(e: SmbEventual, onDevClick: () -> Unit) {
+internal fun EventualSum(e: SmbEventual, onDevClick: () -> Unit) {
     val ends = listOfNotNull(e.cob?.let { PredictionCurve.COB to it }, e.uam?.let { PredictionCurve.UAM to it })
     val none = stringResource(UiStrings.chip_details_none_value)
     val dev = stringResource(UiStrings.chip_details_dev_short)
@@ -465,18 +465,18 @@ private fun EventualSum(e: SmbEventual, onDevClick: () -> Unit) {
         Text(stringResource(UiStrings.chip_details_eventual_how), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
         EquationRow(compact = true) {
             if (ends.isNotEmpty()) EquationOp(Op.MAX_OPEN)
-            // max() takes one term ([SmbEventual.from], null = naive + dev): the others are crossed out
+            // max() takes one term ([SmbEventual.from], null = naive + dev): the others are crossed out, in their own colour
             val naiveStruck = ends.isNotEmpty() && e.from != null
-            EquationTerm(e.naive, stringResource(UiStrings.chip_details_naive), MaterialTheme.colorScheme.onSurface.takeUnless { naiveStruck }, struck = naiveStruck)
+            EquationTerm(e.naive, stringResource(UiStrings.chip_details_naive), MaterialTheme.colorScheme.onSurface, struck = naiveStruck)
             EquationOp(Op.PLUS)
             EquationTerm(
-                e.dev.ifEmpty { none }, dev, AapsTheme.generalColors.bgDelta.takeUnless { naiveStruck }, struck = naiveStruck,
+                e.dev.ifEmpty { none }, dev, AapsTheme.generalColors.bgDelta, struck = naiveStruck,
                 onClick = onDevClick, onClickLabel = stringResource(UiStrings.chip_details_dev_how)
             )
             ends.forEach { (curve, value) ->
                 val endStruck = e.from != curve
                 EquationOp(Op.COMMA)
-                EquationTerm(value, stringResource(UiStrings.chip_details_marker_end_name, guardCurveName(curve)), guardCurveColor(curve).takeUnless { endStruck }, struck = endStruck)
+                EquationTerm(value, stringResource(UiStrings.chip_details_marker_end_name, guardCurveName(curve)), guardCurveColor(curve), struck = endStruck)
             }
             if (ends.isNotEmpty()) EquationOp(Op.CLOSE)
             EquationOp(Op.EQUALS)
@@ -488,7 +488,7 @@ private fun EventualSum(e: SmbEventual, onDevClick: () -> Unit) {
 
 /** `dev = 6 × ( Δ min − BGI )`, with the values when they are known. Opened from dev. */
 @Composable
-private fun DevDialog(e: SmbEventual, onDismiss: () -> Unit) {
+internal fun DevDialog(e: SmbEventual, onDismiss: () -> Unit) {
     val delta = AapsTheme.generalColors.bgDelta
     val none = stringResource(UiStrings.chip_details_none_value)
     var longInfo by remember { mutableStateOf(false) }
@@ -586,7 +586,6 @@ private fun DeltaInfoDialog(kind: DeltaKind, onDismiss: () -> Unit) {
 @Composable
 internal fun DeltaPickRow(pick: DeltaPick) {
     val delta = AapsTheme.generalColors.bgDelta
-    val quiet = notUsedColor()
     var info by remember { mutableStateOf<DeltaKind?>(null) }
     EquationRow(compact = true) {
         EquationOp(if (pick.max) Op.MAX_OPEN else Op.MIN_OPEN)
@@ -597,7 +596,8 @@ internal fun DeltaPickRow(pick: DeltaPick) {
             EquationTerm(
                 value = term.value,
                 label = label,
-                color = if (used) delta else quiet,
+                // A value not taken keeps its colour; the line through it says it is not used
+                color = delta,
                 struck = !used,
                 onClick = { info = term.kind },
                 onClickLabel = stringResource(UiStrings.chip_details_what_is, label)
