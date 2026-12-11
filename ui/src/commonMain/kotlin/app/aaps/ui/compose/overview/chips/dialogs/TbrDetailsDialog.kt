@@ -53,6 +53,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
@@ -376,7 +378,7 @@ enum class PredLowBranch {
 }
 
 /** A value in a step of Pred ↓. */
-enum class PredLowTerm { IOB, COB, ZT_UAM, BLEND, GUARD, PRED_LOW, AVERAGE, COB_MAX, EVENTUAL }
+enum class PredLowTerm { IOB, COB, ZT_UAM, BLEND, GUARD, PRED_LOW, AVERAGE, COB_MAX, EVENTUAL, ZT }
 
 /** One value of a [PredLowStep]: its text, where it is on the BG scale of the steps (0..1), and whether the step took it. */
 @Immutable
@@ -388,7 +390,7 @@ data class PredLowStep(val max: Boolean, val bars: List<PredLowBar>, val result:
 
 /**
  * How the average is made from the line ends (the values at 4 h): `carbs left × COB → + rest × UAM →`, `( IOB → +
- * COB → ) ÷ 2` ([half]) or IOB → alone, = [value]; then raised to ZT ↓ ([raisedTo]) = [avg]. Plain numbers in the BG
+ * COB → ) ÷ 2` ([half]) or IOB → alone, = [value]; then raised to ZT ↓ ([raise], as bars). Plain numbers in the BG
  * unit. [approx]: the shown line ends do not give the stored average exactly.
  */
 @Immutable
@@ -399,8 +401,43 @@ data class PredLowAverage(
     val half: Boolean,
     val value: String,
     val approx: Boolean,
-    val raisedTo: String?,
-    val avg: String
+    /** `max( average , ZT ↓ )` when ZT ↓ raised the average. */
+    val raise: PredLowStep? = null
+)
+
+/** Which case of `DetermineBasalSMB` made ZT·UAM ↓ from UAM ↓ and ZT ↓. */
+enum class ZtUamCase {
+
+    /** ZT ↓ below the low limit: ( UAM ↓ + ZT ↓ ) ÷ 2. */
+    BELOW_LOW,
+
+    /** ZT ↓ between the low limit and the target: ZT ↓ blended toward UAM ↓, then the average with UAM ↓. */
+    BLEND,
+
+    /** ZT ↓ at or above the target and above UAM ↓: ( UAM ↓ + ZT ↓ ) ÷ 2. */
+    ABOVE_UAM,
+
+    /** Else UAM ↓ alone. */
+    UAM
+}
+
+/**
+ * How ZT·UAM ↓ is made. For [ZtUamCase.BLEND]: `( ZT ↓ − low ) ÷ ( target − low ) = pct`, `UAM ↓ × pct + ZT ↓ × rest =
+ * blended`, `( UAM ↓ + blended ) ÷ 2`. Plain numbers in the BG unit, shares as percent. [approx]: the shown result is
+ * not what these numbers give.
+ */
+@Immutable
+data class ZtUamCalc(
+    val case: ZtUamCase,
+    val uam: String,
+    val zt: String,
+    val low: String,
+    val target: String,
+    val pct: String = "",
+    val rest: String = "",
+    val blended: String = "",
+    val result: String,
+    val approx: Boolean = false
 )
 
 /**
@@ -413,6 +450,8 @@ data class PredLowSource(
     val cob: String? = null,
     val ztUam: String? = null,
     val blend: String? = null,
+    /** How ZT·UAM ↓ is made. Null when not stored. */
+    val ztUamCalc: ZtUamCalc? = null,
     val carbsShare: String? = null,
     val restShare: String? = null,
     val minPred: String,
@@ -862,6 +901,9 @@ private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
     val cobLow = stringResource(UiStrings.chip_details_marker_lowest_name, stringResource(CoreUiStrings.cob))
     val ztUamLow = stringResource(UiStrings.chip_details_zt_uam_low)
     var devInfo by remember { mutableStateOf(false) }
+    var ztUamInfo by remember { mutableStateOf(false) }
+    val showZtUam = if (p.ztUamCalc != null) ({ ztUamInfo = true }) else null
+    val ztUamHow = stringResource(UiStrings.chip_details_zt_uam_how)
     InfoDialog(stringResource(UiStrings.chip_details_pred_low_how), onDismiss) {
         // The result first, in one line; the steps below are for who wants to follow them
         EquationNote(stringResource(UiStrings.chip_details_pred_low_result, p.minPred))
@@ -878,14 +920,13 @@ private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
                     EquationTerm(it, stringResource(UiStrings.chip_details_rest_label))
                     EquationOp(Op.TIMES)
                 }
-                EquationTerm(p.ztUam, ztUamLow, uamColor)
+                EquationTerm(p.ztUam, ztUamLow, uamColor, onClick = showZtUam, onClickLabel = ztUamHow)
                 EquationOp(Op.APPROX)
                 EquationTerm(p.blend, stringResource(UiStrings.chip_details_blend), result = true)
             }
         }
         // 2. The branch: the highest value
-        PredLowStepView(p.branchStep)
-        if (p.ztUam != null && p.branch in listOf(PredLowBranch.IOB_COB_BLEND, PredLowBranch.ZT_UAM, PredLowBranch.IOB_ZT_UAM)) EquationNote(stringResource(UiStrings.chip_details_zt_uam_note))
+        PredLowStepView(p.branchStep, onZtUamClick = showZtUam)
         // 3. Where the average comes from, then the average lid
         HorizontalDivider()
         p.average?.let { PredAverageSum(it) }
@@ -904,11 +945,110 @@ private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
         EquationNote(stringResource(UiStrings.chip_details_pred_low_note))
     }
     p.eventualSum?.let { e -> if (devInfo) DevDialog(e, onDismiss = { devInfo = false }) }
+    p.ztUamCalc?.let { if (ztUamInfo) ZtUamDialog(it, onDismiss = { ztUamInfo = false }) }
 }
 
-/** One max() or min() of Pred ↓: its title, then the values as bars with a line at the result. */
+/**
+ * How ZT·UAM ↓ is made, in the case the run took: first the check that picks the case, then the sum. Opened from
+ * ZT·UAM ↓ in the Pred ↓ popup.
+ */
 @Composable
-private fun PredLowStepView(step: PredLowStep) {
+private fun ZtUamDialog(c: ZtUamCalc, onDismiss: () -> Unit) {
+    val uamColor = AapsTheme.generalColors.uamPrediction
+    val ztColor = AapsTheme.generalColors.ztPrediction
+    val lowColor = MaterialTheme.colorScheme.error
+    val targetColor = AapsTheme.elementColors.tempTarget
+    val uam = stringResource(UiStrings.chip_details_marker_lowest_name, guardCurveName(PredictionCurve.UAM))
+    val zt = stringResource(UiStrings.chip_details_marker_lowest_name, guardCurveName(PredictionCurve.ZT))
+    val low = stringResource(UiStrings.chip_details_low_label)
+    val target = stringResource(CoreUiStrings.target_label)
+    val result = stringResource(UiStrings.chip_details_zt_uam_low)
+    val blended = stringResource(UiStrings.chip_details_blend)
+    InfoDialog(stringResource(UiStrings.chip_details_zt_uam_how), onDismiss) {
+        EquationBox {
+            // 1. Which case
+            EquationRow(compact = true) {
+                when (c.case) {
+                    ZtUamCase.BELOW_LOW -> {
+                        EquationTerm(c.zt, zt, ztColor)
+                        EquationOp(Op.LESS)
+                        EquationTerm(c.low, low, lowColor)
+                    }
+                    ZtUamCase.BLEND     -> {
+                        EquationTerm(c.low, low, lowColor)
+                        EquationOp(Op.LESS_EQUAL)
+                        EquationTerm(c.zt, zt, ztColor)
+                        EquationOp(Op.LESS)
+                        EquationTerm(c.target, target, targetColor)
+                    }
+                    ZtUamCase.ABOVE_UAM,
+                    ZtUamCase.UAM       -> {
+                        EquationTerm(c.zt, zt, ztColor)
+                        EquationOp(Op.GREATER_EQUAL)
+                        EquationTerm(c.target, target, targetColor)
+                    }
+                }
+            }
+            if (c.case == ZtUamCase.ABOVE_UAM || c.case == ZtUamCase.UAM) EquationRow(compact = true) {
+                EquationTerm(c.zt, zt, ztColor)
+                EquationOp(if (c.case == ZtUamCase.ABOVE_UAM) Op.GREATER else Op.LESS_EQUAL)
+                EquationTerm(c.uam, uam, uamColor)
+            }
+            // 2. The blend toward UAM ↓
+            if (c.case == ZtUamCase.BLEND) {
+                EquationRow(compact = true) {
+                    EquationOp(Op.OPEN)
+                    EquationTerm(c.zt, zt, ztColor)
+                    EquationOp(Op.MINUS)
+                    EquationTerm(c.low, low, lowColor)
+                    EquationOp(Op.CLOSE)
+                    EquationOp(Op.DIVIDE)
+                    EquationOp(Op.OPEN)
+                    EquationTerm(c.target, target, targetColor)
+                    EquationOp(Op.MINUS)
+                    EquationTerm(c.low, low, lowColor)
+                    EquationOp(Op.CLOSE)
+                    EquationOp(Op.APPROX)
+                    EquationTerm(c.pct, "", result = true)
+                }
+                EquationRow(compact = true) {
+                    EquationTerm(c.uam, uam, uamColor)
+                    EquationOp(Op.TIMES)
+                    EquationTerm(c.pct, "")
+                    EquationOp(Op.PLUS)
+                    EquationTerm(c.zt, zt, ztColor)
+                    EquationOp(Op.TIMES)
+                    EquationTerm(c.rest, "")
+                    EquationOp(Op.APPROX)
+                    EquationTerm(c.blended, blended, result = true)
+                }
+            }
+            // 3. The result
+            EquationRow(compact = true) {
+                if (c.case == ZtUamCase.UAM) EquationTerm(c.uam, uam, uamColor)
+                else {
+                    EquationOp(Op.OPEN)
+                    EquationTerm(c.uam, uam, uamColor)
+                    EquationOp(Op.PLUS)
+                    if (c.case == ZtUamCase.BLEND) EquationTerm(c.blended, blended) else EquationTerm(c.zt, zt, ztColor)
+                    EquationOp(Op.CLOSE)
+                    EquationOp(Op.DIVIDE)
+                    EquationOp("2")
+                }
+                EquationOp(if (c.approx || c.case == ZtUamCase.BLEND) Op.APPROX else Op.EQUALS)
+                EquationTerm(c.result, result, uamColor, result = true)
+            }
+        }
+    }
+}
+
+/**
+ * One max() or min() of Pred ↓: its title, then the values as bars with a line at the result. The bars of the
+ * prediction lines are lighter than their text, as the lines; the other values are in the text colour. A tap on
+ * ZT·UAM ↓ opens [onZtUamClick].
+ */
+@Composable
+private fun PredLowStepView(step: PredLowStep, onZtUamClick: (() -> Unit)? = null) {
     val ink = MaterialTheme.colorScheme.onSurface
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(stringResource(if (step.max) UiStrings.chip_details_max_step else UiStrings.chip_details_min_step), ink)
@@ -919,9 +1059,11 @@ private fun PredLowStepView(step: PredLowStep) {
                     label = predLowName(bar.term),
                     value = bar.value,
                     // The bar keeps its colour; a value the step did not take is crossed out
-                    segments = listOf(TrackSegment(0f, bar.fraction, color.copy(alpha = PRED_BAR_ALPHA))),
+                    segments = listOf(TrackSegment(0f, bar.fraction, if (bar.term in LINE_TERMS) color.copy(alpha = PRED_BAR_ALPHA) else color)),
                     emphasis = color,
                     struck = !bar.used,
+                    onLabelClick = onZtUamClick.takeIf { bar.term == PredLowTerm.ZT_UAM },
+                    onLabelClickLabel = stringResource(UiStrings.chip_details_zt_uam_how),
                     labelWeight = PRED_LABEL_WEIGHT
                 )
             }
@@ -936,6 +1078,7 @@ private fun predLowColor(term: PredLowTerm): Color = when (term) {
     PredLowTerm.COB,
     PredLowTerm.COB_MAX          -> AapsTheme.generalColors.cobPrediction
     PredLowTerm.ZT_UAM           -> AapsTheme.generalColors.uamPrediction
+    PredLowTerm.ZT               -> AapsTheme.generalColors.ztPrediction
     PredLowTerm.BLEND,
     PredLowTerm.GUARD,
     PredLowTerm.PRED_LOW,
@@ -955,6 +1098,7 @@ private fun predLowName(term: PredLowTerm): String = when (term) {
     PredLowTerm.AVERAGE  -> stringResource(UiStrings.chip_details_average)
     PredLowTerm.COB_MAX  -> stringResource(UiStrings.chip_details_cob_max)
     PredLowTerm.EVENTUAL -> stringResource(UiStrings.chip_details_eventual)
+    PredLowTerm.ZT       -> stringResource(UiStrings.chip_details_marker_lowest_name, guardCurveName(PredictionCurve.ZT))
 }
 
 /** Where the average comes from: the line ends mixed as `DetermineBasalSMB` mixes them, then raised to ZT ↓. */
@@ -980,25 +1124,18 @@ private fun PredAverageSum(a: PredLowAverage) {
                 EquationOp("2")
             }
             EquationOp(if (a.approx || a.carbsShare != null) Op.APPROX else Op.EQUALS)
-            EquationTerm(a.value, average, result = a.raisedTo == null)
-        }
-        // Raised to the lowest ZT value when that is higher
-        a.raisedTo?.let { zt ->
-            EquationRow(compact = true) {
-                EquationOp(Op.MAX_OPEN)
-                EquationTerm(a.value, average, struck = true)
-                EquationOp(Op.COMMA)
-                EquationTerm(zt, stringResource(UiStrings.chip_details_marker_lowest_name, guardCurveName(PredictionCurve.ZT)), guardCurveColor(PredictionCurve.ZT))
-                EquationOp(Op.CLOSE)
-                EquationOp(Op.EQUALS)
-                EquationTerm(a.avg, average, result = true)
-            }
+            EquationTerm(a.value, average, result = a.raise == null)
         }
     }
+    // Raised to the lowest ZT value when that is higher
+    a.raise?.let { PredLowStepView(it) }
 }
 
-/** The bars of Pred ↓ are lighter than their text, as the prediction lines. */
+/** The bars of the prediction lines in Pred ↓ are lighter than their text, as the lines. */
 private const val PRED_BAR_ALPHA = 0.7f
+
+/** The values of Pred ↓ that come from a prediction line. */
+private val LINE_TERMS = setOf(PredLowTerm.IOB, PredLowTerm.COB, PredLowTerm.COB_MAX, PredLowTerm.ZT_UAM, PredLowTerm.ZT)
 
 /** Room for "COB above IOB". */
 private const val PRED_LABEL_WEIGHT = 1.4f
@@ -1844,89 +1981,109 @@ internal fun PredictionSection(chart: PredictionChart, onInfo: (PredictionInfo) 
             }
             if (chart.full != null) CompactToggle(stringResource(UiStrings.chip_details_full_range), selected = fullRange, onClick = { fullRange = !fullRange })
         }
-        // Row 1: the marker symbols with only their arrow, each with its explanation on a tap
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            MarkerKind.entries.forEach { kind ->
-                val name = stringResource(kind.texts().first)
-                LegendItem(stringResource(kind.arrow()), quiet, kind.swatch(), onClick = { legend = kind }, onClickLabel = stringResource(UiStrings.chip_details_what_is, name))
+        // The keys sit in shaded boxes that touch the chart, above and under it
+        val keyShade = MaterialTheme.colorScheme.surfaceContainer
+        val corner = MaterialTheme.shapes.small
+        Column {
+            // Row 1: the marker symbols with only their arrow, each with its explanation on a tap
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(keyShade, corner.copy(bottomStart = ZeroCornerSize, bottomEnd = ZeroCornerSize))
+                    .padding(AapsSpacing.small)
+            ) {
+                MarkerKind.entries.forEach { kind ->
+                    val name = stringResource(kind.texts().first)
+                    LegendItem(stringResource(kind.arrow()), quiet, kind.swatch(), onClick = { legend = kind }, onClickLabel = stringResource(UiStrings.chip_details_what_is, name))
+                }
+                if (naive != null) {
+                    val name = stringResource(UiStrings.chip_details_naive)
+                    LegendItem(name, infoColor(PredictionInfo.NAIVE), SwatchStyle.DIAMOND, onClick = { onInfo(PredictionInfo.NAIVE) }, onClickLabel = stringResource(UiStrings.chip_details_what_is, name))
+                }
             }
-            if (naive != null) {
-                val name = stringResource(UiStrings.chip_details_naive)
-                LegendItem(name, infoColor(PredictionInfo.NAIVE), SwatchStyle.DIAMOND, onClick = { onInfo(PredictionInfo.NAIVE) }, onClickLabel = stringResource(UiStrings.chip_details_what_is, name))
-            }
-        }
-        // The prediction dots of the overview BG graph, its faint in-range shade and the target as a dashed line
-        val lines = remember(colors) { colors.mapValues { (_, color) -> createPredictionLine(color) } }
-        DetailsChart(
-            series = curves.map { (curve, points) -> ChartSeries(points, lines.getValue(curve)) },
-            xTicks = shown.xTicks,
-            yTicks = shown.yTicks,
-            description = stringResource(UiStrings.a11y_prediction, shown.xTicks.lastOrNull()?.label.orEmpty(), shown.lowest, shown.eventual, shown.target),
-            shades = listOfNotNull(
-                ChartShade(shown.rangeLowY, shown.rangeHighY, range.copy(alpha = IN_RANGE_SHADE_ALPHA)),
-                shown.floorY?.let { ChartShade(0f, it, quiet.copy(alpha = STRIP_ALPHA), striped = true) }
-            ),
-            hLines = listOfNotNull(
-                ChartHLine(shown.targetY, target, tapId = TAP_TARGET),
-                shown.lowY?.let { ChartHLine(it, lowColor, tapId = TAP_LOW) }
-            ),
-            vLines = shown.starts.mapIndexed { i, s -> ChartVLine(s.x, if (s.uam) uamStart else quiet, tapId = TAP_START + i, dotted = s.uam) },
-            marks = buildList {
-                curves.values.firstOrNull { it.isNotEmpty() }?.first()?.let { add(ChartMark(it, start, size = 4.dp)) }
-                // The diamond first: the other marks sit inside it
-                naive?.let { add(ChartMark(it.point, start, MarkStyle.DIAMOND, size = NAIVE_SIZE, tapId = TAP_NAIVE)) }
-                shown.markers.indices.sortedBy { shown.markers[it].kind.layer() }.forEach { i ->
-                    val m = shown.markers[i]
-                    val group = stripGroups[i]
-                    // A joined group of the strip: all at the place of its first mark, the count on the first one
-                    val point = group?.let { ChartPoint(shown.markers[it.first()].point.x, m.point.y) } ?: m.point
-                    add(
-                        ChartMark(
-                            point = point,
-                            color = colors.getValue(m.curve),
-                            style = m.kind.mark(),
-                            size = m.kind.size(),
-                            second = m.second?.let { colors.getValue(it) },
-                            tapId = i,
-                            text = if (group != null && group.size > 1 && group.first() == i) stringResource(UiStrings.chip_details_mark_count, group.size) else ""
+            // The prediction dots of the overview BG graph, its faint in-range shade and the target as a dashed line
+            val lines = remember(colors) { colors.mapValues { (_, color) -> createPredictionLine(color) } }
+            DetailsChart(
+                series = curves.map { (curve, points) -> ChartSeries(points, lines.getValue(curve)) },
+                xTicks = shown.xTicks,
+                yTicks = shown.yTicks,
+                description = stringResource(UiStrings.a11y_prediction, shown.xTicks.lastOrNull()?.label.orEmpty(), shown.lowest, shown.eventual, shown.target),
+                shades = listOfNotNull(
+                    ChartShade(shown.rangeLowY, shown.rangeHighY, range.copy(alpha = IN_RANGE_SHADE_ALPHA)),
+                    shown.floorY?.let { ChartShade(0f, it, quiet.copy(alpha = STRIP_ALPHA), striped = true) }
+                ),
+                hLines = listOfNotNull(
+                    ChartHLine(shown.targetY, target, tapId = TAP_TARGET),
+                    shown.lowY?.let { ChartHLine(it, lowColor, tapId = TAP_LOW) }
+                ),
+                vLines = shown.starts.mapIndexed { i, s -> ChartVLine(s.x, if (s.uam) uamStart else quiet, tapId = TAP_START + i, dotted = s.uam) },
+                marks = buildList {
+                    curves.values.firstOrNull { it.isNotEmpty() }?.first()?.let { add(ChartMark(it, start, size = 4.dp)) }
+                    // The diamond first: the other marks sit inside it
+                    naive?.let { add(ChartMark(it.point, start, MarkStyle.DIAMOND, size = NAIVE_SIZE, tapId = TAP_NAIVE)) }
+                    shown.markers.indices.sortedBy { shown.markers[it].kind.layer() }.forEach { i ->
+                        val m = shown.markers[i]
+                        val group = stripGroups[i]
+                        // A joined group of the strip: all at the place of its first mark, the count on the first one
+                        val point = group?.let { ChartPoint(shown.markers[it.first()].point.x, m.point.y) } ?: m.point
+                        add(
+                            ChartMark(
+                                point = point,
+                                color = colors.getValue(m.curve),
+                                style = m.kind.mark(),
+                                size = m.kind.size(),
+                                second = m.second?.let { colors.getValue(it) },
+                                tapId = i,
+                                text = if (group != null && group.size > 1 && group.first() == i) stringResource(UiStrings.chip_details_mark_count, group.size) else ""
+                            )
                         )
-                    )
+                    }
+                },
+                height = if (shown.fullRange) DETAILS_CHART_HEIGHT * FULL_RANGE_HEIGHT else DETAILS_CHART_HEIGHT,
+                shape = RectangleShape,
+                // One part opens its own popup, more parts are listed together
+                onTapAll = { ids ->
+                    val one = ids.singleOrNull()
+                    when {
+                        one == TAP_TARGET               -> showTarget = true
+                        one == TAP_LOW                  -> showLow = true
+                        one == TAP_NAIVE                -> onInfo(PredictionInfo.NAIVE)
+                        one != null && one >= TAP_START -> startLine = shown.starts.getOrNull(one - TAP_START)
+                        else                            -> picked = ids
+                    }
                 }
-            },
-            height = if (shown.fullRange) DETAILS_CHART_HEIGHT * FULL_RANGE_HEIGHT else DETAILS_CHART_HEIGHT,
-            // One part opens its own popup, more parts are listed together
-            onTapAll = { ids ->
-                val one = ids.singleOrNull()
-                when {
-                    one == TAP_TARGET               -> showTarget = true
-                    one == TAP_LOW                  -> showLow = true
-                    one == TAP_NAIVE                -> onInfo(PredictionInfo.NAIVE)
-                    one != null && one >= TAP_START -> startLine = shown.starts.getOrNull(one - TAP_START)
-                    else                            -> picked = ids
+            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(AapsSpacing.small),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(keyShade, corner.copy(topStart = ZeroCornerSize, topEnd = ZeroCornerSize))
+                    .padding(AapsSpacing.small)
+            ) {
+                // Row 2: the lines of the chart, each with its explanation
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+                    // The values only: the colours say which line is which, a tap explains it
+                    if (shown.lowY != null) LegendItem(shown.low, lowColor, SwatchStyle.DASHED_LINE, onClick = { showLow = true }, onClickLabel = stringResource(UiStrings.chip_details_low_how))
+                    LegendItem(shown.target, target, SwatchStyle.DASHED_LINE, onClick = { showTarget = true }, onClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(CoreUiStrings.target_label)))
+                    shown.starts.forEach { s ->
+                        LegendItem(s.label, if (s.uam) uamStart else quiet, if (s.uam) SwatchStyle.DOTTED_LINE else SwatchStyle.DASHED_LINE, onClick = { startLine = s })
+                    }
                 }
-            }
-        )
-        // Row 2: the lines of the chart, each with its explanation
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            // The values only: the colours say which line is which, a tap explains it
-            if (shown.lowY != null) LegendItem(shown.low, lowColor, SwatchStyle.DASHED_LINE, onClick = { showLow = true }, onClickLabel = stringResource(UiStrings.chip_details_low_how))
-            LegendItem(shown.target, target, SwatchStyle.DASHED_LINE, onClick = { showTarget = true }, onClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(CoreUiStrings.target_label)))
-            shown.starts.forEach { s ->
-                LegendItem(s.label, if (s.uam) uamStart else quiet, if (s.uam) SwatchStyle.DOTTED_LINE else SwatchStyle.DASHED_LINE, onClick = { startLine = s })
-            }
-        }
-        // The prediction lines, each with its explanation on a tap
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            PredictionCurve.entries.filter { curves.getValue(it).isNotEmpty() }.forEach { curve ->
-                val info = curve.info()
-                val name = stringResource(curveName(curve))
-                LegendItem(
-                    text = name,
-                    color = colors.getValue(curve),
-                    style = SwatchStyle.LINE,
-                    onClick = { onInfo(info) },
-                    onClickLabel = stringResource(UiStrings.chip_details_what_is, name)
-                )
+                // The prediction lines, each with its explanation on a tap
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+                    PredictionCurve.entries.filter { curves.getValue(it).isNotEmpty() }.forEach { curve ->
+                        val info = curve.info()
+                        val name = stringResource(curveName(curve))
+                        LegendItem(
+                            text = name,
+                            color = colors.getValue(curve),
+                            style = SwatchStyle.LINE,
+                            onClick = { onInfo(info) },
+                            onClickLabel = stringResource(UiStrings.chip_details_what_is, name)
+                        )
+                    }
+                }
             }
         }
     }

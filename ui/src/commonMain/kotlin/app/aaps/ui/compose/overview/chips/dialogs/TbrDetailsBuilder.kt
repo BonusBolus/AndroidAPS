@@ -228,7 +228,7 @@ class TbrDetailsBuilder(
             smbLowTemp = smbLowTemp,
             guardBar = d?.let { guardBar(rt, it) },
             // Min delta is always shown; grey when this run did not use it, with why it is used or not
-            delta = d?.let { deltaCheck(rt, it, withMin = true) }?.let { check ->
+            delta = d?.let { deltaCheck(rt, it, tempBasal = true) }?.let { check ->
                 val (used, note) = minDeltaUse(route, d)
                 check.copy(minUsed = used, minNote = note)
             },
@@ -505,8 +505,9 @@ class TbrDetailsBuilder(
         }
         // Raised to the lowest ZT value when that was higher
         val lifted = d.minZTGuardBG?.takeIf { it == avg }
+        val ends = lineEndAverage(rt, d, hasCob, hasUam)
         // All steps on one BG scale, a bit below the lowest value so its bar still shows
-        val values = listOfNotNull(iob, cob, ztUam, d.blendedMinPredBG, d.minGuardBG, mix, avg, maxCob, minPred, eventual)
+        val values = listOfNotNull(iob, cob, ztUam, d.blendedMinPredBG, d.minGuardBG, mix, avg, maxCob, minPred, eventual, ends?.second?.takeIf { lifted != null })
         val margin = ((values.max() - values.min()) * 0.1).coerceAtLeast(5.0)
         val lo = values.min() - 2 * margin
         val hi = values.max() + margin
@@ -531,7 +532,10 @@ class TbrDetailsBuilder(
             restShare = share?.let { percent(1 - it) },
             minPred = source.bg(minPred),
             branchStep = branchStep,
-            average = predAverage(rt, d, avg, hasCob, hasUam, lifted),
+            ztUamCalc = if (ztUam != null) ztUamCalc(rt, d, ztUam) else null,
+            average = ends?.let { (parts, value) ->
+                predAverage(parts, value, d, avg, hasCob && hasUam, raise = lifted?.let { step(true, avg, PredLowTerm.AVERAGE to value, PredLowTerm.ZT to it) })
+            },
             avgStep = step(false, afterAvg, PredLowTerm.PRED_LOW to mix, PredLowTerm.AVERAGE to avg),
             cobStep = maxCob?.let { step(false, minPred, PredLowTerm.PRED_LOW to afterAvg, PredLowTerm.COB_MAX to it) },
             eventualSum = eventualSum(rt, d),
@@ -540,18 +544,17 @@ class TbrDetailsBuilder(
     }
 
     /**
-     * How avgPredBG is made from the ends of the lines (the values at 4 h), as `DetermineBasalSMB` makes it: COB and
-     * UAM mixed by the carbs left, else ( IOB + COB ) ÷ 2, ( IOB + UAM ) ÷ 2 or IOB alone; then raised to ZT ↓
-     * ([lifted]). The stored lines are rounded and cut, so "≈" when their ends do not give the stored [avg]. Null when
-     * a line end is not stored.
+     * The average of the line ends (the values at 4 h), as `DetermineBasalSMB` makes avgPredBG before the raise to ZT ↓:
+     * COB and UAM mixed by the carbs left, else ( IOB + COB ) ÷ 2, ( IOB + UAM ) ÷ 2 or IOB alone. The lines and the
+     * average. Null when a line end is not stored.
      */
-    private fun predAverage(rt: RT, d: RtDetails, avg: Double, hasCob: Boolean, hasUam: Boolean, lifted: Double?): PredLowAverage? {
+    private fun lineEndAverage(rt: RT, d: RtDetails, hasCob: Boolean, hasUam: Boolean): Pair<List<Pair<PredictionCurve, Double>>, Double>? {
         fun end(line: List<Int>?) = line?.lastOrNull()?.toDouble()
         val iobEnd = end(rt.predBGs?.IOB)
         val cobEnd = end(rt.predBGs?.COB)
         val uamEnd = end(rt.predBGs?.UAM)
         val share = d.carbsFraction
-        val (parts, value) = when {
+        return when {
             hasCob && hasUam -> {
                 if (cobEnd == null || uamEnd == null || share == null) return null
                 listOf(PredictionCurve.COB to cobEnd, PredictionCurve.UAM to uamEnd) to (1 - share) * uamEnd + share * cobEnd
@@ -569,16 +572,62 @@ class TbrDetailsBuilder(
                 listOf(PredictionCurve.IOB to iobEnd) to iobEnd
             }
         }
-        val mixed = hasCob && hasUam
+    }
+
+    /**
+     * How avgPredBG is made from the line ends ([parts], average [value]); [mixed]: COB and UAM by the carbs left. Then
+     * raised to ZT ↓ ([raise], as bars). The stored lines are rounded and cut, so "≈" when their ends do not give the
+     * stored [avg].
+     */
+    private fun predAverage(parts: List<Pair<PredictionCurve, Double>>, value: Double, d: RtDetails, avg: Double, mixed: Boolean, raise: PredLowStep?): PredLowAverage {
+        val share = d.carbsFraction
         return PredLowAverage(
             parts = parts.map { (curve, v) -> curve to source.bg(v) },
             carbsShare = share?.takeIf { mixed }?.let { percent(it) },
             restShare = share?.takeIf { mixed }?.let { percent(1 - it) },
             half = parts.size == 2 && !mixed,
             value = source.bg(value),
-            approx = lifted == null && source.bg(value) != source.bg(avg),
-            raisedTo = lifted?.let { source.bg(it) },
-            avg = source.bg(avg)
+            approx = raise == null && source.bg(value) != source.bg(avg),
+            raise = raise
+        )
+    }
+
+    /**
+     * How ZT·UAM ↓ (minZTUAMPredBG) is made from UAM ↓ and ZT ↓, in the case `DetermineBasalSMB` took: ZT ↓ below the
+     * low limit, between the low limit and the target (blended), above UAM ↓, or UAM ↓ alone. "≈" when the shown result
+     * is not the stored [stored]. Null when a value is not stored.
+     */
+    internal fun ztUamCalc(rt: RT, d: RtDetails, stored: Double): ZtUamCalc? {
+        val uam = d.minUAMPredBG ?: return null
+        val zt = d.minZTGuardBG ?: return null
+        val low = d.threshold ?: return null
+        val target = rt.targetBG ?: return null
+        var pct: Double? = null
+        var blended: Double? = null
+        val (case, value) = when {
+            zt < low    -> ZtUamCase.BELOW_LOW to (uam + zt) / 2
+            zt < target -> {
+                val p = (zt - low) / (target - low)
+                val b = uam * p + zt * (1 - p)
+                pct = p
+                blended = b
+                ZtUamCase.BLEND to (uam + b) / 2
+            }
+            zt > uam    -> ZtUamCase.ABOVE_UAM to (uam + zt) / 2
+            else        -> ZtUamCase.UAM to uam
+        }
+        val result = round(value, 0)
+        return ZtUamCalc(
+            case = case,
+            uam = source.bg(uam),
+            zt = source.bg(zt),
+            low = source.bg(low),
+            target = source.bg(target),
+            pct = pct?.let { percent(it) }.orEmpty(),
+            rest = pct?.let { percent(1 - it) }.orEmpty(),
+            blended = blended?.let { source.bg(it) }.orEmpty(),
+            result = source.bg(stored),
+            approx = source.bg(result) != source.bg(stored)
         )
     }
 
@@ -638,7 +687,8 @@ class TbrDetailsBuilder(
             eventual = eventual?.let { source.bg(it) }.orEmpty(),
             eventualOff = eventualOff,
             eventualFrom = eventualFrom(rt),
-            eventualOk = eventual == null || minBg == null || eventual >= minBg
+            eventualOk = eventual == null || minBg == null || eventual >= minBg,
+            bgBelowLow = rt.bg?.let { it < low } == true
         )
     }
 
@@ -673,11 +723,25 @@ class TbrDetailsBuilder(
         val bgi = d.bgi.takeIf { stored != null }
             // dev = 6 × ( min delta − BGI ), so BGI = min delta − dev ÷ 6; only when min delta itself was used (dev ≥ 0)
             ?: if (dev != null && delta != null && dev >= 0.0) delta - dev / 6 else null
+        val cob = end(rt.predBGs?.COB)
+        val uam = end(rt.predBGs?.UAM)
+        val naiveDev = dev?.let { naive + it }
+        // All bars on one BG scale, a bit below the lowest value so its bar still shows
+        val bars = naiveDev?.let { nd ->
+            val values = listOfNotNull(naive, nd, cob, uam, eventual)
+            val margin = ((values.max() - values.min()) * 0.1).coerceAtLeast(5.0)
+            val lo = values.min() - 2 * margin
+            val hi = values.max() + margin
+            fun at(mgdl: Double) = fraction(mgdl, lo, hi)
+            EventualBars(at(naive), at(nd), cob?.let { at(it) }, uam?.let { at(it) }, at(eventual))
+        }
         return SmbEventual(
             naive = source.bg(naive),
             dev = dev?.let { source.deviation(it) }.orEmpty(),
-            cob = end(rt.predBGs?.COB)?.let { source.bg(it) },
-            uam = end(rt.predBGs?.UAM)?.let { source.bg(it) },
+            naiveDev = naiveDev?.let { source.bg(it) }.orEmpty(),
+            bars = bars,
+            cob = cob?.let { source.bg(it) },
+            uam = uam?.let { source.bg(it) },
             eventual = source.bg(eventual),
             from = from,
             minDelta = delta?.let { source.deviation(it) }.orEmpty(),
@@ -717,11 +781,16 @@ class TbrDetailsBuilder(
     private fun deltaPick(terms: List<Pair<Double?, DeltaKind>>, max: Boolean = false): DeltaPick? {
         val values = terms.map { it.first ?: return null }
         val pick = if (max) values.max() else values.min()
+        // From min( 0 , deltas ): the max delta ends the bars; a min delta gets room on both sides
+        val lo = minOf(0.0, values.min())
+        val hi = maxOf(0.0, values.max())
+        val margin = if (max) 0.0 else ((hi - lo) * DELTA_MARGIN).coerceAtLeast(1.0)
         return DeltaPick(
             terms = terms.mapIndexed { i, (_, kind) -> DeltaTerm(source.deviation(values[i]), kind) },
             used = values.indexOf(pick),
             result = source.deviation(pick),
-            max = max
+            max = max,
+            scale = deltaScale(pick, pick, lo - margin, hi + margin, terms = values)
         )
     }
 
@@ -785,22 +854,40 @@ class TbrDetailsBuilder(
     }
 
     /**
-     * The delta rows: max delta against 20 % of BG (`maxDelta > 0.20 × bg` switches SMB off), and with [withMin]
-     * min delta against the expected delta (below it the run keeps the basal when SMB is not on). Null when not stored.
+     * The delta row of a dialog: in the SMB dialog max delta against 20 % of BG (`maxDelta > 0.20 × bg` switches SMB
+     * off), in the temp basal dialog ([tempBasal]) min delta against the expected delta (below it the run keeps the
+     * basal when SMB is off), with the SMB state above it. Null when not stored.
      */
-    internal fun deltaCheck(rt: RT, d: RtDetails, withMin: Boolean): DeltaCheck? {
+    internal fun deltaCheck(rt: RT, d: RtDetails, tempBasal: Boolean): DeltaCheck? {
         val bg = rt.bg
-        val max = d.maxDelta?.takeIf { bg != null }?.let { delta ->
+        val max = d.maxDelta?.takeIf { bg != null && !tempBasal }?.let { delta ->
             val limit = MAX_DELTA_SHARE * bg!!
             deltaRow(delta, limit, bad = delta > limit).copy(popup = maxDeltaPopup(d, delta, limit, bg))
         }
         val minDelta = d.minDelta
         val expected = d.expectedDelta
-        val min = if (withMin && minDelta != null && expected != null)
+        val min = if (tempBasal && minDelta != null && expected != null)
             deltaRow(minDelta, expected, bad = minDelta < expected).copy(popup = minDeltaPopup(rt, d, minDelta, expected)) else null
         if (max == null && min == null) return null
-        return DeltaCheck(max, min)
+        return DeltaCheck(
+            maxDelta = max,
+            minDelta = min,
+            // Temp basal: min delta kept the basal (above target) or said BG rises (below target)
+            passed = if (tempBasal) d.basalDeltaBelowExpected != true && d.basalRising != true else max?.bad != true,
+            smbLine = if (tempBasal) smbLine(d) else ""
+        )
     }
+
+    /** SMB on or off in this run, with the first reason in the order `DetermineBasalSMB` checks them. */
+    private fun smbLine(d: RtDetails): String = source.rh.gs(
+        when {
+            smbOn(d)                       -> UiStrings.chip_details_smb_line_on
+            d.microBolusAllowed == false   -> UiStrings.chip_details_smb_line_not_allowed
+            d.smbEnabled != true           -> UiStrings.chip_details_smb_line_no_rule
+            d.smbBlockedByGuard == true    -> UiStrings.chip_details_smb_line_guard
+            else                           -> UiStrings.chip_details_smb_line_max_delta
+        }
+    )
 
     /** [result], [limit] and [bg] as positions on the scale [lo]..[hi], all in mg/dL. */
     private fun deltaScale(result: Double, limit: Double, lo: Double, hi: Double, bg: Double? = null, terms: List<Double> = emptyList()): DeltaScale {
@@ -820,15 +907,15 @@ class TbrDetailsBuilder(
         val lo = minOf(0.0, values.min())
         val zoomHi = maxOf(limit, maxDelta, 0.0) * DELTA_HEADROOM
         val fullHi = maxOf(bg, maxDelta) * FULL_HEADROOM
+        // 20 % × BG from the shown BG, against the shown limit
+        val shownLimit = round(source.bgRounded(bg) * MAX_DELTA_SHARE, if (source.isMmol) 2 else 1)
         return DeltaPopup(
-            terms = pick.terms,
-            used = pick.used,
-            max = true,
-            result = source.deviation(maxDelta),
+            pick = pick,
             limit = source.deviation(limit),
             bad = maxDelta > limit,
             bg = source.bg(bg),
-            top = deltaScale(maxDelta, maxDelta, lo, maxOf(maxDelta, 0.0), terms = values),
+            share = percent(MAX_DELTA_SHARE),
+            shareApprox = shownLimit != source.deviationRounded(limit),
             zoom = deltaScale(maxDelta, limit, lo, zoomHi, bg),
             full = deltaScale(maxDelta, limit, lo, fullHi, bg)
         )
@@ -840,50 +927,18 @@ class TbrDetailsBuilder(
      */
     private fun minDeltaPopup(rt: RT, d: RtDetails, minDelta: Double, expected: Double): DeltaPopup? {
         val pick = minDeltaPick(d) ?: return null
-        val values = listOfNotNull(d.delta, d.shortAvgDelta)
-        fun around(list: List<Double>): Pair<Double, Double> {
-            val lo = minOf(0.0, list.min())
-            val hi = maxOf(0.0, list.max())
-            val margin = ((hi - lo) * DELTA_MARGIN).coerceAtLeast(1.0)
-            return lo - margin to hi + margin
-        }
-        val (topLo, topHi) = around(values)
-        val (lo, hi) = around(listOf(minDelta, expected))
+        val lo = minOf(0.0, minDelta, expected)
+        val hi = maxOf(0.0, minDelta, expected)
+        val margin = ((hi - lo) * DELTA_MARGIN).coerceAtLeast(1.0)
         return DeltaPopup(
-            terms = pick.terms,
-            used = pick.used,
-            max = false,
-            result = source.deviation(minDelta),
+            pick = pick,
             limit = source.deviation(expected),
             bad = minDelta < expected,
             // Only how Δ expected is made is shown here; the factor is not used
             expected = deltaFactorSum(rt, d, 1.0)?.takeIf { it.bgi != null && it.toTarget != null },
-            top = deltaScale(minDelta, minDelta, topLo, topHi, terms = values),
-            zoom = deltaScale(minDelta, expected, lo, hi),
-            naive = naiveDevLine(rt, d)
-        )
-    }
-
-    /** BG → naive eventual BG (back by IOB × ISF) → naive + dev, on one BG line. Null when not stored. */
-    private fun naiveDevLine(rt: RT, d: RtDetails): NaiveDevLine? {
-        val bg = rt.bg ?: return null
-        val naive = d.naiveEventualBG ?: return null
-        val dev = d.deviation ?: return null
-        val eventual = naive + dev
-        val values = listOf(bg, naive, eventual)
-        val lo = values.min()
-        val hi = values.max()
-        val margin = ((hi - lo) * 0.1).coerceAtLeast(5.0)
-        fun at(mgdl: Double) = fraction(mgdl, lo - margin, hi + margin)
-        return NaiveDevLine(
-            bg = source.bg(bg),
-            naive = source.bg(naive),
-            eventual = source.bg(eventual),
-            iobStep = source.bg(naive - bg),
-            dev = source.bg(dev),
-            bgAt = at(bg),
-            naiveAt = at(naive),
-            eventualAt = at(eventual)
+            // dev and naive + dev, as Δ expected uses them; only with the stored dev
+            eventual = eventualSum(rt, d)?.takeIf { it.exact },
+            zoom = deltaScale(minDelta, expected, lo - margin, hi + margin)
         )
     }
 
@@ -917,7 +972,7 @@ class TbrDetailsBuilder(
             val (e, m) = source.bgPair(eventual, minBg)
             rh.gs(UiStrings.chip_details_route_question_eventual, e, m)
         } else ""
-        return TbrRouteState(route, withSmb = d.maxBolus != null, lowQuestion = lowQuestion, eventualQuestion = eventualQuestion)
+        return TbrRouteState(route, withSmb = smbOn(d), lowQuestion = lowQuestion, eventualQuestion = eventualQuestion)
     }
 
     /**
@@ -931,8 +986,8 @@ class TbrDetailsBuilder(
             null                 -> true to ""
             TbrRoute.ZERO_TEMP    -> false to rh.gs(UiStrings.chip_details_min_delta_not_reached)
             TbrRoute.BELOW_TARGET -> true to rh.gs(UiStrings.chip_details_min_delta_below_target)
-            TbrRoute.ABOVE_TARGET -> if (d.smbEnabled != true) true to rh.gs(UiStrings.chip_details_min_delta_smb_off)
-            else false to rh.gs(UiStrings.chip_details_min_delta_not_used)
+            // SMB on: the line above the row says so
+            TbrRoute.ABOVE_TARGET -> if (!smbOn(d)) true to rh.gs(UiStrings.chip_details_min_delta_smb_off) else false to ""
         }
     }
 
@@ -1546,6 +1601,12 @@ enum class SmbState {
     /** SMB was on, but the run ended before the SMB part (low BG, IOB above max IOB, no BG). */
     NOT_REACHED
 }
+
+/**
+ * True when SMB stayed on to the end of the checks: `smbEnabled` is stored before the guard and max delta can switch
+ * it off, so those two count too.
+ */
+internal fun smbOn(d: RtDetails): Boolean = d.smbEnabled == true && d.smbBlockedByGuard != true && d.smbBlockedByMaxDelta != true
 
 /** The SMB state of [d], as `DetermineBasalSMB` stored it. */
 internal fun smbState(d: RtDetails?): SmbState = when {

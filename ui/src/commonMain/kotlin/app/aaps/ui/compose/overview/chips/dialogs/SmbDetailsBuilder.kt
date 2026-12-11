@@ -123,7 +123,7 @@ class SmbDetailsBuilder(
             state = box,
             prediction = rt?.let { tbrDetailsBuilder.prediction(it, run.time) },
             guardBar = d?.let { tbrDetailsBuilder.guardBar(rt, it) },
-            delta = d?.let { tbrDetailsBuilder.deltaCheck(rt, it, withMin = false) },
+            delta = d?.let { tbrDetailsBuilder.deltaCheck(rt, it, tempBasal = false) },
             mix = if (rt != null && d != null) tbrDetailsBuilder.mix(rt, d) else null,
             lowSource = d?.let { tbrDetailsBuilder.lowSource(it) },
             needed = needed,
@@ -170,6 +170,10 @@ class SmbDetailsBuilder(
         val uamCheck = if (iob != null && cob != null && carbRatio != null && carbRatio > 0.0 && uamFlag != null && (iob > cob / carbRatio && iob > 0.0) == uamFlag)
             listOf(df.to2Decimal(iob), df.to0Decimal(cob), df.to1Decimal(carbRatio), df.to2Decimal(cob / carbRatio))
         else null
+        // IOB and COB ÷ IC as two bars on their own scale, 0 at the start unless IOB is below 0
+        val mealInsulin = if (uamCheck != null && cob != null && carbRatio != null) cob / carbRatio else null
+        val checkLo = minOf(0.0, iob ?: 0.0)
+        val checkHi = maxOf(0.0, iob ?: 0.0, mealInsulin ?: 0.0) * MAX_SMB_HEADROOM
         // round( basal × minutes ÷ 60 , 1 ) = maxBolus: the sum before the rounding, on its own 0..1 scale
         val exactMax = d?.smbMinutes?.let { m -> currentBasal?.let { it * m / 60 } }
         val maxScale = maxOf(exactMax ?: 0.0, maxBolus ?: 0.0).takeIf { it > 0.0 }?.times(MAX_SMB_HEADROOM) ?: 1.0
@@ -198,6 +202,9 @@ class SmbDetailsBuilder(
             cob = uamCheck?.get(1).orEmpty(),
             ic = uamCheck?.get(2).orEmpty(),
             mealInsulin = uamCheck?.get(3).orEmpty(),
+            checkZero = fraction(0.0, checkLo, checkHi),
+            iobFraction = if (uamCheck != null && iob != null) fraction(iob, checkLo, checkHi) else 0f,
+            mealInsulinFraction = mealInsulin?.let { fraction(it, checkLo, checkHi) } ?: 0f,
             approx = limited != null && step != null && smb != null && df.to2Decimal(floor(round(limited, 2) / step + 1e-9) * step) != df.to2Decimal(smb),
             zero = SMB_ZERO.toFloat(),
             neededFraction = at(needed),

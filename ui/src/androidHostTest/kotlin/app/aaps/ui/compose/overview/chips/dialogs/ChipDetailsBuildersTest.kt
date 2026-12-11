@@ -533,7 +533,7 @@ internal class ChipDetailsBuildersTest {
         assertThat(a.parts.map { it.second }).containsExactly("140", "190").inOrder()
         assertThat(listOf(a.half, a.approx)).containsExactly(true, false).inOrder()
         assertThat(a.value).isEqualTo("165")
-        assertThat(a.raisedTo).isNull()
+        assertThat(a.raise).isNull()
         // A stored average the shown ends do not give: about
         val off = rt(d.copy(avgPredBG = 168.0), rate = 2.0, duration = 30).also { it.predBGs = r.predBGs }
         assertThat(tbr().build(run(off), 1.0, null, null).needed!!.predLow!!.average!!.approx).isTrue()
@@ -990,32 +990,42 @@ internal class ChipDetailsBuildersTest {
         assertThat(low.eventualOff).isFalse()
         assertThat(low.eventualOk).isFalse()
         assertThat(low.eventualFraction!!).isLessThan(low.minBgFraction!!)
-        // Max delta 30 > 20 % of BG 120 = 24: SMB off; min delta −2 < expected 1: the basal is kept
-        val delta = tbr().deltaCheck(r, d, withMin = true)!!
-        assertThat(delta.maxDelta!!.bad).isTrue()
-        assertThat(delta.maxDelta!!.valueFraction).isGreaterThan(delta.maxDelta!!.limitFraction)
-        assertThat(delta.minDelta!!.bad).isTrue()
-        assertThat(tbr().deltaCheck(r, d, withMin = false)!!.minDelta).isNull()
+        // SMB dialog: max delta 30 > 20 % of BG 120 = 24 switches SMB off: a cross before the title; no min delta row
+        val smbDelta = tbr().deltaCheck(r, d, tempBasal = false)!!
+        assertThat(smbDelta.maxDelta!!.bad).isTrue()
+        assertThat(smbDelta.maxDelta!!.valueFraction).isGreaterThan(smbDelta.maxDelta!!.limitFraction)
+        assertThat(smbDelta.passed).isFalse()
+        assertThat(smbDelta.minDelta).isNull()
+        // Temp basal dialog: min delta −2 < expected 1, no max delta row; the check fails only when min delta kept the basal
+        val tbrDelta = tbr().deltaCheck(r, d, tempBasal = true)!!
+        assertThat(tbrDelta.maxDelta).isNull()
+        assertThat(tbrDelta.minDelta!!.bad).isTrue()
+        assertThat(tbrDelta.passed).isTrue()
+        assertThat(tbr().deltaCheck(r, d.copy(basalDeltaBelowExpected = true), tempBasal = true)!!.passed).isFalse()
     }
 
     @Test
     fun `the delta popup puts the deltas, BG and its 20 percent on one scale`() {
         val d = RtDetails(maxDelta = 9.0, delta = 9.0, shortAvgDelta = 4.0, longAvgDelta = -2.0, minDelta = 4.0, expectedDelta = 1.0)
-        val popup = tbr().deltaCheck(rt(d), d, withMin = true)!!.maxDelta!!.popup!!
-        // max( 9 , 4 , −2 ) = 9, limit 20 % of BG 120 = 24
-        assertThat(popup.used).isEqualTo(0)
+        val popup = tbr().deltaCheck(rt(d), d, tempBasal = false)!!.maxDelta!!.popup!!
+        // max( 9 , 4 , −2 ) = 9, limit 20 % × BG 120 = 24
+        assertThat(popup.pick.used).isEqualTo(0)
         assertThat(popup.limit).isEqualTo("24.0")
+        assertThat(listOf(popup.share, popup.bg)).containsExactly("20%", "120").inOrder()
+        assertThat(popup.shareApprox).isFalse()
         // Zoomed: 0..24 × 1.25, BG past the end; full range: BG on the bar
         assertThat(popup.zoom.limit).isWithin(1e-3f).of(24f / (24f * 1.25f + 2f) + 2f / (24f * 1.25f + 2f))
         assertThat(popup.zoom.bg!!).isGreaterThan(1f)
         assertThat(popup.full!!.bg!!).isLessThan(1f)
         // The deltas on their own scale: up to the max delta, a negative delta left of the zero line
-        assertThat(popup.top.result).isEqualTo(1f)
-        assertThat(popup.top.terms[2]).isLessThan(popup.top.zero)
-        val min = tbr().deltaCheck(rt(d), d, withMin = true)!!.minDelta!!.popup!!
-        assertThat(min.max).isFalse()
+        assertThat(popup.pick.scale.result).isEqualTo(1f)
+        assertThat(popup.pick.scale.terms[2]).isLessThan(popup.pick.scale.zero)
+        val min = tbr().deltaCheck(rt(d), d, tempBasal = true)!!.minDelta!!.popup!!
+        assertThat(min.pick.max).isFalse()
         assertThat(min.full).isNull()
-        assertThat(min.used).isEqualTo(1)
+        assertThat(min.pick.used).isEqualTo(1)
+        // Without a stored dev there is no dev sum
+        assertThat(min.eventual).isNull()
     }
 
     @Test
@@ -1037,6 +1047,63 @@ internal class ChipDetailsBuildersTest {
         assertThat(aboveRoute.withSmb).isTrue()
         assertThat(b.minDeltaUse(aboveRoute, above).first).isFalse()
         assertThat(b.minDeltaUse(aboveRoute, above.copy(smbEnabled = false)).first).isTrue()
+        // smbEnabled is stored before max delta and the guard switch SMB off: then SMB is off and min delta counts
+        val blocked = above.copy(smbBlockedByMaxDelta = true)
+        assertThat(b.route(rt(blocked), blocked)!!.withSmb).isFalse()
+        assertThat(b.minDeltaUse(aboveRoute, blocked).first).isTrue()
+        assertThat(b.minDeltaUse(aboveRoute, above.copy(smbBlockedByGuard = true)).first).isTrue()
+        // IOB above max IOB ends the run before the SMB part (no max bolus), but SMB was on
+        val noBolus = above.copy(maxBolus = null)
+        assertThat(b.route(rt(noBolus), noBolus)!!.withSmb).isTrue()
+    }
+
+    @Test
+    fun `the temp basal delta row says whether SMB is on and why not`() {
+        val b = tbr()
+        val d = RtDetails(minDelta = 1.0, expectedDelta = 0.5, smbEnabled = true, microBolusAllowed = true)
+        fun line(x: RtDetails) = b.deltaCheck(rt(x), x, tempBasal = true)!!.smbLine
+        assertThat(line(d)).isEqualTo("SMB on")
+        assertThat(line(d.copy(smbBlockedByGuard = true))).isEqualTo("SMB off: guard below low")
+        assertThat(line(d.copy(smbBlockedByMaxDelta = true))).isEqualTo("SMB off: max Δ above 20% of BG")
+        assertThat(line(d.copy(smbEnabled = false))).isEqualTo("SMB off: no SMB rule on")
+        assertThat(line(d.copy(smbEnabled = false, microBolusAllowed = false))).isEqualTo("SMB off: not allowed")
+        // The SMB dialog has no SMB line
+        assertThat(b.deltaCheck(rt(d.copy(maxDelta = 1.0)), d.copy(maxDelta = 1.0), tempBasal = false)!!.smbLine).isEmpty()
+    }
+
+    @Test
+    fun `the guard check fails when BG or the guard is below the low limit`() {
+        val d = RtDetails(minGuardBG = 90.0, threshold = 70.0, guardUsesCob = false, guardUsesUam = false, minIOBGuardBG = 90.0)
+        val r = rt(d)
+        assertThat(tbr().guardBar(r, d)!!.passed).isTrue()
+        r.bg = 65.0
+        assertThat(tbr().guardBar(r, d)!!.passed).isFalse()
+        assertThat(tbr().guardBar(rt(d.copy(minGuardBG = 60.0)), d.copy(minGuardBG = 60.0))!!.passed).isFalse()
+    }
+
+    @Test
+    fun `ZT UAM low is made in the case the run took`() {
+        val b = tbr()
+        // Low 70, target 100 (the run's target)
+        val base = RtDetails(minUAMPredBG = 140.0, threshold = 70.0)
+        fun calc(zt: Double, stored: Double) = b.ztUamCalc(rt(base.copy(minZTGuardBG = zt)), base.copy(minZTGuardBG = zt), stored)!!
+        // ZT ↓ 60 < low: ( 140 + 60 ) ÷ 2 = 100
+        calc(60.0, 100.0).let {
+            assertThat(it.case).isEqualTo(ZtUamCase.BELOW_LOW)
+            assertThat(it.approx).isFalse()
+        }
+        // ZT ↓ 82: pct = 12 ÷ 30 = 40 %, blended = 140 × 40 % + 82 × 60 % = 105.2, ( 140 + 105.2 ) ÷ 2 = 122.6 → 123
+        calc(82.0, 123.0).let {
+            assertThat(it.case).isEqualTo(ZtUamCase.BLEND)
+            assertThat(listOf(it.pct, it.rest, it.blended)).containsExactly("40%", "60%", "105").inOrder()
+            assertThat(it.approx).isFalse()
+        }
+        // ZT ↓ 150 ≥ target and above UAM ↓ 140: ( 140 + 150 ) ÷ 2 = 145
+        assertThat(calc(150.0, 145.0).case).isEqualTo(ZtUamCase.ABOVE_UAM)
+        // ZT ↓ 120 ≥ target, below UAM ↓: UAM ↓ alone
+        assertThat(calc(120.0, 140.0).case).isEqualTo(ZtUamCase.UAM)
+        // A stored value these numbers do not give: about
+        assertThat(calc(120.0, 138.0).approx).isTrue()
     }
 
     @Test
@@ -1093,6 +1160,13 @@ internal class ChipDetailsBuildersTest {
         assertThat(naiveSum.dev).isNotEmpty()
         assertThat(naiveSum.uam).isNull()
         assertThat(naiveSum.bgi).isNotEmpty()
+        // As bars: naive 150 then dev up to naive + dev 180, the line at eventual BG; no bars without dev
+        assertThat(naiveSum.naiveDev).isEqualTo("180")
+        val bars = naiveSum.bars!!
+        assertThat(bars.naiveDev).isGreaterThan(bars.naive)
+        assertThat(bars.eventual).isEqualTo(bars.naiveDev)
+        assertThat(bars.uam).isNull()
+        assertThat(cobSum.bars).isNull()
     }
 
     @Test

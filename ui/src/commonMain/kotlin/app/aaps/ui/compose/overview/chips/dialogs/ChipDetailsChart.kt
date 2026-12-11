@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -136,8 +137,8 @@ internal data class ChartMark(
 /**
  * A chart of a chip detail dialog, drawn with Vico as the overview graphs: the same axis style (labels
  * only, dotted grid, a quiet baseline) and the line styles of the overview series, passed in [series].
- * Not scrollable or zoomable: it shows the whole range. It sits on its own rounded panel, a step darker
- * than the dialog, so the lines read well there and it is not taken for an overview graph.
+ * Not scrollable or zoomable: it shows the whole range. It sits on its own panel ([shape], rounded by default), a step
+ * darker than the dialog, so the lines read well there and it is not taken for an overview graph.
  *
  * [zeroY] is where the value 0 is (a fraction): area fills and columns stand on it, as on the overview,
  * also when a series goes below 0 (basal IOB, deviations).
@@ -159,6 +160,7 @@ internal fun DetailsChart(
     vLines: List<ChartVLine> = emptyList(),
     marks: List<ChartMark> = emptyList(),
     height: Dp = DETAILS_CHART_HEIGHT,
+    shape: Shape = MaterialTheme.shapes.small,
     endSeries: List<ChartSeries> = emptyList(),
     endTicks: List<ScaleTick> = emptyList(),
     startLabelColor: Color = Color.Unspecified,
@@ -188,7 +190,6 @@ internal fun DetailsChart(
     val valueStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
     val gridColor = AapsTheme.generalColors.graphGrid
     val surface = MaterialTheme.colorScheme.surfaceContainerLow
-    val panelShape = MaterialTheme.shapes.small
     val smallStyle = MaterialTheme.typography.labelSmall.copy(color = labelColor)
     val targets = remember { ChartTapTargets() }
     val decoration = remember(shades, hLines, vLines, marks, zero, valueStyle, smallStyle, surface) {
@@ -251,7 +252,7 @@ internal fun DetailsChart(
             zoomState = rememberVicoZoomState(zoomEnabled = false, initialZoom = Zoom.Content),
             modifier = modifier
                 .fillMaxWidth()
-                .clip(panelShape)
+                .clip(shape)
                 .background(surface)
                 .padding(AapsSpacing.small)
                 .height(height)

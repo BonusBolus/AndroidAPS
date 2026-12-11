@@ -117,7 +117,9 @@ class ChipDetailsDialogsTest {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
         // The guard line is a drawing: its values are in the screen-reader text
         compose.onNodeWithContentDescription("Guard 6.4, low limit 3.5", substring = true).assertExists()
-        assertShown("Δ BG change", "Δ max", "Δ min", "expected -0.10", "lim: 1.40", "New: 0 U/h · 30 min")
+        // Only min delta in the temp basal dialog, with the SMB state above it
+        assertShown("Δ BG change", "SMB on", "Δ min", "expected -0.10", "New: 0 U/h · 30 min")
+        compose.onAllNodesWithText("Δ max").assertCountEquals(0)
         compose.onNodeWithContentDescription("Basal from 3 hours ago to 2 hours from now. From now 0 U/h for 30 min").assertExists()
     }
 

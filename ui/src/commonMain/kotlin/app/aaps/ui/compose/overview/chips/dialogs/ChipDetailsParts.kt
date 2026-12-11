@@ -43,6 +43,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -516,11 +520,17 @@ internal fun SectionHeader(
     onTitleClick: (() -> Unit)? = null,
     struck: Boolean = false,
     /** The value right after the title, not at the end of the row. */
-    valueAfterTitle: Boolean = false
+    valueAfterTitle: Boolean = false,
+    /** A check mark (true) or a cross (false) before the title: the check of this part passed or not. */
+    passed: Boolean? = null
 ) {
     var open by remember { mutableStateOf(false) }
     val hasInfo = info.isNotEmpty() || onTitleClick != null
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+        passed?.let {
+            PassMark(it, Modifier.align(Alignment.CenterVertically))
+            Spacer(Modifier.width(AapsSpacing.small))
+        }
         Text(
             text = title,
             style = MaterialTheme.typography.labelLarge,
@@ -545,6 +555,20 @@ internal fun SectionHeader(
     }
     if (open) InfoDialog(title, onDismiss = { open = false }) { EquationNote(info) }
 }
+
+/** A small check mark (green, [passed]) or cross (red): before a title or a sum, whether its check passed. */
+@Composable
+internal fun PassMark(passed: Boolean, modifier: Modifier = Modifier) {
+    Icon(
+        imageVector = if (passed) Icons.Default.Check else Icons.Default.Close,
+        contentDescription = stringResource(if (passed) UiStrings.chip_details_check_passed else UiStrings.chip_details_check_failed),
+        tint = if (passed) AapsTheme.generalColors.bgInRange else MaterialTheme.colorScheme.error,
+        modifier = modifier.size(SMALL_ICON)
+    )
+}
+
+/** The size of a small icon in a row of text: the check of a title, the used minutes. */
+internal val SMALL_ICON = 16.dp
 
 /**
  * One bar with its label at the start and its value at the end. [segments] are the coloured parts;
@@ -573,12 +597,12 @@ internal fun BarRow(
     labelWeight: Float = LABEL_WEIGHT,
     /** The width share of the value, wider for long values such as "39/80(10) g". */
     valueWeight: Float = VALUE_WEIGHT,
-    /** 2: a long label, e.g. with a time range, may wrap. */
-    labelMaxLines: Int = 1
+    /** With [struck]: the text keeps the [emphasis] colour, only the line through it says it is not used. */
+    keepColor: Boolean = false
 ) {
     // [emphasis]: label and value bold in this colour (the route the loop used); [struck]: grey and crossed out.
     // [valueStruck]: only the value crossed out (insulin that was not given)
-    val textColor = if (struck) notUsedColor() else emphasis
+    val textColor = if (struck && !keepColor) notUsedColor() else emphasis
     val strike = if (struck) TextDecoration.LineThrough else null
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -592,7 +616,7 @@ internal fun BarRow(
                 style = MaterialTheme.typography.labelMedium,
                 color = textColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = if (emphasis != null && !struck) FontWeight.Bold else null,
-                maxLines = labelMaxLines,
+                maxLines = 1,
                 // A label with a tap explains the bar: underlined, as the other tappable values
                 textDecoration = TextDecoration.combine(listOfNotNull(TextDecoration.Underline.takeIf { onLabelClick != null }, strike)),
                 modifier = if (onLabelClick != null) Modifier.clickable(role = Role.Button, onClickLabel = onLabelClickLabel, onClick = onLabelClick) else Modifier
@@ -631,11 +655,11 @@ internal fun BarRow(
 /**
  * BG as a line in the layout of a [BarRow], drawn like the guard line, so it lines up with the bars of the same
  * [StackedBarRows]: the line with a dot at BG ([bg]; past the bar when above 1: an arrow at the end) and its value
- * above it, and under the line a lane in [color] from [zero] to [share] (20 % of BG) with [limit] under its end. The
- * limit line of the [StackedBarRows] starts at the lane ([BG_SHARE_LIMIT_TOP]) and runs down into the next bar.
+ * above it, and under the line a lane in [color] from [zero] to [share] (20 % of BG). The limit line of the
+ * [StackedBarRows] starts at the lane ([BG_SHARE_LIMIT_TOP]) and runs down into the next bar, with the limit under it.
  */
 @Composable
-internal fun BgShareRow(label: String, value: String, limit: String, zero: Float, share: Float, bg: Float, color: Color, labelWeight: Float = LABEL_WEIGHT) {
+internal fun BgShareRow(label: String, value: String, zero: Float, share: Float, bg: Float, color: Color, labelWeight: Float = LABEL_WEIGHT) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val ink = MaterialTheme.colorScheme.onSurface
     val track = MaterialTheme.colorScheme.outlineVariant
@@ -672,13 +696,6 @@ internal fun BgShareRow(label: String, value: String, limit: String, zero: Float
             val from = minOf(x(zero), x(share))
             drawRoundRect(color.copy(alpha = BG_SHARE_ALPHA), Offset(from, laneY - h / 2), Size(abs(x(share) - x(zero)), h), CornerRadius(h / 2))
             drawLine(quiet, Offset(x(zero), lineY), Offset(x(zero), laneY), CHART_STROKE.toPx() * ZERO_LINE_SHARE)
-            // The limit under the end of the lane, beside the limit line that starts there
-            val limitText = measurer.measure(limit, style.copy(color = ink))
-            val gap = LABEL_GAP.toPx()
-            val end = x(share)
-            val after = if (rtl) end - gap - limitText.size.width else end + gap
-            val lx = if (after >= 0f && after + limitText.size.width <= size.width) after else if (rtl) end + gap else end - gap - limitText.size.width
-            drawText(limitText, topLeft = Offset(lx.coerceIn(0f, (size.width - limitText.size.width).coerceAtLeast(0f)), laneY + h / 2))
         }
         Spacer(Modifier.weight(VALUE_WEIGHT))
     }
@@ -691,56 +708,6 @@ internal val BG_SHARE_LIMIT_TOP = 26.dp
 private val BG_SHARE_LANE = 6.dp
 private const val BG_SHARE_ALPHA = 0.6f
 private val BG_ARROW = 6.dp
-
-/**
- * When each delta is measured: a time line from [DELTA_TIMELINE_MINUTES] min ago to now, one lane per delta in the
- * order of [ranges] (minutes ago, from..to), in the layout of a [BarRow] so it lines up with the delta bars below it.
- */
-@Composable
-internal fun DeltaTimeline(ranges: List<Pair<Float, Float>>, color: Color, labelWeight: Float = LABEL_WEIGHT) {
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    val track = MaterialTheme.colorScheme.outlineVariant
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val measurer = rememberTextMeasurer()
-    val style = MaterialTheme.typography.labelSmall.copy(color = quiet)
-    val ticks = listOf(40, 20).map { it to stringResource(UiStrings.chip_details_minutes_ago, it) } + (0 to stringResource(UiStrings.chip_details_now_tick))
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
-    ) {
-        Spacer(Modifier.weight(labelWeight))
-        Canvas(modifier = Modifier.weight(BAR_WEIGHT).height(TIMELINE_LANE * ranges.size + TIMELINE_LANE_GAP * ranges.size + TIMELINE_AXIS)) {
-            fun x(minutesAgo: Float): Float {
-                val f = 1f - minutesAgo / DELTA_TIMELINE_MINUTES
-                return (if (rtl) 1f - f else f) * size.width
-            }
-            val lane = TIMELINE_LANE.toPx()
-            val step = lane + TIMELINE_LANE_GAP.toPx()
-            val axisY = step * ranges.size
-            ranges.forEachIndexed { i, (from, to) ->
-                val a = x(from)
-                val b = x(to)
-                drawRoundRect(color, Offset(minOf(a, b), i * step), Size(abs(b - a), lane), CornerRadius(lane / 2))
-            }
-            drawLine(track, Offset(0f, axisY), Offset(size.width, axisY), CHART_STROKE.toPx() / 2)
-            ticks.forEach { (minutes, text) ->
-                val tx = x(minutes.toFloat())
-                drawLine(quiet, Offset(tx, 0f), Offset(tx, axisY), CHART_STROKE.toPx() * ZERO_LINE_SHARE / 2, pathEffect = dotEffect())
-                val layout = measurer.measure(text, style)
-                drawText(layout, topLeft = Offset((tx - layout.size.width / 2f).coerceIn(0f, (size.width - layout.size.width).coerceAtLeast(0f)), axisY + 1.dp.toPx()))
-            }
-        }
-        Spacer(Modifier.weight(VALUE_WEIGHT))
-    }
-}
-
-/** The start of the delta time line, in minutes before now. */
-internal const val DELTA_TIMELINE_MINUTES = 42.5f
-
-/** One lane of [DeltaTimeline], the gap under it, and the room for the axis labels. */
-private val TIMELINE_LANE = 5.dp
-private val TIMELINE_LANE_GAP = 4.dp
-private val TIMELINE_AXIS = 16.dp
 
 /** A bar filled from the start to [BarValue.fraction] in [color]. */
 @Composable

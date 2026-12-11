@@ -106,6 +106,17 @@
   basal colour. The decision line comes right after the route taken; the rest, also the 4-bar summary, is faded.
   Pred ↓ popup: each max() and min() as bars, with where the average and eventual BG come from.
 - Algorithm basal popup: "TDD ratio". COB: the Deviation heading is white again.
+- Prediction chart: the keys above and under it are in shaded boxes that touch the chart.
+- Guard and BG change titles get a green check or a red cross (guard: BG and the guard at or above low; BG
+  change: max delta in the SMB dialog, min delta in the temp basal dialog). The last sum of a delta popup too.
+- Delta popups: the time line spans the full width, each delta in its own purple tint with its time range in
+  the lane; the bars use the same tints and short labels. "lim: x" under the Δ max bar opens 20 % × BG. The dev
+  popup (from the guard) shows min( Δ last , Δ short avg ) the same way. BGI: activity in the activity yellow.
+- Eventual BG as bars: naive + dev (naive white, dev purple), COB end and UAM end, a line at the max.
+- Pred ↓ popup: ZT·UAM ↓ opens how it is made (the case the run took); the blend bar is white; the raise of the
+  average to ZT ↓ is two bars. Max SMB popup: IOB and the insulin for COB as two bars.
+- Temp basal dialog: no max delta row; above min delta "SMB on" or "SMB off: reason". Fix: min delta and the
+  route now use the final SMB state (smbEnabled is stored before the guard and max delta switch SMB off).
 ## UI
 
 - Overview: show the profile glucose target and the current sensitivity-adjusted target, with the active target highlighted. Use a direction arrow for the adjusted target.

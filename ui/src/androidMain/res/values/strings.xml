@@ -643,7 +643,6 @@
     <string name="chip_details_keep_running" comment="%1$s=why the temp is kept (a sentence), %2$s=rate and time left. Example: The loop changed nothing. Running: 0.00 U/h · 18 min.">%1$s Running: %2$s.</string>
     <string name="chip_details_min_delta_smb_off">SMB is off and eventual BG is above target: when min delta is below the expected delta, BG rises slower than expected and the loop keeps the basal.</string>
     <string name="chip_details_min_delta_below_target">Eventual BG is below target: when min delta is above the expected delta, BG rises and the loop keeps the basal. Min delta also makes the insulin needed smaller (delta factor).</string>
-    <string name="chip_details_min_delta_not_used">Not used: SMB is on.</string>
     <string name="chip_details_min_delta_not_reached">Not used: the zero temp ended the run first.</string>
     <string name="chip_details_route_zero">Zero temp</string>
     <string name="chip_details_route_below">Below target</string>
@@ -771,7 +770,6 @@
     <string name="chip_details_cob_max" comment="Short label: the last value of the COB line that was above the highest IOB value up to that time. It is not the highest COB value.">COB above IOB</string>
     <string name="chip_details_cob_max_note">COB above IOB: the last COB value that was above the highest IOB value up to that time. It is not the highest COB value.</string>
     <string name="chip_details_pred_low_note">Pred ↓ uses the lowest values after the start time: 90 min for IOB and COB, 60 min for UAM.</string>
-    <string name="chip_details_zt_uam_note">ZT·UAM ↓ is UAM ↓, pulled toward the ZT line when ZT is low.</string>
     <string name="chip_details_avg_note_cob_uam">Average: the UAM and COB values at 4 h, mixed by the carbs left. Pred ↓ may not be above it.</string>
     <string name="chip_details_avg_note_cob">Average: (IOB + COB) ÷ 2, with the values at 4 h. Pred ↓ may not be above it.</string>
     <string name="chip_details_avg_note_uam">Average: (IOB + UAM) ÷ 2, with the values at 4 h. Pred ↓ may not be above it.</string>
@@ -795,17 +793,22 @@
     <string name="chip_details_smb_wait_not_relevant">SMB interval: not relevant now</string>
     <string name="chip_details_uam_share" comment="%1$s = percent. Example: UAM 57%">UAM %1$s</string>
     <string name="chip_details_carbs_damped_how">Carbs × 60% calculation</string>
-    <string name="chip_details_last_delta_range" comment="A delta label with its time range. %1$s=the label, e.g. Δ last. Example: Δ last (2.5–7.5 min)">%1$s (2.5–7.5 min)</string>
-    <string name="chip_details_short_avg_delta_range" comment="A delta label with its time range. %1$s=the label, e.g. Δ short avg. Example: Δ short avg (2.5–17.5 min)">%1$s (2.5–17.5 min)</string>
-    <string name="chip_details_long_avg_delta_range" comment="A delta label with its time range. %1$s=the label, e.g. Δ long avg. Example: Δ long avg (17.5–42.5 min)">%1$s (17.5–42.5 min)</string>
+    <string name="chip_details_last_delta_range" comment="Time range of the last BG change, in minutes before now">2.5–7.5 min</string>
+    <string name="chip_details_short_avg_delta_range" comment="Time range of the short average BG change, in minutes before now">2.5–17.5 min</string>
+    <string name="chip_details_long_avg_delta_range" comment="Time range of the long average BG change, in minutes before now">17.5–42.5 min</string>
+    <string name="chip_details_check_passed" comment="Screen-reader text of a green check mark before a title or a sum">Passed</string>
+    <string name="chip_details_check_failed" comment="Screen-reader text of a red cross before a title or a sum">Not passed</string>
+    <string name="chip_details_naive_plus_dev" comment="Short label: naive eventual BG plus the deviation (dev)">naive + dev</string>
+    <string name="chip_details_smb_line_on">SMB on</string>
+    <string name="chip_details_smb_line_not_allowed">SMB off: not allowed</string>
+    <string name="chip_details_smb_line_no_rule" comment="SMB is off because none of the SMB settings (always, with COB, after carbs, low temp target) applies">SMB off: no SMB rule on</string>
+    <string name="chip_details_smb_line_guard">SMB off: guard below low</string>
+    <string name="chip_details_smb_line_max_delta" comment="Δ is the sign of change">SMB off: max Δ above 20% of BG</string>
+    <string name="chip_details_uam_minutes_rule">The UAM minutes are used when IOB is above the insulin for COB and above 0.</string>
+    <string name="chip_details_zt_uam_how" comment="Title: how the lowest UAM value, pulled toward the ZT line, is made">ZT·UAM ↓ calculation</string>
     <string name="chip_details_minutes_ago" comment="Time label on a chart axis. %1$d=minutes before now. Example: −20 min">−%1$d min</string>
     <string name="chip_details_limit_short" comment="Short label under a limit line. %1$s=the limit. Example: lim: 2.00">lim: %1$s</string>
-    <string name="chip_details_limit_tiny" comment="Very short label of a limit on a BG line. %1$s=the limit in the BG unit. Example: lim 24">lim %1$s</string>
     <string name="chip_details_to_target_label" comment="Label under a value in a sum: the BG change per 5 min that brings BG to the target in 2 hours">to target</string>
-    <string name="chip_details_iob_isf_step" comment="Step on a BG line from BG to naive eventual BG. %1$s=minus IOB × ISF in the BG unit. Example: −IOB × ISF −2.1">−IOB × ISF %1$s</string>
-    <string name="chip_details_dev_step" comment="Step on a BG line from naive eventual BG to naive + dev. %1$s=dev in the BG unit, with its sign. Example: dev +0.9">dev %1$s</string>
-    <string name="chip_details_naive_dev_value" comment="Label on a BG line. %1$s=naive eventual BG + dev in the BG unit. Example: naive + dev 6.0">naive + dev %1$s</string>
-    <string name="chip_details_bg_value_short" comment="Label on a BG line. %1$s=BG in the BG unit. Example: BG 7.2">BG %1$s</string>
     <string name="chip_details_route_question_low" comment="A question in the route tree. %1$s=BG or Guard, %2$s=its value, %3$s=the low limit, in the BG unit. Example: Guard 3.6 &lt; low 3.9?">%1$s %2$s &lt; low %3$s?</string>
     <string name="chip_details_route_question_eventual" comment="A question in the route tree. %1$s=eventual BG, %2$s=min BG, in the BG unit. Example: Eventual 7.1 &lt; min BG 5.5?">Eventual %1$s &lt; min BG %2$s?</string>
     <string name="chip_details_route_question_smb">SMB on?</string>

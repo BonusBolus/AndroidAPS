@@ -23,6 +23,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -82,8 +85,13 @@ data class SmbGuardBar(
     /** The line whose end set eventual BG: the small centre of the dot is in its colour. Null when naive + dev set it. */
     val eventualFrom: PredictionCurve? = null,
     /** True when eventual BG is not below min BG: the lane between them is green, else red. */
-    val eventualOk: Boolean = true
-)
+    val eventualOk: Boolean = true,
+    /** BG itself is below the low limit: the check fails too, as `DetermineBasalSMB` checks `bg < low || guard < low`. */
+    val bgBelowLow: Boolean = false
+) {
+    /** The low check of the loop: BG and the guard at or above the low limit. */
+    val passed: Boolean get() = allowed && !bgBelowLow
+}
 
 /**
  * One BG change against its limit on a fixed scale: 0 at [zero], the limit at [limitFraction]. Plain numbers in
@@ -103,50 +111,28 @@ data class DeltaRow(
 )
 
 /**
- * The popup of a delta row. First when each delta is measured, then the deltas as bars on their own scale ([top])
- * with a line at the one taken: `max( Δ last , Δ short avg , Δ long avg )` or `min( Δ last , Δ short avg )`. Then max
- * delta shows BG with its 20 % part, which runs down as the limit line of the Δ max bar; min delta shows how naive +
- * dev is made ([naive]), how Δ expected is made, and Δ min against it. Plain numbers in the BG unit (per 5 min).
- * [zoom] fits the bottom rows; [full] (max delta only) is the whole BG scale.
+ * The popup of a delta row. First how the delta is picked ([pick]: when each delta is measured, then the deltas as
+ * bars with a line at the one taken). Then max delta shows BG with its 20 % lane, which runs down as the limit line of
+ * the Δ max bar; min delta shows how dev and naive + dev are made ([eventual]), how Δ expected is made, and Δ min
+ * against it. Plain numbers in the BG unit (per 5 min). [zoom] fits the bottom rows; [full] (max delta only) is the
+ * whole BG scale.
  */
 @Immutable
 data class DeltaPopup(
-    val terms: List<DeltaTerm>,
-    /** The index of the term taken; the others are grey and crossed out. */
-    val used: Int,
-    val max: Boolean,
-    /** Δ max or Δ min, e.g. "0.3". */
-    val result: String,
+    val pick: DeltaPick,
     /** 20 % of BG, or Δ expected. */
     val limit: String,
     val bad: Boolean,
-    /** BG of the run (max delta only). */
+    /** BG of the run and its share for the limit, e.g. "20%" (max delta only). [shareApprox]: the shown numbers are rounded. */
     val bg: String? = null,
+    val share: String = "",
+    val shareApprox: Boolean = false,
     /** How Δ expected is made (min delta only): `BGI + ( target − eventual ) ÷ 24`. Null when not stored. */
     val expected: DeltaFactorSum? = null,
-    /** The deltas alone: from min( 0 , deltas ) to the max delta, or around the deltas for min delta. */
-    val top: DeltaScale,
+    /** How dev and naive + dev are made (min delta only). Null when not stored. */
+    val eventual: SmbEventual? = null,
     val zoom: DeltaScale,
-    val full: DeltaScale? = null,
-    /** BG → naive eventual → naive + dev (min delta only). Null when not stored. */
-    val naive: NaiveDevLine? = null
-)
-
-/**
- * How naive + dev is made, on one BG line: BG, then back by IOB × ISF to naive eventual BG, then by dev to naive + dev.
- * Plain numbers in the BG unit; positions 0..1 of the line.
- */
-@Immutable
-data class NaiveDevLine(
-    val bg: String,
-    val naive: String,
-    val eventual: String,
-    /** naive − BG, e.g. "-2.1". */
-    val iobStep: String,
-    val dev: String,
-    val bgAt: Float,
-    val naiveAt: Float,
-    val eventualAt: Float
+    val full: DeltaScale? = null
 )
 
 /** Positions 0..1 on one delta scale. [terms] only on the scale of the deltas. [bg] can be above 1: then BG is off the bar, an arrow. */
@@ -154,12 +140,21 @@ data class NaiveDevLine(
 data class DeltaScale(val zero: Float, val terms: List<Float> = emptyList(), val result: Float, val limit: Float, val bg: Float? = null)
 
 /**
- * [maxDelta] against 20 % of BG: above it SMB is off. [minDelta] against the expected delta (temp basal only). The
- * min delta row is always shown; grey when this run did not use it ([minUsed]), with [minNote] saying why it is used
- * or not. Null rows are not shown.
+ * [maxDelta] against 20 % of BG: above it SMB is off (SMB dialog). [minDelta] against the expected delta (temp basal
+ * dialog), with [smbLine] above it: min delta counts only with SMB off. The min delta row is always shown; grey when
+ * this run did not use it ([minUsed]), with [minNote] saying why it is used or not. Null rows are not shown.
  */
 @Immutable
-data class DeltaCheck(val maxDelta: DeltaRow?, val minDelta: DeltaRow? = null, val minUsed: Boolean = true, val minNote: String = "")
+data class DeltaCheck(
+    val maxDelta: DeltaRow?,
+    val minDelta: DeltaRow? = null,
+    val minUsed: Boolean = true,
+    val minNote: String = "",
+    /** False when a delta check changed the result of this run: a cross before the title, else a check mark. */
+    val passed: Boolean = true,
+    /** SMB on or off in this run, with the reason, e.g. "SMB off: guard below low". */
+    val smbLine: String = ""
+)
 
 /** The colour of a prediction line in the BG checks. */
 @Composable
@@ -193,7 +188,7 @@ internal fun BgChecks(bar: SmbGuardBar?, delta: DeltaCheck?, mix: SmbGuardMix?, 
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
         bar?.let {
             val showMix = if (mix != null) ({ open = GuardTarget.GUARD }) else null
-            SectionHeader(stringResource(UiStrings.chip_details_guard_label), MaterialTheme.colorScheme.onSurface, onTitleClick = showMix)
+            SectionHeader(stringResource(UiStrings.chip_details_guard_label), MaterialTheme.colorScheme.onSurface, onTitleClick = showMix, passed = it.passed)
             GuardBar(
                 bar = it,
                 onClick = { target -> if (target != GuardTarget.LOW || lowSource != null) if (target != GuardTarget.GUARD || mix != null) open = target }
@@ -202,7 +197,7 @@ internal fun BgChecks(bar: SmbGuardBar?, delta: DeltaCheck?, mix: SmbGuardMix?, 
         }
         if (bar != null && delta != null) SoftDivider()
         delta?.let {
-            SectionHeader(stringResource(UiStrings.chip_details_delta_title), AapsTheme.generalColors.bgDelta)
+            SectionHeader(stringResource(UiStrings.chip_details_delta_title), AapsTheme.generalColors.bgDelta, passed = it.passed)
             DeltaRows(it)
         }
     }
@@ -608,6 +603,8 @@ private fun DeltaRows(delta: DeltaCheck) {
         val name = stringResource(UiStrings.chip_details_max_delta_label)
         DeltaRowView(row, name, stringResource(UiStrings.chip_details_limit_short, row.limit), color, onClick = { info = true }, onClickLabel = stringResource(UiStrings.chip_details_what_is, name))
     }
+    // SMB on or off: min delta counts only with SMB off
+    if (delta.smbLine.isNotEmpty()) EquationNote(delta.smbLine)
     delta.minDelta?.let { row ->
         val name = stringResource(UiStrings.chip_details_min_delta_label)
         // Not used in this run: faded, as a route part that was not taken
@@ -630,6 +627,7 @@ private fun DeltaRows(delta: DeltaCheck) {
                 row.popup?.let { DeltaPopupView(it, color) }
                 EquationBox {
                     EquationRow(compact = true) {
+                        PassMark(delta.passed)
                         if (max) {
                             // Δ max < limit: above it SMB is off
                             EquationTerm(row.value, stringResource(UiStrings.chip_details_max_delta_label), if (row.bad) MaterialTheme.colorScheme.error else color)
@@ -649,15 +647,14 @@ private fun DeltaRows(delta: DeltaCheck) {
     }
 }
 
-/** The label of a delta with its time range, e.g. "Δ last (2.5–7.5 min)". */
+/** The time range of a delta, e.g. "2.5–7.5 min". */
 @Composable
-private fun deltaRangeLabel(kind: DeltaKind): String = stringResource(
+private fun deltaRangeText(kind: DeltaKind): String = stringResource(
     when (kind) {
         DeltaKind.LAST      -> UiStrings.chip_details_last_delta_range
         DeltaKind.SHORT_AVG -> UiStrings.chip_details_short_avg_delta_range
         DeltaKind.LONG_AVG  -> UiStrings.chip_details_long_avg_delta_range
-    },
-    deltaLabel(kind)
+    }
 )
 
 /** The time range of a delta in minutes before now, oldest first, as the glucose status measures it. */
@@ -667,36 +664,126 @@ private fun deltaMinutes(kind: DeltaKind): Pair<Float, Float> = when (kind) {
     DeltaKind.LONG_AVG  -> DELTA_TIMELINE_MINUTES to 17.5f
 }
 
+/** The colour of a delta: one of three tints of the delta purple, so each bar matches its lane on the time line. */
+@Composable
+private fun deltaTint(kind: DeltaKind): Color {
+    val base = AapsTheme.generalColors.bgDelta
+    return when (kind) {
+        DeltaKind.LAST      -> lerp(base, MaterialTheme.colorScheme.onSurface, DELTA_TINT_MIX)
+        DeltaKind.SHORT_AVG -> base
+        DeltaKind.LONG_AVG  -> lerp(base, MaterialTheme.colorScheme.surface, DELTA_TINT_MIX)
+    }
+}
+
+/** A delta bar from [zero] to [to], striped back when below 0. */
+private fun deltaSegment(zero: Float, to: Float, color: Color) =
+    if (to >= zero) TrackSegment(zero, to, color) else TrackSegment(to, zero, color, style = SegmentStyle.NEGATIVE)
+
 /**
- * When each delta is measured, the deltas as bars on their own scale with a line at the one taken (the others grey
- * and crossed out, their bars still purple), a divider, then the limit: max delta shows BG as a line with its 20 %
- * lane, which runs down as the limit line of the Δ max bar, with a "Full range" toggle for these two rows; min delta
- * shows how naive + dev and Δ expected are made, and Δ min against Δ expected.
+ * When each delta is measured: a time line over the full width, from [DELTA_TIMELINE_MINUTES] min ago to now, with one
+ * lane per delta in its tint. The time range is written in the lane, or beside it (on the older side) when it does not fit.
+ */
+@Composable
+private fun DeltaTimeline(kinds: List<DeltaKind>) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val track = MaterialTheme.colorScheme.outlineVariant
+    val inLane = MaterialTheme.colorScheme.surface
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelSmall
+    val tints = kinds.map { deltaTint(it) }
+    val texts = kinds.map { deltaRangeText(it) }
+    val ticks = listOf(40, 20).map { it to stringResource(UiStrings.chip_details_minutes_ago, it) } + (0 to stringResource(UiStrings.chip_details_now_tick))
+    val density = LocalDensity.current
+    val lane = with(density) { measurer.measure(texts.first(), style).size.height.toDp() } + TIMELINE_LANE_PAD * 2
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height((lane + TIMELINE_LANE_GAP) * kinds.size + TIMELINE_AXIS)
+            .semantics { contentDescription = texts.joinToString() }
+    ) {
+        fun x(minutesAgo: Float): Float {
+            val f = 1f - minutesAgo / DELTA_TIMELINE_MINUTES
+            return (if (rtl) 1f - f else f) * size.width
+        }
+        val h = lane.toPx()
+        val step = h + TIMELINE_LANE_GAP.toPx()
+        val axisY = step * kinds.size
+        val gap = TIMELINE_LANE_PAD.toPx()
+        ticks.forEach { (minutes, _) ->
+            drawLine(quiet, Offset(x(minutes.toFloat()), 0f), Offset(x(minutes.toFloat()), axisY), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.dp.toPx(), 2.dp.toPx())))
+        }
+        kinds.forEachIndexed { i, kind ->
+            val (from, to) = deltaMinutes(kind)
+            val left = minOf(x(from), x(to))
+            val width = abs(x(to) - x(from))
+            val top = i * step
+            drawRoundRect(tints[i], Offset(left, top), Size(width, h), CornerRadius(h / 2))
+            val fits = measurer.measure(texts[i], style).size.width + 4 * gap <= width
+            val layout = measurer.measure(texts[i], style.copy(color = if (fits) inLane else tints[i], fontWeight = FontWeight.Bold))
+            val w = layout.size.width.toFloat()
+            // Beside the lane on its older side: left in a left-to-right layout
+            val tx = if (fits) left + (width - w) / 2 else (if (rtl) left + width + gap else left - gap - w).coerceIn(0f, (size.width - w).coerceAtLeast(0f))
+            drawText(layout, topLeft = Offset(tx, top + (h - layout.size.height) / 2))
+        }
+        drawLine(track, Offset(0f, axisY), Offset(size.width, axisY), 1.dp.toPx())
+        ticks.forEach { (minutes, text) ->
+            val tx = x(minutes.toFloat())
+            val layout = measurer.measure(text, style.copy(color = quiet))
+            drawText(layout, topLeft = Offset((tx - layout.size.width / 2f).coerceIn(0f, (size.width - layout.size.width).coerceAtLeast(0f)), axisY + 1.dp.toPx()))
+        }
+    }
+}
+
+/**
+ * How a delta is picked: when each delta is measured, then the deltas as bars on their own scale, each in the tint of
+ * its lane, with a line at the one max() or min() takes. The others are grey and crossed out, their bars keep their tint.
+ */
+@Composable
+internal fun DeltaPickBars(pick: DeltaPick) {
+    val s = pick.scale
+    val name = stringResource(
+        when {
+            pick.max     -> UiStrings.chip_details_max_delta_label
+            pick.average -> UiStrings.chip_details_min_avg_delta_label
+            else         -> UiStrings.chip_details_min_delta_label
+        }
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+        DeltaTimeline(pick.terms.map { it.kind })
+        StackedBarRows(s.result, AapsTheme.generalColors.bgDelta, zeroFraction = s.zero, limitLabel = name, labelWeight = DELTA_LABEL_WEIGHT) {
+            pick.terms.forEachIndexed { i, term ->
+                val tint = deltaTint(term.kind)
+                BarRow(
+                    label = deltaLabel(term.kind),
+                    value = term.value,
+                    segments = listOf(deltaSegment(s.zero, s.terms[i], tint)),
+                    emphasis = tint,
+                    struck = i != pick.used,
+                    labelWeight = DELTA_LABEL_WEIGHT
+                )
+            }
+        }
+    }
+}
+
+/**
+ * How the delta is picked (time line and bars), a divider, then the limit: max delta shows BG as a line with its 20 %
+ * lane, which runs down as the limit line of the Δ max bar ("lim: x" under it opens `20 % × BG = lim`), with a "Full
+ * range" toggle for these two rows; min delta shows how dev, naive + dev and Δ expected are made, and Δ min against Δ
+ * expected.
  */
 @Composable
 private fun DeltaPopupView(p: DeltaPopup, color: Color) {
     var full by remember { mutableStateOf(false) }
+    var shareInfo by remember { mutableStateOf(false) }
     val s = p.full?.takeIf { full } ?: p.zoom
     val fill = if (p.bad) MaterialTheme.colorScheme.error else color
-    val resultName = stringResource(if (p.max) UiStrings.chip_details_max_delta_label else UiStrings.chip_details_min_delta_label)
-    fun segment(from: Float, to: Float, c: Color) =
-        if (to >= from) TrackSegment(from, to, c) else TrackSegment(to, from, c, style = SegmentStyle.NEGATIVE)
+    val resultName = stringResource(if (p.pick.max) UiStrings.chip_details_max_delta_label else UiStrings.chip_details_min_delta_label)
+    val limitName = stringResource(UiStrings.chip_details_limit_label)
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
         // 1. When each delta is measured, then the deltas, a line at the one max() or min() takes
-        DeltaTimeline(p.terms.map { deltaMinutes(it.kind) }, color, DELTA_LABEL_WEIGHT)
-        StackedBarRows(p.top.result, color, zeroFraction = p.top.zero, limitLabel = resultName, labelWeight = DELTA_LABEL_WEIGHT) {
-            p.terms.forEachIndexed { i, term ->
-                BarRow(
-                    label = deltaRangeLabel(term.kind),
-                    value = term.value,
-                    segments = listOf(segment(p.top.zero, p.top.terms[i], color)),
-                    emphasis = color,
-                    struck = i != p.used,
-                    labelWeight = DELTA_LABEL_WEIGHT,
-                    labelMaxLines = 2
-                )
-            }
-        }
+        DeltaPickBars(p.pick)
         HorizontalDivider()
         // 2. The limit, then the delta against it
         val bg = p.bg
@@ -705,98 +792,34 @@ private fun DeltaPopupView(p: DeltaPopup, color: Color) {
             if (p.full != null) Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 CompactToggle(stringResource(UiStrings.chip_details_full_range), selected = full, onClick = { full = !full })
             }
-            StackedBarRows(s.limit, limitColor(p.bad), zeroFraction = s.zero, limitTop = BG_SHARE_LIMIT_TOP) {
-                BgShareRow(stringResource(CoreUiStrings.bg_label), bg, stringResource(UiStrings.chip_details_limit_tiny, p.limit), s.zero, s.limit, bgAt, color)
-                BarRow(resultName, p.result, listOf(segment(s.zero, s.result, fill)), emphasis = color, valueBold = true)
+            StackedBarRows(
+                s.limit, limitColor(p.bad), zeroFraction = s.zero, limitTop = BG_SHARE_LIMIT_TOP,
+                limitLabel = stringResource(UiStrings.chip_details_limit_short, p.limit),
+                onLimitClick = { shareInfo = true }, onLimitClickLabel = stringResource(UiStrings.chip_details_what_is, limitName)
+            ) {
+                BgShareRow(stringResource(CoreUiStrings.bg_label), bg, s.zero, s.limit, bgAt, color)
+                BarRow(resultName, p.pick.result, listOf(deltaSegment(s.zero, s.result, fill)), emphasis = color, valueBold = true)
             }
         } else {
-            p.naive?.let { NaiveDevLineView(it) }
+            p.eventual?.let { e -> EquationBox { DevRows(e, withNaive = true) } }
             p.expected?.let { e -> ExpectedDeltaRows(e) }
             StackedBarRows(s.limit, limitColor(p.bad), zeroFraction = s.zero, limitLabel = stringResource(UiStrings.chip_details_delta_expected, p.limit)) {
-                BarRow(resultName, p.result, listOf(segment(s.zero, s.result, fill)), emphasis = color, valueBold = true)
+                BarRow(resultName, p.pick.result, listOf(deltaSegment(s.zero, s.result, fill)), emphasis = color, valueBold = true)
             }
         }
     }
-}
-
-/**
- * How naive + dev is made, drawn like the guard line: BG (a dot), naive eventual BG (a diamond) and naive + dev (a
- * dot in the delta colour), their values above the line. Under it two arrows: BG back by IOB × ISF to naive, then by
- * dev to naive + dev, each with its step.
- */
-@Composable
-private fun NaiveDevLineView(line: NaiveDevLine) {
-    val measurer = rememberTextMeasurer()
-    val labelStyle = MaterialTheme.typography.labelSmall
-    val track = MaterialTheme.colorScheme.outlineVariant
-    val ink = MaterialTheme.colorScheme.onSurface
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    val delta = AapsTheme.generalColors.bgDelta
-    val iob = AapsTheme.generalColors.iobPrediction
-    val bgText = stringResource(UiStrings.chip_details_bg_value_short, line.bg)
-    val naiveText = stringResource(UiStrings.chip_details_marker_naive, line.naive)
-    val eventualText = stringResource(UiStrings.chip_details_naive_dev_value, line.eventual)
-    val iobStep = stringResource(UiStrings.chip_details_iob_isf_step, line.iobStep)
-    val devStep = stringResource(UiStrings.chip_details_dev_step, line.dev)
-    val separator = stringResource(UiStrings.chip_details_label_separator)
-    val density = LocalDensity.current
-    val lineHeight = measurer.measure("0", labelStyle).size.height.toFloat()
-    val height = with(density) { (lineHeight * 4 + (CHART_DOT_RADIUS * 6 + NAIVE_ARROW_GAP * 3).toPx()).toDp() }
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(height)
-            .semantics { contentDescription = listOf(bgText, iobStep, naiveText, devStep, eventualText).joinToString() }
-    ) {
-        val pad = CHART_DOT_RADIUS.toPx() * 2
-        val width = size.width - 2 * pad
-        fun x(f: Float) = pad + width * f.coerceIn(0f, 1f)
-        val r = CHART_DOT_RADIUS.toPx() * 0.8f
-        val centerY = 3 * r + 2 * lineHeight
-        val thin = 1.dp.toPx()
-        fun measure(text: String, color: Color, bold: Boolean = false) =
-            measurer.measure(text, labelStyle.copy(color = color, fontWeight = if (bold) FontWeight.Bold else null))
-        val bx = x(line.bgAt)
-        val nx = x(line.naiveAt)
-        val ex = x(line.eventualAt)
-        drawLine(track, Offset(pad, centerY), Offset(pad + width, centerY), 2.dp.toPx())
-        drawCircle(ink, r, Offset(bx, centerY))
-        drawPath(
-            Path().apply {
-                moveTo(nx, centerY - r * 1.3f)
-                lineTo(nx + r * 1.3f, centerY)
-                lineTo(nx, centerY + r * 1.3f)
-                lineTo(nx - r * 1.3f, centerY)
-                close()
-            },
-            ink
-        )
-        drawCircle(delta, r, Offset(ex, centerY))
-        placeLabels(
-            listOf(
-                GuardLabel(bx, centerY - r, measure(bgText, ink), GuardTarget.GUARD),
-                GuardLabel(nx, centerY - r, measure(naiveText, ink), GuardTarget.GUARD),
-                GuardLabel(ex, centerY - r, measure(eventualText, delta, bold = true), GuardTarget.GUARD)
-            ),
-            up = true, lineY = centerY, gap = 3 * r, lineHeight = lineHeight, separator = measure(separator, quiet), leader = quiet, thin = thin
-        )
-        /** An arrow from [from] to [to] at [y], with [text] under it. */
-        fun arrow(from: Float, to: Float, y: Float, color: Color, text: String) {
-            drawLine(color, Offset(from, y), Offset(to, y), 2.dp.toPx())
-            val head = NAIVE_ARROW_HEAD.toPx()
-            val back = if (to >= from) -head else head
-            if (abs(to - from) > head) {
-                drawLine(color, Offset(to, y), Offset(to + back, y - head / 2), 2.dp.toPx())
-                drawLine(color, Offset(to, y), Offset(to + back, y + head / 2), 2.dp.toPx())
+    // The limit: 20 % of BG
+    val bg = p.bg
+    if (shareInfo && bg != null) InfoDialog(limitName, onDismiss = { shareInfo = false }) {
+        EquationBox {
+            EquationRow(compact = true) {
+                EquationTerm(p.share, "")
+                EquationOp(Op.TIMES)
+                EquationTerm(bg, stringResource(CoreUiStrings.bg_label))
+                EquationOp(if (p.shareApprox) Op.APPROX else Op.EQUALS)
+                EquationTerm(p.limit, limitName, result = true, limit = true)
             }
-            val layout = measure(text, color)
-            val tx = ((from + to) / 2 - layout.size.width / 2f).coerceIn(0f, (size.width - layout.size.width).coerceAtLeast(0f))
-            drawText(layout, topLeft = Offset(tx, y + thin))
         }
-        val gap = NAIVE_ARROW_GAP.toPx()
-        val first = centerY + 3 * r + gap
-        arrow(bx, nx, first, iob, iobStep)
-        arrow(nx, ex, first + lineHeight + gap, delta, devStep)
     }
 }
 
@@ -822,12 +845,19 @@ private fun DeltaRowView(row: DeltaRow, name: String, limitLabel: String, color:
     }
 }
 
-/** The label width of the delta bars: room for a label with its time range on two lines. */
+/** The label width of the delta bars: room for "Δ short avg". */
 private const val DELTA_LABEL_WEIGHT = 1.6f
 
-/** The gap above each arrow of the naive + dev line, and the arrow head. */
-private val NAIVE_ARROW_GAP = 6.dp
-private val NAIVE_ARROW_HEAD = 6.dp
+/** The start of the delta time line, in minutes before now. */
+private const val DELTA_TIMELINE_MINUTES = 42.5f
+
+/** How far the last and the long average delta move from the delta purple, toward the text and the background colour. */
+private const val DELTA_TINT_MIX = 0.3f
+
+/** The room around the text in a lane of the time line, the gap under a lane, and the room for the axis labels. */
+private val TIMELINE_LANE_PAD = 2.dp
+private val TIMELINE_LANE_GAP = 3.dp
+private val TIMELINE_AXIS = 16.dp
 
 /** Alpha of the shade below the low limit. */
 private const val LOW_SHADE_ALPHA = 0.2f

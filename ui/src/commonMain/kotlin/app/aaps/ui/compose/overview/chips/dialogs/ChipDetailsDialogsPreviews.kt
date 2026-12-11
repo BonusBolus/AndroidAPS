@@ -314,8 +314,9 @@ internal object ChipDetailsSamples {
             guardFrom = listOf(PredictionCurve.IOB), minBgFraction = 0.4f, minBg = "5.6", eventualFraction = 1f, eventual = "16.0", eventualOff = true
         ),
         delta = DeltaCheck(
-            maxDelta = DeltaRow(value = "0.12", limit = "1.40", zero = 0.12f, valueFraction = 0.18f, limitFraction = 0.8f),
-            minDelta = DeltaRow(value = "0.05", limit = "-0.10", zero = 0.6f, valueFraction = 0.65f, limitFraction = 0.5f)
+            maxDelta = null,
+            minDelta = DeltaRow(value = "0.05", limit = "-0.10", zero = 0.6f, valueFraction = 0.65f, limitFraction = 0.5f),
+            smbLine = "SMB off: no SMB rule on"
         ),
         basal = basal(newTemp = 2.0, noSmb = null)
     )
@@ -330,6 +331,12 @@ internal object ChipDetailsSamples {
         state = StateBoxState("Zero temp", "With the SMB, basal is held back.", StateTone.ACTIVE),
         smbGiven = "0.30 U",
         route = TbrRouteState(TbrRoute.ABOVE_TARGET, withSmb = true, lowQuestion = "Guard 6.1 < low 3.9?", eventualQuestion = "Eventual 9.6 < min BG 5.5?"),
+        delta = DeltaCheck(
+            maxDelta = null,
+            minDelta = DeltaRow(value = "0.05", limit = "-0.10", zero = 0.6f, valueFraction = 0.65f, limitFraction = 0.5f),
+            minUsed = false,
+            smbLine = "SMB on"
+        ),
         smbLowTemp = TbrSmbLowTemp(
             naive = "1.6", minIob = "3.2", target = "4.8", duration = "30 min",
             average = "2.4", naiveFraction = 0.08f, minIobFraction = 0.46f, averageFraction = 0.27f, targetFraction = 0.83f,

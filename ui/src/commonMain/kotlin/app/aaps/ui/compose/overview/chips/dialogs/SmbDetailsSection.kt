@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.dp
 import app.aaps.core.interfaces.InterfacesStrings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -140,8 +139,16 @@ data class SmbEventual(
     /** How the delta of dev is picked: `min( Δ last , Δ short avg )` or `min( Δ short avg , Δ long avg )`. Null when not stored. */
     val deltas: DeltaPick? = null,
     /** How BGI is made. Null when the run did not store the insulin activity (an older run). */
-    val bgiSum: BgiSum? = null
+    val bgiSum: BgiSum? = null,
+    /** naive + dev, e.g. "6.0". Empty when dev is not known. */
+    val naiveDev: String = "",
+    /** The sum as bars. Null when dev is not known: then the sum is one row. */
+    val bars: EventualBars? = null
 )
+
+/** [SmbEventual] as bars on one BG scale, 0..1: naive, naive + dev, the line ends (null when not in the sum) and eventual BG. */
+@Immutable
+data class EventualBars(val naive: Float, val naiveDev: Float, val cob: Float?, val uam: Float?, val eventual: Float)
 
 /** `− activity × ISF × 5 = BGI`: activity in U/min, ISF and BGI in the BG unit. [approx] when the shown numbers are rounded. */
 @Immutable
@@ -165,7 +172,9 @@ data class DeltaPick(
     /** The index of the term that is picked; the others are grey and crossed out. */
     val used: Int,
     val result: String,
-    val max: Boolean = false
+    val max: Boolean = false,
+    /** The deltas as bars on their own scale, with the picked one at [DeltaScale.result]. */
+    val scale: DeltaScale
 ) {
     /** min avg delta (two averages), else min delta. */
     val average: Boolean get() = !max && terms.firstOrNull()?.kind != DeltaKind.LAST
@@ -219,6 +228,10 @@ data class SmbChain(
     val cob: String = "",
     val ic: String = "",
     val mealInsulin: String = "",
+    /** IOB and the insulin for COB as two bars on one scale, 0 at [checkZero]. */
+    val checkZero: Float = 0f,
+    val iobFraction: Float = 0f,
+    val mealInsulinFraction: Float = 0f,
     /** True when rounding makes the shown numbers not give the next value exactly: "≈". */
     val approx: Boolean = false,
     /** One scale for all bars: 0 at [zero] (12 %), the largest of needed and max SMB at the end. */
@@ -449,14 +462,68 @@ internal fun GuardMixDialog(mix: SmbGuardMix, onDismiss: () -> Unit) {
             if (mix.uamOnly) EquationNote(stringResource(UiStrings.chip_details_guard_is_uam))
             if (mix.ztNote) EquationNote(stringResource(UiStrings.chip_details_zt_not_guard))
         }
-        mix.eventual?.let { e -> EventualSum(e, onDevClick = { devInfo = true }) }
+        mix.eventual?.let { e ->
+            HorizontalDivider()
+            EventualSum(e, onDevClick = { devInfo = true })
+        }
     }
     mix.eventual?.let { e -> if (devInfo) DevDialog(e, onDismiss = { devInfo = false }) }
 }
 
-/** `max( naive + dev , COB → , UAM → ) = eventual`; without a line end only `naive + dev = eventual`. */
+/**
+ * `max( naive + dev , COB → , UAM → ) = eventual` as bars on one BG scale with a line at eventual BG: naive + dev as
+ * one bar (naive in the text colour, dev in purple, striped back when dev is below 0), then the line ends in their
+ * colours. The values max() did not take are crossed out and keep their colour. A tap on naive + dev opens how dev is
+ * made. Without dev (an older run) the sum as one row.
+ */
 @Composable
 internal fun EventualSum(e: SmbEventual, onDevClick: () -> Unit) {
+    val bars = e.bars ?: return EventualSumRow(e, onDevClick)
+    val ink = MaterialTheme.colorScheme.onSurface
+    val delta = AapsTheme.generalColors.bgDelta
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+        SectionHeader(stringResource(UiStrings.chip_details_eventual_how), ink)
+        StackedBarRows(bars.eventual, e.from?.let { guardCurveColor(it) } ?: ink, limitLabel = e.eventual, labelWeight = EVENTUAL_LABEL_WEIGHT) {
+            val dev = if (bars.naiveDev >= bars.naive) TrackSegment(bars.naive, bars.naiveDev, delta)
+            else TrackSegment(bars.naiveDev, bars.naive, delta, style = SegmentStyle.NEGATIVE)
+            BarRow(
+                label = stringResource(UiStrings.chip_details_naive_plus_dev),
+                value = e.naiveDev,
+                segments = listOf(TrackSegment(0f, minOf(bars.naive, bars.naiveDev), ink), dev),
+                emphasis = ink,
+                struck = e.from != null,
+                keepColor = true,
+                onLabelClick = onDevClick,
+                onLabelClickLabel = stringResource(UiStrings.chip_details_dev_how),
+                labelWeight = EVENTUAL_LABEL_WEIGHT
+            )
+            listOf(PredictionCurve.COB to (e.cob to bars.cob), PredictionCurve.UAM to (e.uam to bars.uam)).forEach { (curve, end) ->
+                val (value, fraction) = end
+                if (value != null && fraction != null) {
+                    val color = guardCurveColor(curve)
+                    BarRow(
+                        label = stringResource(UiStrings.chip_details_marker_end_name, guardCurveName(curve)),
+                        value = value,
+                        segments = listOf(TrackSegment(0f, fraction, color)),
+                        emphasis = color,
+                        struck = e.from != curve,
+                        keepColor = true,
+                        labelWeight = EVENTUAL_LABEL_WEIGHT
+                    )
+                }
+            }
+        }
+        LegendRow {
+            LegendItem(stringResource(UiStrings.chip_details_naive), ink)
+            LegendItem(stringResource(UiStrings.chip_details_dev_short), delta)
+        }
+        EquationNote(stringResource(UiStrings.chip_details_eventual_note))
+    }
+}
+
+/** `max( naive + dev , COB → , UAM → ) = eventual` as one row; without a line end only `naive + dev = eventual`. */
+@Composable
+private fun EventualSumRow(e: SmbEventual, onDevClick: () -> Unit) {
     val ends = listOfNotNull(e.cob?.let { PredictionCurve.COB to it }, e.uam?.let { PredictionCurve.UAM to it })
     val none = stringResource(UiStrings.chip_details_none_value)
     val dev = stringResource(UiStrings.chip_details_dev_short)
@@ -486,47 +553,63 @@ internal fun EventualSum(e: SmbEventual, onDevClick: () -> Unit) {
     }
 }
 
-/** `dev = 6 × ( Δ min − BGI )`, with the values when they are known. Opened from dev. */
+/** How the delta of dev is picked (a time line and bars), then `dev = 6 × ( Δ min − BGI )`. Opened from dev. */
 @Composable
 internal fun DevDialog(e: SmbEventual, onDismiss: () -> Unit) {
-    val delta = AapsTheme.generalColors.bgDelta
-    val none = stringResource(UiStrings.chip_details_none_value)
-    var longInfo by remember { mutableStateOf(false) }
-    var bgiInfo by remember { mutableStateOf(false) }
     InfoDialog(stringResource(UiStrings.chip_details_dev_how), onDismiss) {
+        e.deltas?.let { DeltaPickBars(it) }
         EquationBox {
-            // First how the delta is picked, then dev from it
-            e.deltas?.let { DeltaPickRow(it) }
-            EquationRow(compact = true) {
-                EquationOp(Op.SIX_TIMES_OPEN)
-                val deltaName = when (e.deltaFrom) {
-                    1    -> UiStrings.chip_details_min_avg_delta_label
-                    2    -> UiStrings.chip_details_long_avg_delta_label
-                    else -> UiStrings.chip_details_min_delta_label
-                }
-                // The long average alone has no min() row: its time range opens from the term
-                if (e.deltaFrom == 2 && e.minDelta.isNotEmpty())
-                    EquationTerm(e.minDelta, stringResource(deltaName), delta, onClick = { longInfo = true }, onClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(deltaName)))
-                else EquationTerm(e.minDelta.ifEmpty { none }, stringResource(deltaName), delta)
-                EquationOp(Op.MINUS)
-                EquationTerm(
-                    e.bgi.ifEmpty { none },
-                    stringResource(UiStrings.chip_details_bgi),
-                    iobColor(),
-                    onClick = { bgiInfo = true },
-                    onClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(UiStrings.chip_details_bgi))
-                )
-                EquationOp(Op.CLOSE)
-                // Stored values: rounded only as the algorithm rounds dev; worked back: about
-                EquationOp(if (e.bgi.isNotEmpty() && !e.exact) Op.APPROX else Op.EQUALS)
-                EquationTerm(e.dev.ifEmpty { none }, stringResource(UiStrings.chip_details_dev_short), delta, result = true)
-            }
+            DevRows(e, withNaive = false)
             if (e.exact) when (e.deltaFrom) {
                 1 -> EquationNote(stringResource(UiStrings.chip_details_dev_from_avg_note))
                 2 -> EquationNote(stringResource(UiStrings.chip_details_dev_from_long_note))
             }
             EquationNote(stringResource(UiStrings.chip_details_dev_eventual_info))
         }
+    }
+}
+
+/**
+ * `6 × ( Δ min − BGI ) = dev`, with the values when they are known; a tap on BGI shows how it is made. With
+ * [withNaive] then `naive + dev = x`. Rows only: put them in an [EquationBox].
+ */
+@Composable
+internal fun DevRows(e: SmbEventual, withNaive: Boolean) {
+    val delta = AapsTheme.generalColors.bgDelta
+    val none = stringResource(UiStrings.chip_details_none_value)
+    val devName = stringResource(UiStrings.chip_details_dev_short)
+    var longInfo by remember { mutableStateOf(false) }
+    var bgiInfo by remember { mutableStateOf(false) }
+    EquationRow(compact = true) {
+        EquationOp(Op.SIX_TIMES_OPEN)
+        val deltaName = when (e.deltaFrom) {
+            1    -> UiStrings.chip_details_min_avg_delta_label
+            2    -> UiStrings.chip_details_long_avg_delta_label
+            else -> UiStrings.chip_details_min_delta_label
+        }
+        // The long average alone has no min() bars: its time range opens from the term
+        if (e.deltaFrom == 2 && e.minDelta.isNotEmpty())
+            EquationTerm(e.minDelta, stringResource(deltaName), delta, onClick = { longInfo = true }, onClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(deltaName)))
+        else EquationTerm(e.minDelta.ifEmpty { none }, stringResource(deltaName), delta)
+        EquationOp(Op.MINUS)
+        EquationTerm(
+            e.bgi.ifEmpty { none },
+            stringResource(UiStrings.chip_details_bgi),
+            iobColor(),
+            onClick = { bgiInfo = true },
+            onClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(UiStrings.chip_details_bgi))
+        )
+        EquationOp(Op.CLOSE)
+        // Stored values: rounded only as the algorithm rounds dev; worked back: about
+        EquationOp(if (e.bgi.isNotEmpty() && !e.exact) Op.APPROX else Op.EQUALS)
+        EquationTerm(e.dev.ifEmpty { none }, devName, delta, result = !withNaive)
+    }
+    if (withNaive && e.naiveDev.isNotEmpty()) EquationRow(compact = true) {
+        EquationTerm(e.naive, stringResource(UiStrings.chip_details_naive), MaterialTheme.colorScheme.onSurface)
+        EquationOp(Op.PLUS)
+        EquationTerm(e.dev, devName, delta)
+        EquationOp(Op.EQUALS)
+        EquationTerm(e.naiveDev, stringResource(UiStrings.chip_details_naive_plus_dev), result = true)
     }
     if (longInfo) DeltaInfoDialog(DeltaKind.LONG_AVG, onDismiss = { longInfo = false })
     if (bgiInfo) BgiDialog(e.bgiSum, onDismiss = { bgiInfo = false })
@@ -539,7 +622,7 @@ private fun BgiDialog(sum: BgiSum?, onDismiss: () -> Unit) {
         EquationBox {
             if (sum != null) EquationRow(compact = true) {
                 EquationOp(Op.MINUS)
-                EquationTerm(sum.activity, stringResource(UiStrings.chip_details_activity_label), iobColor())
+                EquationTerm(sum.activity, stringResource(UiStrings.chip_details_activity_label), AapsTheme.elementColors.activity)
                 EquationOp(Op.TIMES)
                 EquationTerm(sum.isf, stringResource(CoreUiStrings.isf_short), isfTextColor())
                 EquationOp(Op.TIMES)
@@ -769,7 +852,19 @@ private fun MaxSmbDialog(chain: SmbChain, onDismiss: () -> Unit) {
                     EquationTerm(chain.mealInsulin, mealInsulin, result = true)
                 }
                 HorizontalDivider()
-                // 2. Which minutes: IOB > insulin for COB gives the UAM minutes
+                // 2. Which minutes: IOB and the insulin for COB as bars, the one that decided in its colour
+                val cob = AapsTheme.generalColors.cobPrediction
+                StackedBarRows(null, cob, zeroFraction = chain.checkZero) {
+                    BarRow(
+                        stringResource(CoreUiStrings.iob), chain.iob, listOf(checkSegment(chain.checkZero, chain.iobFraction, iobColor())),
+                        emphasis = iobColor().takeIf { chain.uamMinutes }
+                    )
+                    BarRow(
+                        mealInsulin, chain.mealInsulin, listOf(checkSegment(chain.checkZero, chain.mealInsulinFraction, cob)),
+                        emphasis = cob.takeIf { !chain.uamMinutes }
+                    )
+                }
+                // IOB > insulin for COB (and IOB > 0) gives the UAM minutes
                 EquationRow(compact = true) {
                     EquationTerm(chain.iob, stringResource(CoreUiStrings.iob), iobColor())
                     EquationOp(if (chain.uamMinutes) Op.GREATER else Op.LESS_EQUAL)
@@ -777,6 +872,7 @@ private fun MaxSmbDialog(chain: SmbChain, onDismiss: () -> Unit) {
                     EquationOp(Op.ARROW)
                     EquationTerm(chain.minutes, stringResource(if (chain.uamMinutes) UiStrings.chip_details_uam_minutes_label else UiStrings.chip_details_smb_minutes_label), if (chain.uamMinutes) uam else null, result = true)
                 }
+                EquationNote(stringResource(UiStrings.chip_details_uam_minutes_rule))
             }
             if (chain.smbMinutes.isNotEmpty() && chain.uamMinutesSetting.isNotEmpty()) MinutesChoice(chain)
             // 3. The basal is the algorithm's input: known on the master only
@@ -798,6 +894,10 @@ private fun MaxSmbDialog(chain: SmbChain, onDismiss: () -> Unit) {
         }
     }
 }
+
+/** A bar from [zero] to [to], striped back when below 0 (IOB can be). */
+private fun checkSegment(zero: Float, to: Float, color: Color) =
+    if (to >= zero) TrackSegment(zero, to, color) else TrackSegment(to, zero, color, style = SegmentStyle.NEGATIVE)
 
 /** The exact max SMB and max SMB rounded to the nearest 0.1 U, in steps as the pump steps bar. */
 @Composable
@@ -833,7 +933,7 @@ private fun MinutesChoice(chain: SmbChain) {
             if (i > 0) VerticalDivider()
             val color = if (!used) quiet else if (label == UiStrings.chip_details_uam_minutes_short) uam else ink
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-                if (used) Icon(Icons.Filled.Check, contentDescription = null, tint = color, modifier = Modifier.size(MINUTES_ICON))
+                if (used) Icon(Icons.Filled.Check, contentDescription = null, tint = color, modifier = Modifier.size(SMALL_ICON))
                 Text(
                     stringResource(InterfacesStrings.confirmation_line, stringResource(label), stringResource(CoreUiStrings.format_mins, value.toInt())),
                     style = MaterialTheme.typography.labelLarge,
@@ -847,5 +947,5 @@ private fun MinutesChoice(chain: SmbChain) {
     }
 }
 
-/** The size of the check before the used minutes. */
-private val MINUTES_ICON = 16.dp
+/** Room for "naive + dev" and "UAM →". */
+private const val EVENTUAL_LABEL_WEIGHT = 1.4f
