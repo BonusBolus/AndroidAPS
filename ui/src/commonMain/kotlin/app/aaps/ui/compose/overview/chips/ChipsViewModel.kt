@@ -13,8 +13,10 @@ import app.aaps.core.interfaces.overview.graph.OverviewDataCache
 import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventShowDialog
+import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.DecimalFormatter
 import app.aaps.core.objects.extensions.round
+import app.aaps.core.objects.extensions.usableLastRun
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.extensions.displayText
 import dev.zacsweers.metro.Assisted
@@ -40,7 +42,8 @@ class ChipsViewModel(
     private val sensitivityOverview: SensitivityOverview,
     private val rh: TextResolver,
     private val decimalFormatter: DecimalFormatter,
-    private val rxBus: RxBus
+    private val rxBus: RxBus,
+    private val dateUtil: DateUtil
 ) : ViewModel() {
 
     @AssistedFactory
@@ -76,8 +79,9 @@ class ChipsViewModel(
             ?: rh.gs(CoreUiStrings.value_unavailable_short)
         var carbsReq = 0
 
-        val constraintsProcessed = loop.lastRun?.constraintsProcessed
-        val lastRun = loop.lastRun
+        // Only a loop result that is in use: a disabled loop keeps its old "carbs required" forever.
+        val lastRun = loop.usableLastRun(dateUtil.now())
+        val constraintsProcessed = lastRun?.constraintsProcessed
         if (config.APS && constraintsProcessed != null && lastRun != null) {
             if (constraintsProcessed.carbsReq > 0) {
                 val lastCarbsTime = persistenceLayer.getNewestCarbs()?.timestamp ?: 0L

@@ -1,5 +1,6 @@
 package app.aaps.implementation.overview
 
+import app.aaps.core.data.model.RM
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.aps.RT
 import app.aaps.core.interfaces.configuration.Config
@@ -20,6 +21,7 @@ import app.aaps.core.interfaces.utils.DecimalFormatter
 import app.aaps.core.keys.BooleanNonKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.objects.aps.IsfForCarbs
+import app.aaps.core.objects.extensions.usableLastRun
 import app.aaps.core.ui.CoreUiStrings
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
@@ -67,11 +69,15 @@ class SensitivityOverviewImpl(
         else constraintChecker.isAutosensModeEnabled().value()
 
         val profile = profileFunction.getProfile()
-        val request = loop.lastRun?.request
+        val now = dateUtil.now()
+        // Only a loop result that is in use, see usableLastRun: a disabled loop keeps its old result.
+        val request = loop.usableLastRun(now)?.request
+        // A client knows the master's running mode, and a disabled master uploads no new result.
+        val clientHasResult = config.AAPSCLIENT && loop.runningMode() != RM.Mode.DISABLED_LOOP
         val isfMgdl = profile?.getProfileIsfMgdl()
         val variableSens =
             if (config.APS) request?.variableSens ?: 0.0
-            else if (config.AAPSCLIENT) processedDeviceStatusData.getAPSResult()?.variableSens ?: 0.0
+            else if (clientHasResult) processedDeviceStatusData.getAPSResult()?.variableSens ?: 0.0
             else 0.0
         // The ratio the algorithm really used. On the master it is taken from the APS result itself,
         // so a temp target that changes sensitivity is included - `autosensResult` alone would miss
@@ -84,7 +90,7 @@ class SensitivityOverviewImpl(
         // Null when there is no loop result yet (for example just after a start): then nothing is known.
         val ratioFromAlgorithm = (
             if (config.APS) (request?.rawData() as? RT)?.sensitivityRatio ?: request?.autosensResult?.ratio
-            else if (config.AAPSCLIENT) processedDeviceStatusData.openAPSData.suggested?.sensitivityRatio
+            else if (clientHasResult) processedDeviceStatusData.openAPSData.suggested?.sensitivityRatio
             else null
             )?.takeIf { it > 0.0 }
         val ratioUsed = ratioFromAlgorithm ?: 1.0
@@ -107,7 +113,6 @@ class SensitivityOverviewImpl(
         var wizardIsf = ""
         var isfStep = IsfStep.SAME
         val lines = ArrayList<String>()
-        val now = dateUtil.now()
 
         if (variableSens != isfMgdl && variableSens != 0.0 && isfMgdl != null) {
             // Variable ISF branch — hide "AS: 100%" from overview when ratio is exactly 100%

@@ -677,7 +677,7 @@ class OverviewDataCacheImpl(
             val profile = profileFunction.getProfile()
             if (profile != null) {
                 // Check if APS/AAPSCLIENT has adjusted target
-                val adjustedTarget = profile.apsAdjustedTargetMgdl(loop, config, processedDeviceStatusData)
+                val adjustedTarget = profile.apsAdjustedTargetMgdl(loop, config, processedDeviceStatusData, dateUtil.now())
                 if (adjustedTarget != null) {
                     // APS adjusted target
                     val apsTarget = profileUtil.toTargetRangeString(adjustedTarget, adjustedTarget, GlucoseUnit.MGDL, units)

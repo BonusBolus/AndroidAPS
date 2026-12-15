@@ -28,3 +28,9 @@
   a build with a loop (not a client or pump control), not in simple mode, and only with OpenAPS SMB or AutoISF.
   Constraints still apply as before. Tests: MainViewModelTest, SmbInfoDialogTest.
 - BG circle: 4 dp lower and 6 dp more to the left, so the trend arrows do not touch the loop/SMB chips and the IOB chip.
+- Overview chips follow the loop mode. SMB chip: blue only in closed loop; LGS, open loop, paused and disabled loop
+  show it red with the reason (open loop sets only the temp basal, LGS limits IOB to 0). Algorithm values (adjusted
+  target arrow, algorithm autosens, variable/effective ISF, "carbs required") are hidden when the loop result is not
+  in use: loop disabled (the loop does not run, its last result stayed) or the last run older than 9 min. Paused modes
+  keep them (the algorithm still runs). Also fixes the target in the notification, widget and watch. Display only.
+  Tests: ProfileExtensionKtTest, SensitivityOverviewImplTest, SmbStatusTest.

@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import app.aaps.core.data.model.ActiveSceneState
 import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.Scene
 import app.aaps.core.data.model.SceneEndAction
 import app.aaps.core.interfaces.alerts.EatReminder
@@ -176,6 +177,7 @@ internal class MainViewModelTest {
         whenever(smbAllowed.value()).thenReturn(true)
         whenever(smbAllowed.getReasons()).thenReturn("")
         runBlocking { whenever(constraintChecker.isSMBModeEnabled()).thenReturn(smbAllowed) }
+        runBlocking { whenever(loop.runningMode()).thenReturn(RM.Mode.CLOSED_LOOP) }
         // Toolbar actions are valid unless a test says otherwise. The view model built here refreshes its
         // toolbar when the first runTest runs the deferred collectors, and an unstubbed isValid (false)
         // would then remove every action from the saved toolbar.

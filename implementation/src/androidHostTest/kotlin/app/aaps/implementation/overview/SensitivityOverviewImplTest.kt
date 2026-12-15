@@ -1,6 +1,7 @@
 package app.aaps.implementation.overview
 
 import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.model.RM
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.AutosensData
@@ -130,6 +131,21 @@ class SensitivityOverviewImplTest : TestBaseWithProfile() {
         assertThat(data.isfFrom).isEqualTo(decimalFormatter.to1Decimal(effectiveProfile.getProfileIsfMgdl()))
         assertThat(data.isfTo).isEqualTo(decimalFormatter.to1Decimal(effectiveProfile.getProfileIsfMgdl() / 0.8))
         assertThat(data.isfStep).isEqualTo(IsfStep.UP)
+    }
+
+    /** A disabled loop does not run: its last result is from before it was disabled and is not used. */
+    @Test
+    fun `a disabled loop shows only the autosens value and the profile ISF`() = runBlocking {
+        autosensRatio(0.8)
+        ratioUsedByLoop(0.8)
+        whenever(loop.runningMode()).thenReturn(RM.Mode.DISABLED_LOOP)
+
+        val data = sut.build()
+
+        assertThat(data.asText).isEqualTo("80")
+        assertThat(data.algorithmAutosens).isEmpty()
+        assertThat(data.lines).containsExactly("Autosens Value: 80%", profileIsfLine()).inOrder()
+        assertThat(data.isfStep).isEqualTo(IsfStep.SAME)
     }
 
     @Test
