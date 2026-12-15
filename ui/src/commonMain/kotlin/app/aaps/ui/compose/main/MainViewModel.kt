@@ -59,6 +59,7 @@ import app.aaps.core.interfaces.scenes.SceneStore
 import app.aaps.core.interfaces.sync.NsClient
 import app.aaps.core.interfaces.ui.UrlOpener
 import app.aaps.core.interfaces.utils.DateUtil
+import app.aaps.core.interfaces.utils.HardLimits
 import app.aaps.core.interfaces.utils.fabric.FabricPrivacy
 import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.IntKey
@@ -66,6 +67,7 @@ import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.AppPlatform
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.VisibilityContext
+import app.aaps.core.objects.extensions.usableLastRun
 import app.aaps.core.objects.wizard.QuickWizard
 import app.aaps.core.objects.wizard.QuickWizardEntry
 import app.aaps.core.objects.wizard.QuickWizardMode
@@ -737,17 +739,32 @@ class MainViewModel(
     private var smbStatus = SmbStatus(allowed = false, reasons = emptyList())
 
     private suspend fun refreshSmbStatus() {
+        // On a client this is the master's mode, synced like the running mode chip.
+        val modeReason = smbModeReason(loop.runningMode())
         smbStatus =
             // A client has no constraints or loop runs of its own; the synced preference is all it knows.
-            if (config.AAPSCLIENT) SmbStatus(preferences.get(BooleanKey.ApsUseSmb), emptyList())
+            if (config.AAPSCLIENT) SmbStatus(modeReason == null && preferences.get(BooleanKey.ApsUseSmb), listOfNotNull(modeReason))
             else {
                 val constraint = constraintChecker.isSMBModeEnabled()
-                val decision = smbDecisionOf((loop.lastRun?.request?.rawData() as? RT)?.consoleError)
-                smbStatusOf(constraint.value(), constraint.getReasons(), decision, ::highTempTargetReason)
+                val decision = smbDecisionOf((loop.usableLastRun(dateUtil.now())?.request?.rawData() as? RT)?.consoleError)
+                smbStatusOf(modeReason, constraint.value(), constraint.getReasons(), decision, ::highTempTargetReason)
             }
         _eventState.update { it.copy(smbEnabled = smbStatus.allowed) }
         // An open dialog follows the change, also one made in the settings or by the loop.
         _smbInfo.update { open -> open?.let { smbInfoOf(smbStatus) } }
+    }
+
+    /**
+     * Why the loop mode gives no SMB, null in closed loop. Open loop: an accepted suggestion sets only the
+     * temp basal (`acceptChangeRequest`). LGS: max IOB is forced to 0, the same text the loop writes. The
+     * paused modes and a disabled loop send nothing to the pump.
+     */
+    private fun smbModeReason(mode: RM.Mode): String? = when (mode) {
+        RM.Mode.CLOSED_LOOP     -> null
+        RM.Mode.CLOSED_LOOP_LGS -> rh.gs(CoreUiStrings.limiting_iob, HardLimits.MAX_IOB_LGS, rh.gs(CoreUiStrings.lowglucosesuspend))
+        RM.Mode.OPEN_LOOP       -> rh.gs(UiStrings.smb_not_given_open_loop)
+        RM.Mode.DISABLED_LOOP   -> rh.gs(CoreUiStrings.loop_disabled_by_user)
+        else                    -> rh.gs(InterfacesStrings.loopsuspended)
     }
 
     /** The algorithm's high temp target line, rounded and also in the user's glucose unit. */

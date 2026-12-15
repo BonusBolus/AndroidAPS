@@ -128,7 +128,7 @@ class WidgetStateLoader(
             tempTargetActive = true
         } else {
             profileFunction.getProfile()?.let { profile ->
-                val adjustedTarget = profile.apsAdjustedTargetMgdl(loop, config, processedDeviceStatusData)
+                val adjustedTarget = profile.apsAdjustedTargetMgdl(loop, config, processedDeviceStatusData, dateUtil.now())
                 if (adjustedTarget != null) {
                     tempTargetText = profileUtil.toTargetRangeString(adjustedTarget, adjustedTarget, GlucoseUnit.MGDL, units)
                     tempTargetColor = DarkGeneralColors.adjusted.toArgb()

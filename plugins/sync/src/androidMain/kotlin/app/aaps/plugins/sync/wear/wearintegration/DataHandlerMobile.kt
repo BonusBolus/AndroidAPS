@@ -493,7 +493,7 @@ class DataHandlerMobile(
 
         // Build autosens-adjusted target (only when no TT active)
         val autosensTarget = if (tempTarget == null && profile != null) {
-            val adjustedTarget = profile.apsAdjustedTargetMgdl(loop, config, processedDeviceStatusData)
+            val adjustedTarget = profile.apsAdjustedTargetMgdl(loop, config, processedDeviceStatusData, dateUtil.now())
             if (adjustedTarget != null) profileUtil.fromMgdlToStringWithUnits(adjustedTarget)
             else null
         } else null
@@ -1616,7 +1616,7 @@ class DataHandlerMobile(
             profileUtil.toTargetRangeString(tempTarget.lowTarget, tempTarget.highTarget, GlucoseUnit.MGDL, units)
         } ?: profileFunction.getProfile()?.let { profile ->
             // If the target is not the same as set in the profile then oref has overridden it
-            val adjustedTarget = profile.apsAdjustedTargetMgdl(loop, config, processedDeviceStatusData)
+            val adjustedTarget = profile.apsAdjustedTargetMgdl(loop, config, processedDeviceStatusData, dateUtil.now())
             if (adjustedTarget != null) {
                 tempTargetLevel = 1     // Green
                 profileUtil.toTargetRangeString(adjustedTarget, adjustedTarget, GlucoseUnit.MGDL, units)
