@@ -142,6 +142,13 @@ data class RtDetails(
     // client that does not know them still reads the device status.
     /** True when BG or minGuardBG below the low threshold set a zero temp (low glucose suspend). */
     var lowGuardZeroTemp: Boolean? = null,
+    /**
+     * True when BG was below the low threshold, but IOB was below −basal × 20 ÷ 60 and min delta above 0 and above
+     * the expected delta, so the run did not set the zero temp of low glucose suspend and went on.
+     */
+    var lowGuardSkipped: Boolean? = null,
+    /** True when skip neutral temps cancelled the temp because it was 55 min or more past the hour. */
+    var cancelBeforeHour: Boolean? = null,
     /** (target − minGuardBG) ÷ sens of that zero temp, or (target − naive eventual BG) ÷ sens of the low temp, in U. */
     var worstCaseInsulinReq: Double? = null,
     /** The minutes of the zero temp of those two paths. */

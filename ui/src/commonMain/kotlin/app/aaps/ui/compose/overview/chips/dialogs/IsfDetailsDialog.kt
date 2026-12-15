@@ -44,7 +44,22 @@ data class IsfDetailsUiState(
      * The average ISF for the calculator and carbs. Null when the newest loop result has no variable ISF:
      * then the profile ISF is used and only its top line is shown.
      */
-    val average: IsfAverage? = null
+    val average: IsfAverage? = null,
+    /** Without dynamic ISF: `profile ISF ÷ ratio = ISF`, the ISF the loop doses with. Null with dynamic ISF. */
+    val fixed: IsfFixed? = null
+)
+
+/** `profile ISF ÷ autosens ratio = ISF` of a run without dynamic ISF (determine_basal `sens`). */
+@Immutable
+data class IsfFixed(
+    /** The profile ISF in the BG unit, e.g. "2.5". */
+    val profileIsf: String,
+    /** The sensitivity ratio of the run, e.g. "1.10". */
+    val ratio: String,
+    /** The ISF the loop doses with, in the BG unit. */
+    val isf: String,
+    /** True when the shown numbers do not give [isf] exactly (rounding, or the profile changed since the run): "≈". */
+    val approx: Boolean = false
 )
 
 /** `K ÷ ( TDD × factor × BG term ) = ISF`, the TDD parts and the ISF curve. */
@@ -54,6 +69,9 @@ data class IsfDynamic(
     val tdd: String,
     /** TDD of the last 8 h, weighted ×3, in U; [BarValue.share] is its weight, e.g. "33%". */
     val tddLast8h: BarValue,
+    /** TDD of the last 4 h and of 8 h to 4 h ago, plain numbers: the parts of [tddLast8h]. */
+    val last4h: String,
+    val last8to4h: String,
     /** TDD of the last day in U, with its weight. */
     val tdd1d: BarValue,
     /** Average TDD of the last 7 days in U, with its weight. */
@@ -64,8 +82,10 @@ data class IsfDynamic(
     val k: String,
     /** The weighted TDD as a plain number, e.g. "30.9". */
     val tddValue: String,
-    /** Adjustment factor × profile percentage, plain number, e.g. "0.55". */
-    val factor: String,
+    /** The dynamic ISF adjustment factor as a multiplier, e.g. "0.80" for 80 %. */
+    val adjustment: String,
+    /** The profile percentage as a multiplier, e.g. "1.20" for a 120 % profile switch. */
+    val profileFactor: String,
     /** The BG term ln(BG ÷ divisor + 1), plain number, e.g. "1.05". */
     val bgTerm: String,
     /** The variable ISF the algorithm uses, in the BG unit, e.g. "5.6". */
@@ -75,7 +95,11 @@ data class IsfDynamic(
     /** The insulin divisor in the BG unit: 55/65/75 in mg/dL, divided by 18 in mmol/L, e.g. "3.6". */
     val divisor: String,
     /** True when rounding makes the shown numbers not give [isf] exactly: "≈". */
-    val approx: Boolean = false
+    val approx: Boolean = false,
+    /** True when the shown BG and divisor do not give [bgTerm] exactly (rounding in mmol/L): "≈". */
+    val bgTermApprox: Boolean = false,
+    /** The ISF the insulin needed was divided by (future_sens), in the BG unit. Null when the run did not get there. */
+    val dosingIsf: String? = null
 )
 
 /** ISF at each BG. Points and [current] are fractions of the plot. */
@@ -84,6 +108,8 @@ data class IsfCurve(
     val points: List<ChartPoint>,
     /** The current BG and its ISF on the curve. */
     val current: ChartPoint,
+    /** The dosing ISF on the curve, at the BG it was made from. Null without a dosing ISF. */
+    val dosing: ChartPoint? = null,
     /** BG labels, e.g. "4", "6.7", "10", "15". */
     val xTicks: List<ScaleTick>,
     /** ISF labels, e.g. "3", "5", "8". */
@@ -129,17 +155,36 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
     val dynamic = state.dynamic
     val average = state.average
     val colors = rememberSeriesColors()
+    val fixed = state.fixed
     var showBgTerm by remember { mutableStateOf(false) }
+    var show8h by remember { mutableStateOf(false) }
     ChipDetailsDialog(
         title = stringResource(UiStrings.chip_details_variable_isf),
         lines = state.lines,
         onDismiss = onDismiss,
-        content = if (dynamic == null && average == null) null else ({
+        content = if (dynamic == null && average == null && fixed == null) null else ({
+            if (fixed != null) {
+                EquationBox {
+                    EquationRow {
+                        EquationTerm(fixed.profileIsf, stringResource(UiStrings.chip_details_profile_isf_short))
+                        EquationOp(Op.DIVIDE)
+                        EquationTerm(fixed.ratio, stringResource(UiStrings.chip_details_autosens))
+                        EquationOp(if (fixed.approx) Op.APPROX else Op.EQUALS)
+                        EquationTerm(fixed.isf, stringResource(UiStrings.chip_details_isf_in_algorithm), isfText, result = true)
+                    }
+                }
+            }
             if (dynamic != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
                     SectionHeader(stringResource(UiStrings.chip_details_tdd), insulin, value = dynamic.tdd)
-                    BarRow(stringResource(UiStrings.chip_details_last_8h), dynamic.tddLast8h, insulin)
-                    BarRow(stringResource(UiStrings.chip_details_1d), dynamic.tdd1d, insulin)
+                    // A 24 h value: the last 8 h, weighted to the newest 4 h, times 3. A tap shows the sum.
+                    val label8h = stringResource(UiStrings.chip_details_last_8h_x3)
+                    BarRow(
+                        label8h, dynamic.tddLast8h, insulin,
+                        onLabelClick = { show8h = true },
+                        onLabelClickLabel = stringResource(UiStrings.chip_details_what_is, label8h)
+                    )
+                    BarRow(stringResource(UiStrings.chip_details_yesterday), dynamic.tdd1d, insulin)
                     BarRow(stringResource(UiStrings.chip_details_7d_avg), dynamic.tdd7dAvg, insulin)
                 }
                 EquationBox {
@@ -149,7 +194,9 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
                         EquationOp(Op.OPEN)
                         EquationTerm(dynamic.tddValue, stringResource(UiStrings.chip_details_tdd), insulin)
                         EquationOp(Op.TIMES)
-                        EquationTerm(dynamic.factor, stringResource(UiStrings.chip_details_factor))
+                        EquationTerm(dynamic.adjustment, stringResource(UiStrings.chip_details_factor))
+                        EquationOp(Op.TIMES)
+                        EquationTerm(dynamic.profileFactor, stringResource(UiStrings.chip_details_profile_percent))
                         EquationOp(Op.TIMES)
                         // The BG part: a tap shows how it is made
                         EquationTerm(
@@ -199,9 +246,16 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
                         xTicks = dynamic.curve.xTicks,
                         yTicks = dynamic.curve.yTicks,
                         description = stringResource(UiStrings.a11y_isf_curve, dynamic.bg, dynamic.isf),
-                        vLines = listOf(ChartVLine(dynamic.curve.current.x, isfColor)),
-                        marks = listOf(ChartMark(dynamic.curve.current, isfColor, text = dynamic.isf))
+                        vLines = listOfNotNull(ChartVLine(dynamic.curve.current.x, isfColor), dynamic.curve.dosing?.let { ChartVLine(it.x, insulin) }),
+                        marks = listOfNotNull(
+                            ChartMark(dynamic.curve.current, isfColor, text = dynamic.isf),
+                            dynamic.curve.dosing?.let { ChartMark(it, insulin, text = dynamic.dosingIsf.orEmpty(), below = true) }
+                        )
                     )
+                    if (dynamic.curve.dosing != null) LegendRow {
+                        LegendItem(stringResource(UiStrings.chip_details_variable_isf), isfColor, SwatchStyle.LINE, fontStyle = FontStyle.Italic)
+                        LegendItem(stringResource(UiStrings.chip_details_dosing_isf), insulin, SwatchStyle.LINE)
+                    }
                 }
             }
             if (average != null) {
@@ -230,7 +284,29 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
         })
     )
     if (showBgTerm && dynamic != null) BgTermDialog(dynamic, onDismiss = { showBgTerm = false })
+    if (show8h && dynamic != null) InfoDialog(stringResource(UiStrings.chip_details_last_8h_x3), onDismiss = { show8h = false }) {
+        EquationBox {
+            EquationRow(compact = true) {
+                EquationOp(Op.OPEN)
+                EquationOp(WEIGHT_4H)
+                EquationTerm(dynamic.last4h, stringResource(UiStrings.chip_details_last_4h), insulin)
+                EquationOp(Op.PLUS)
+                EquationOp(WEIGHT_8TO4H)
+                EquationTerm(dynamic.last8to4h, stringResource(UiStrings.chip_details_8_to_4h), insulin)
+                EquationOp(Op.CLOSE)
+                EquationOp(TIMES_3)
+                EquationOp(Op.EQUALS)
+                EquationTerm(dynamic.tddLast8h.text, stringResource(UiStrings.chip_details_last_8h_x3), insulin, result = true)
+            }
+        }
+        EquationNote(stringResource(UiStrings.chip_details_last_8h_note))
+    }
 }
+
+/** The weights of `calculateRawDynIsf`: the newest 4 h count more. Numbers, not text. */
+private const val WEIGHT_4H = "1.4 ×"
+private const val WEIGHT_8TO4H = "0.6 ×"
+private const val TIMES_3 = "× 3"
 
 /** How the BG part of the variable ISF is made: `ln( BG ÷ divisor + 1 )`. */
 @Composable
@@ -250,7 +326,7 @@ private fun BgTermDialog(dynamic: IsfDynamic, onDismiss: () -> Unit) {
                         EquationOp(Op.DIVIDE)
                         EquationTerm(dynamic.divisor, stringResource(UiStrings.chip_details_divisor))
                         EquationOp(Op.PLUS_ONE_CLOSE)
-                        EquationOp(Op.EQUALS)
+                        EquationOp(if (dynamic.bgTermApprox) Op.APPROX else Op.EQUALS)
                         EquationTerm(dynamic.bgTerm, stringResource(CoreUiStrings.bg_label), bgColor, result = true)
                     }
                 }

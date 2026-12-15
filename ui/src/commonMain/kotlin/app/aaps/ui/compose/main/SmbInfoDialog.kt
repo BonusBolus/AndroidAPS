@@ -30,6 +30,7 @@ import app.aaps.ui.compose.overview.chips.dialogs.SmbDetailsUiState
 import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.overview.chips.dialogs.DecisionLine
 import app.aaps.ui.compose.overview.chips.dialogs.DecisionTone
+import app.aaps.ui.compose.overview.chips.dialogs.SmbDecisionAt
 
 /**
  * What limits SMB, with the "Enable SMB" switch of the settings below it when it can be changed here.
@@ -80,8 +81,10 @@ fun SmbInfoDialog(
                     }
                 }
                 // SMB off in the settings: the decision is made here, before any step
-                if (!info.useSmb) DecisionLine(stringResource(UiStrings.chip_details_smb_off_setting), DecisionTone.STOP)
+                if (!info.useSmb) DecisionLine(stringResource(UiStrings.chip_details_smb_off_setting), "", DecisionTone.STOP)
                 details?.let {
+                    // SMB not allowed in this loop mode or by the limits: decided before the run, above its timer
+                    if (info.useSmb && it.decisionAt == SmbDecisionAt.BEFORE_RUN) DecisionLine(it.decision, it.state?.reason.orEmpty(), it.decisionTone)
                     // The time of this loop run and the next one, then its details
                     it.timer?.let { timer -> LoopTimer(timer) }
                     it.lines.forEach { line -> DialogLineText(line) }

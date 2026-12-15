@@ -30,9 +30,6 @@ import com.patrykandpatrick.vico.compose.common.Fill
 /** The IOB line of the chart: thicker than the areas below it. */
 private val IOB_LINE_WIDTH = 2.5.dp
 
-/** Alpha of the filled areas of the IOB curve. */
-private const val AREA_ALPHA = 0.55f
-
 /** A line with its area to 0 and no visible stroke, for the parts of the IOB curve. */
 private fun areaLine(color: Color): LineCartesianLayer.Line =
     LineCartesianLayer.Line(
@@ -151,7 +148,8 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
             val totalArea = remember(basalColor) { areaLine(basalColor) }
             val stripe = with(LocalDensity.current) { STRIPE_WIDTH.toPx() }
             val negativeArea = remember(basalColor, stripe) { negativeAreaLine(basalColor, stripe) }
-            val bolusArea = remember(bolusColor) { areaLine(bolusColor.copy(alpha = AREA_ALPHA)) }
+            // Opaque, so the total area under it does not change its colour
+            val bolusArea = remember(bolusColor) { areaLine(bolusColor) }
             val totalLine = remember(totalColor) {
                 LineCartesianLayer.Line(fill = LineCartesianLayer.LineFill.single(Fill(totalColor)), stroke = LineCartesianLayer.LineStroke.Continuous(thickness = IOB_LINE_WIDTH))
             }
@@ -169,10 +167,11 @@ fun IobDetailsDialog(state: IobDetailsUiState, onDismiss: () -> Unit) {
                 marks = listOfNotNull(curve.points.firstOrNull()?.let { ChartMark(ChartPoint(it.x, it.totalY), totalColor) })
             )
             LegendRow {
-                LegendItem(bolusLabel, bolusColor.copy(alpha = AREA_ALPHA))
+                LegendItem(bolusLabel, bolusColor)
                 LegendItem(basalLabel, basalColor, if (negative) SwatchStyle.NEGATIVE else SwatchStyle.BOX)
                 LegendItem(stringResource(CoreUiStrings.iob), totalColor, SwatchStyle.LINE)
             }
+            EquationNote(stringResource(UiStrings.chip_details_iob_curve_note))
         } }
         EquationBox {
             EquationRow {

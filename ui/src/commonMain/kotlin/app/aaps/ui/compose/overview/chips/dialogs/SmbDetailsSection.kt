@@ -48,7 +48,7 @@ data class SmbDetailsUiState(
     val timer: LoopTimerState? = null,
     /** The SMB interval of this run. */
     val wait: SmbWait = SmbWait(""),
-    /** Given, blocked, off or not reached, and why. Shown right after the decision line. */
+    /** Given, blocked, off or not reached, and why: the box in the decision line. */
     val state: StateBoxState? = null,
     /** The predictions of this run, the same chart as in the temp basal dialog. */
     val prediction: PredictionChart? = null,
@@ -68,7 +68,7 @@ data class SmbDetailsUiState(
     val iobRoom: SmbIobRoom? = null,
     /** After which part the run decided: the decision line goes there and the parts after it are faded. */
     val decisionAt: SmbDecisionAt = SmbDecisionAt.END,
-    /** The short text on the decision line, e.g. "SMB blocked". */
+    /** The title of the box in the decision line, e.g. "SMB blocked". */
     val decision: String = "",
     val decisionTone: DecisionTone = DecisionTone.NEUTRAL,
     /** The SMBs of the last hour, also when there were none. */
@@ -82,11 +82,17 @@ data class SmbDetailsUiState(
 /** The parts of the SMB dialog in the order of the code; the run decided after one of them. */
 enum class SmbDecisionAt {
 
-    /** Before any data: no run with data, or SMB off by the settings or conditions. */
+    /** Before the loop timer: SMB is not allowed in this loop mode or by the limits (`microBolusAllowed`). The dialog draws the line. */
+    BEFORE_RUN,
+
+    /** Before the predictions: no run with data, or SMB off by the conditions of the run (temp target, COB). */
     TOP,
 
-    /** After the BG checks: the guard or max delta blocked SMB, or low BG ended the run before the SMB part. */
-    CHECKS,
+    /** After the guard: the guard blocked SMB, or low BG ended the run before the SMB part. */
+    GUARD,
+
+    /** After the delta rows: max delta blocked SMB, or eventual BG below min BG ended the run before the SMB part. */
+    DELTA,
 
     /** After max IOB: IOB above max IOB ended the run before the SMB part. */
     IOB,
@@ -306,19 +312,21 @@ data class SmbTimeline(val points: List<ChartPoint>, val xTicks: List<ScaleTick>
 
 /**
  * The SMB details under the top part of the SMB dialog: the predictions, then the data in the order of the code
- * (BG checks, needed and max IOB, from needed to the SMB, the SMB interval). The decision line goes after the
- * part where the run decided, with the state box under it; the parts after it are faded. The data shows each
- * check, there is no written list of checks. [settingOff]: "Use SMB" is off; the dialog draws that line above
- * this section and all parts are faded.
+ * (guard, delta, needed and max IOB, from needed to the SMB, the SMB interval). The decision line, with its box,
+ * goes right after the part where the run decided; the parts after it are faded. The data shows each check, there
+ * is no written list of checks. [settingOff]: "Use SMB" is off; the dialog draws that line above the loop timer
+ * and all parts are faded, as for [SmbDecisionAt.BEFORE_RUN].
  */
 @Composable
 fun SmbDetailsSection(state: SmbDetailsUiState, settingOff: Boolean = false) {
     val smbText = smbTextColor()
     var info by remember { mutableStateOf<PredictionInfo?>(null) }
-    val at = if (settingOff) SmbDecisionAt.TOP else state.decisionAt
-    // The parts after TOP, in the order of the code
+    val at = if (settingOff) SmbDecisionAt.BEFORE_RUN else state.decisionAt
+    // The parts in the order of the code: the decision line goes after the part where the run decided
     val parts: List<@Composable () -> Unit> = listOf(
-        { BgChecks(state.guardBar, state.delta, state.mix, state.lowSource) },
+        { state.prediction?.let { PredictionSection(it, onInfo = { kind -> info = kind }) } },
+        { state.guardBar?.let { GuardChecks(it, state.mix, state.lowSource) } },
+        { state.delta?.let { DeltaChecks(it, divider = state.guardBar != null) } },
         {
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraLarge)) {
                 state.needed?.let { NeededCard(it) }
@@ -328,13 +336,13 @@ fun SmbDetailsSection(state: SmbDetailsUiState, settingOff: Boolean = false) {
         { state.chain?.let { SmbFunnel(it) } },
         { SmbWaitBar(state.wait) }
     )
-    val split = at.ordinal
+    // BEFORE_RUN and TOP: before the predictions (the dialog draws the BEFORE_RUN line above the loop timer); from
+    // GUARD on the ordinal is the number of parts before the line
+    val split = if (at <= SmbDecisionAt.TOP) 0 else at.ordinal
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraLarge)) {
-        state.prediction?.let { PredictionSection(it, onInfo = { kind -> info = kind }) }
         parts.take(split).forEach { it() }
-        if (!settingOff && state.decision.isNotEmpty()) DecisionLine(state.decision, state.decisionTone)
-        // The consequence after the data; a given SMB in the SMB blue
-        state.state?.let { StateBox(it, color = if (it.tone == StateTone.GOOD) smbText else null) }
+        if (at != SmbDecisionAt.BEFORE_RUN && state.decision.isNotEmpty())
+            DecisionLine(state.decision, state.state?.reason.orEmpty(), state.decisionTone)
         if (split < parts.size) AfterDecision(faded = true) { parts.drop(split).forEach { it() } }
         state.timeline?.let { timeline ->
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
@@ -436,12 +444,13 @@ private fun LineLabel(text: String, fraction: Float, color: Color) {
 
 /**
  * `carbs left × COB ↓ + rest × UAM ↓ ≈ guard`, or the one line that is the guard, then how eventual BG is made:
- * `max( naive + dev , COB → , UAM → ) = eventual`, in the colours of the lines. Opened from the guard.
+ * `max( naive + dev , COB → , UAM → ) = eventual`, in the colours of the lines. Opened from the guard. With
+ * [showEventual] false only the guard part, for a sum that uses the guard but not eventual BG.
  */
 @Composable
-internal fun GuardMixDialog(mix: SmbGuardMix, onDismiss: () -> Unit) {
+internal fun GuardMixDialog(mix: SmbGuardMix, onDismiss: () -> Unit, showEventual: Boolean = true) {
     var devInfo by remember { mutableStateOf(false) }
-    InfoDialog(stringResource(UiStrings.chip_details_guard_how), onDismiss) {
+    InfoDialog(stringResource(if (showEventual) UiStrings.chip_details_guard_how else UiStrings.chip_details_guard_calc), onDismiss) {
         EquationBox {
             EquationRow(compact = true) {
                 val shares = listOf(mix.carbsShare to UiStrings.chip_details_carbs_left_label, mix.restShare to UiStrings.chip_details_rest_label)
@@ -462,7 +471,7 @@ internal fun GuardMixDialog(mix: SmbGuardMix, onDismiss: () -> Unit) {
             if (mix.uamOnly) EquationNote(stringResource(UiStrings.chip_details_guard_is_uam))
             if (mix.ztNote) EquationNote(stringResource(UiStrings.chip_details_zt_not_guard))
         }
-        mix.eventual?.let { e ->
+        mix.eventual?.takeIf { showEventual }?.let { e ->
             HorizontalDivider()
             EventualSum(e, onDevClick = { devInfo = true })
         }
@@ -474,15 +483,15 @@ internal fun GuardMixDialog(mix: SmbGuardMix, onDismiss: () -> Unit) {
  * `max( naive + dev , COB → , UAM → ) = eventual` as bars on one BG scale with a line at eventual BG: naive + dev as
  * one bar (naive in the text colour, dev in purple, striped back when dev is below 0), then the line ends in their
  * colours. The values max() did not take are crossed out and keep their colour. A tap on naive + dev opens how dev is
- * made. Without dev (an older run) the sum as one row.
+ * made. Without dev (an older run) the sum as one row. [header] false in a popup that has the same title.
  */
 @Composable
-internal fun EventualSum(e: SmbEventual, onDevClick: () -> Unit) {
+internal fun EventualSum(e: SmbEventual, onDevClick: () -> Unit, header: Boolean = true) {
     val bars = e.bars ?: return EventualSumRow(e, onDevClick)
     val ink = MaterialTheme.colorScheme.onSurface
     val delta = AapsTheme.generalColors.bgDelta
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-        SectionHeader(stringResource(UiStrings.chip_details_eventual_how), ink)
+        if (header) SectionHeader(stringResource(UiStrings.chip_details_eventual_how), ink)
         StackedBarRows(bars.eventual, e.from?.let { guardCurveColor(it) } ?: ink, limitLabel = e.eventual, labelWeight = EVENTUAL_LABEL_WEIGHT) {
             val dev = if (bars.naiveDev >= bars.naive) TrackSegment(bars.naive, bars.naiveDev, delta)
             else TrackSegment(bars.naiveDev, bars.naive, delta, style = SegmentStyle.NEGATIVE)
@@ -551,6 +560,16 @@ private fun EventualSumRow(e: SmbEventual, onDevClick: () -> Unit) {
         }
         EquationNote(stringResource(UiStrings.chip_details_eventual_note))
     }
+}
+
+/** How eventual BG is made, opened from eventual BG in the low path sum. Naive + dev opens how dev is made. */
+@Composable
+internal fun EventualDialog(e: SmbEventual, onDismiss: () -> Unit) {
+    var devInfo by remember { mutableStateOf(false) }
+    InfoDialog(stringResource(UiStrings.chip_details_eventual_how), onDismiss) {
+        EventualSum(e, onDevClick = { devInfo = true }, header = false)
+    }
+    if (devInfo) DevDialog(e, onDismiss = { devInfo = false })
 }
 
 /** How the delta of dev is picked (a time line and bars), then `dev = 6 × ( Δ min − BGI )`. Opened from dev. */

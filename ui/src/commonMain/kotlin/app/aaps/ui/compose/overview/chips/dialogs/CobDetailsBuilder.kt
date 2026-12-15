@@ -7,6 +7,7 @@ import app.aaps.core.interfaces.aps.AutosensData
 import app.aaps.core.interfaces.concurrent.withLock
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.IobCobCalculator
+import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.overview.graph.DeviationType
 import app.aaps.core.objects.aps.IsfForCarbs
 import app.aaps.core.interfaces.profile.ProfileFunction
@@ -30,6 +31,7 @@ class CobDetailsBuilder(
     private val iobCobCalculator: IobCobCalculator,
     private val profileFunction: ProfileFunction,
     private val persistenceLayer: PersistenceLayer,
+    private val activePlugin: ActivePlugin,
     private val source: ChipDetailsSource
 ) {
 
@@ -41,7 +43,8 @@ class CobDetailsBuilder(
         }
         val cobText = iobCobCalculator.getCobInfo("CobDetails").displayText(source.rh, source.decimalFormatter)
             ?: source.rh.gs(CoreUiStrings.value_unavailable_short)
-        val ic = table.lastOrNull()?.let { profileFunction.getProfile()?.getIc(it.time) }
+        // The IC the newest 5 min used: the profile of that time, not of now
+        val ic = table.lastOrNull()?.let { profileFunction.getProfile(it.time)?.getIc(it.time) }
         val now = source.dateUtil.now()
         // The ISF of the COB calculation is the average ISF, or the profile ISF when there is none
         val isfIsAverage = IsfForCarbs.load(persistenceLayer, now, now).averageMgdl(now) != null
@@ -51,7 +54,7 @@ class CobDetailsBuilder(
         val firstActive = table.lastOrNull()?.activeCarbsList?.minOfOrNull { it.time } ?: now
         val entries = persistenceLayer.getCarbsFromTimeNotExpanded(firstActive - T.hours(MAX_EXTENDED_HOURS).msecs(), true)
         val future = persistenceLayer.getCarbsFromTimeExpanded(now + 1, true)
-        return build(table, cobText, ic, now, isfIsAverage, entries, future)
+        return build(table, cobText, ic, now, isfIsAverage, entries, future, source.loopRun()?.rt?.COB, activePlugin.activeSensitivity.isMinCarbsAbsorptionDynamic)
     }
 
     /**
@@ -66,7 +69,9 @@ class CobDetailsBuilder(
         now: Long,
         isfIsAverage: Boolean = true,
         entries: List<CA> = emptyList(),
-        future: List<CA> = emptyList()
+        future: List<CA> = emptyList(),
+        loopCob: Double? = null,
+        mciDynamic: Boolean = false
     ): CobDetailsUiState {
         val rh = source.rh
         val df = source.decimalFormatter
@@ -78,6 +83,8 @@ class CobDetailsBuilder(
         val lines = buildList {
             add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(InterfacesStrings.carbs), rh.gs(InterfacesStrings.format_carbs, meals.sumOf { it.carbs }.roundToInt()))))
             add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.cob), cobText), LineEmphasis.VALUE))
+            // What the last loop run got (meal_data.mealCOB); on a client this is the master's value
+            loopCob?.let { add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_cob_in_loop), rh.gs(InterfacesStrings.format_carbs, it.toInt())))) }
             if (last == null) add(source.noDataLine())
             else {
                 if (stale) add(DialogLine(rh.gs(UiStrings.chip_details_absorption_at, source.dateUtil.timeString(last.time), df.to0Decimal(rateNow))))
@@ -90,7 +97,7 @@ class CobDetailsBuilder(
         // a carb entry until its last fraction of a gram is gone
         val (open, done) = meals.partition { it.remaining >= ABSORBED_GRAMS || it.future > 0.0 }
         // The fully absorbed meals of the last hours, for the toggle "show absorbed meals"
-        val absorbedMeals = done + absorbedMeals(meals, entries, now)
+        val absorbedMeals = done + absorbedMeals(meals, entries, now).map { it.copy(dropped = dropped(table, it)) }
         val withAbsorbed = if (absorbedMeals.isEmpty()) null else view(table, (open + absorbedMeals).sortedBy { it.time }, now, stale)
         val active = if (open.isEmpty()) null else view(table, open, now, stale)
         if (active == null && withAbsorbed == null) return empty(lines, cobText)
@@ -122,7 +129,8 @@ class CobDetailsBuilder(
             approx = df.to1Decimal(shownPer5) != per5min || df.to0Decimal(round(last.this5MinAbsorption, 1) * 12) != rate,
             isfIsAverage = isfIsAverage,
             // Carbs just entered: the newest 5 min absorbed nothing, the sum would show what was not absorbed
-            notYet = last.this5MinAbsorption <= 0.0
+            notYet = last.this5MinAbsorption <= 0.0,
+            mciDynamic = mciDynamic
         )
     }
 
@@ -141,7 +149,9 @@ class CobDetailsBuilder(
         val end = points.last().time.toDouble()
         // Right scale: deviation and BGI per 5 min, in the BG unit
         // BGI as the overview draws it next to the deviations: −bgi, so a falling BG from insulin is above 0 (bgiCompose)
-        val devValues = points.map { source.bgValue(it.deviation) } + points.map { source.bgValue(-it.bgi) } + 0.0
+        // The MCI is on this scale too: the calculation takes max( deviation , MCI ), so a column below the MCI line used the MCI
+        val devValues = points.map { source.bgValue(it.deviation) } + points.map { source.bgValue(-it.bgi) } +
+            points.filter { minPer5(it) != null }.map { source.bgValue(it.usedMinCarbsImpact) } + 0.0
         val (devRange, devTicks) = niceRange(devValues.min(), devValues.max(), 3)
         fun devY(mgdl: Double) = fraction(source.bgValue(mgdl), devRange.start, devRange.endInclusive)
         val zeroY = devY(0.0)
@@ -149,7 +159,7 @@ class CobDetailsBuilder(
         val rates = points.map { it.this5MinAbsorption * 12 }
         // The lowest absorption the calculation used at each 5 min, in g/h (null where nothing was absorbing)
         val minRates = points.map { minPer5(it)?.times(12) }
-        val (absRange, absTicks) = niceRange(0.0, maxOf(rates.max(), minRates.filterNotNull().maxOrNull() ?: 0.0).coerceAtLeast(1.0), 3)
+        val (absRange, absTicks) = niceRange(0.0, rates.max().coerceAtLeast(1.0), 3)
         val (cobRange, cobTicks) = niceRange(0.0, points.maxOf { it.cob }.coerceAtLeast(1.0), 2)
         fun absY(rate: Double) = zeroY + (1f - zeroY) * fraction(rate, 0.0, absRange.endInclusive)
         val largest = meals.maxOf { it.carbs + it.future }.takeIf { it > 0.0 } ?: 1.0
@@ -163,7 +173,7 @@ class CobDetailsBuilder(
                     minUsed = it.failOverToMinAbsorptionRate,
                     absorptionY = absY(it.this5MinAbsorption * 12),
                     bgiY = devY(-it.bgi),
-                    minAbsorptionY = minPer5(it)?.let { m -> absY(m * 12) }
+                    minDeviationY = minPer5(it)?.let { _ -> devY(it.usedMinCarbsImpact) }
                 )
             },
             zeroY = zeroY,
@@ -182,11 +192,13 @@ class CobDetailsBuilder(
         return CobView(
             meals = meals.map {
                 CobMeal(
-                    absorbed = ((it.carbs - it.remaining) / largest).toFloat().coerceIn(0f, 1f),
+                    absorbed = ((it.carbs - it.remaining - it.dropped) / largest).toFloat().coerceIn(0f, 1f),
+                    dropped = (it.dropped / largest).toFloat().coerceIn(0f, 1f),
                     remaining = (it.remaining / largest).toFloat().coerceIn(0f, 1f),
                     future = (it.future / largest).toFloat().coerceIn(0f, 1f),
-                    text = if (it.future > 0.0) rh.gs(UiStrings.chip_details_meal_cob_future, it.remaining.roundToInt(), it.carbs.roundToInt(), it.future.roundToInt())
-                    else rh.gs(UiStrings.chip_details_meal_cob, it.remaining.roundToInt(), it.carbs.roundToInt())
+                    // COB cut to whole grams as on the COB chip (displayText), so the numbers match
+                    text = if (it.future > 0.0) rh.gs(UiStrings.chip_details_meal_cob_future, it.remaining.toInt(), it.carbs.roundToInt(), it.future.roundToInt())
+                    else rh.gs(UiStrings.chip_details_meal_cob, it.remaining.toInt(), it.carbs.roundToInt())
                 )
             },
             chart = chart,
@@ -256,7 +268,7 @@ class CobDetailsBuilder(
             .filter { it.amount > 0.0 && it.timestamp in from..now }
             // A joined wizard meal starts at its normal entry, before its eCarbs entry: compare the whole time it covers
             .filter { e -> active.none { m -> m.time < e.timestamp + max(e.duration, 1L) && m.until >= e.timestamp } }
-            .map { Meal(it.timestamp, it.amount, 0.0, 0.0) }
+            .map { Meal(it.timestamp, it.amount, 0.0, 0.0, until = it.timestamp + max(it.duration, 1L) - 1) }
     }
 
     /**
@@ -268,8 +280,21 @@ class CobDetailsBuilder(
         return if (used > 0.0 && d.usedMinCarbsImpact > 0.0 && d.this5MinAbsorption > 0.0) d.this5MinAbsorption * d.usedMinCarbsImpact / used else null
     }
 
-    /** One carb entry with its parts that started ([carbs], [remaining]) and its parts still to come ([future]). It covers [time]..[until]. */
-    internal data class Meal(val time: Long, val carbs: Double, val remaining: Double, val future: Double, val until: Long = time)
+    /**
+     * The carbs of [meal] that the COB calculation dropped at the absorption cut-off (`AutosensData.removeOldCarbs`):
+     * what was left the last time its parts were in the active list. 0 when it was absorbed before that.
+     */
+    internal fun dropped(table: List<AutosensData>, meal: Meal): Double {
+        fun parts(d: AutosensData) = d.activeCarbsList.filter { it.time in meal.time..meal.until }
+        val lastSeen = table.lastOrNull { parts(it).isNotEmpty() } ?: return 0.0
+        return parts(lastSeen).sumOf { it.remaining }.takeIf { it >= ABSORBED_GRAMS } ?: 0.0
+    }
+
+    /**
+     * One carb entry with its parts that started ([carbs], [remaining]) and its parts still to come ([future]). It covers [time]..[until].
+     * [dropped] is what the cut-off removed before it was absorbed.
+     */
+    internal data class Meal(val time: Long, val carbs: Double, val remaining: Double, val future: Double, val until: Long = time, val dropped: Double = 0.0)
 
     /**
      * The meals, oldest first. An extended entry is split into parts every 15 min (`AppRepository.expandCarbs`);

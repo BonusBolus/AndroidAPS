@@ -150,6 +150,7 @@ internal object Op {
     const val MIN_OPEN = "min("
     const val AVG_OPEN = "avg("
     const val MAX_OPEN = "max("
+    const val ROUND_OPEN = "round("
     const val ONE_PLUS = "1 +"
     const val TIMES_2 = "× 2"
     const val TIMES_2_OPEN = "2 × ("
@@ -298,19 +299,21 @@ internal fun basalTextColor(): Color = AapsTheme.elementColors.tempBasal
 @Composable
 internal fun notUsedColor(): Color = AapsTheme.generalColors.insulinNotUsed
 
-/** The tone of a [DecisionLine]. */
-enum class DecisionTone { STOP, GO, NEUTRAL }
+/** The tone of a [DecisionLine]: red stop, green SMB given, blue any temp basal rate, grey nothing changes. */
+enum class DecisionTone { STOP, GO, BASAL, NEUTRAL }
 
 /**
- * The line where the loop made its final decision: a line from one edge of the dialog to the other with a short
- * [text] in the middle. Red for a stop (no SMB, a zero temp), green for a dose given or a temp set, grey when
- * nothing changes. Everything below it is drawn fainter: see [AfterDecision].
+ * The line where the loop made its final decision: a line from one edge of the dialog to the other, with a box in
+ * its middle: the [title] of the decision and, under it, [reason]. Red for a stop (no SMB, a zero temp), green for an
+ * SMB given, blue for a temp basal rate, grey when nothing changes. Everything below it is drawn fainter: see
+ * [AfterDecision].
  */
 @Composable
-internal fun DecisionLine(text: String, tone: DecisionTone) {
+internal fun DecisionLine(title: String, reason: String, tone: DecisionTone) {
     val color = when (tone) {
         DecisionTone.STOP    -> MaterialTheme.colorScheme.error
         DecisionTone.GO      -> AapsTheme.generalColors.graphBgInRange
+        DecisionTone.BASAL   -> AapsTheme.elementColors.tempBasal
         DecisionTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Row(
@@ -328,12 +331,41 @@ internal fun DecisionLine(text: String, tone: DecisionTone) {
         horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)
     ) {
         HorizontalDivider(modifier = Modifier.weight(1f), thickness = DECISION_LINE_THICKNESS, color = color)
-        Text(text = text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = color, textAlign = TextAlign.Center, maxLines = 1)
+        // The box: as wide as its text, at most a part of the line, so the line shows on both sides
+        Column(
+            modifier = Modifier
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = (constraints.maxWidth * DECISION_BOX_SHARE).toInt()))
+                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                }
+                .clip(MaterialTheme.shapes.small)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .background(color.copy(alpha = GUARD_BOX_ALPHA))
+                .border(DECISION_BOX_BORDER, color, MaterialTheme.shapes.small)
+                .padding(horizontal = AapsSpacing.medium, vertical = AapsSpacing.small),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+                when (tone) {
+                    DecisionTone.STOP -> Icon(Icons.Default.Close, contentDescription = null, tint = color, modifier = Modifier.size(DECISION_ICON_SIZE))
+                    DecisionTone.GO   -> Icon(Icons.Default.Check, contentDescription = null, tint = color, modifier = Modifier.size(DECISION_ICON_SIZE))
+                    else              -> Unit
+                }
+                Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = color, textAlign = TextAlign.Center)
+            }
+            if (reason.isNotEmpty())
+                Text(text = reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        }
         HorizontalDivider(modifier = Modifier.weight(1f), thickness = DECISION_LINE_THICKNESS, color = color)
     }
 }
 
 private val DECISION_LINE_THICKNESS = 3.dp
+private val DECISION_BOX_BORDER = 1.5.dp
+private val DECISION_ICON_SIZE = 18.dp
+
+/** The box takes at most this share of the line, so a part of the line shows on both sides. */
+private const val DECISION_BOX_SHARE = 0.75f
 
 /** The side padding of a Material 3 AlertDialog: the decision line runs over it to the edges. */
 private val DIALOG_SIDE_PADDING = 24.dp

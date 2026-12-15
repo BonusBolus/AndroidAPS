@@ -70,7 +70,7 @@ import app.aaps.ui.compose.overview.graphs.SECOND_TIER_ALPHA
 import kotlin.math.roundToInt
 
 /** Alpha of the tint behind the guard row. */
-private const val GUARD_BOX_ALPHA = 0.12f
+internal const val GUARD_BOX_ALPHA = 0.12f
 
 /** Alpha of the area under the new temp in the basal chart. */
 private const val NEW_TEMP_AREA_ALPHA = 0.3f
@@ -86,16 +86,12 @@ data class TbrDetailsUiState(
     val profileBasal: BarValue? = null,
     /** Profile basal × autosens ratio in U/h, e.g. "0.89". Null when the loop result does not have it. */
     val algorithmBasal: BarValue? = null,
+    /** The temp of this run on the same scale, e.g. "0.00 · 30m": set, or kept (the running temp). Null when cancelled or not known. */
+    val tempBar: BarValue? = null,
     /** Whether the temp was really set on the pump, or only suggested (open loop, loop paused, old result). */
     val tempSet: Boolean = false,
     /** The loop cancelled the temp basal: the profile basal runs. */
     val cancelled: Boolean = false,
-    /** "SMB given: 0.30 U": the SMB state of this run in one line, in the colour of [smbTone]. */
-    val smbLine: String = "",
-    val smbTone: StateTone = StateTone.NEUTRAL,
-    /** The rate without SMB and the rate with SMB. The one the loop used is [TbrOption.active]. */
-    val noSmb: TbrOption = TbrOption(),
-    val withSmb: TbrOption = TbrOption(),
     /** Where max basal is on the same scale, 0..1. */
     val maxBasalFraction: Float? = null,
     /** Max basal with unit, e.g. "2.0 U/h". */
@@ -104,39 +100,37 @@ data class TbrDetailsUiState(
     val basalSum: TbrBasalSum? = null,
     /** The BG predictions of this loop run. Null when there are none. */
     val prediction: PredictionChart? = null,
-    /** What the temp basal of this run is, and why. */
+    /** What the temp basal of this run is, and why: the box in the decision line. */
     val state: StateBoxState? = null,
-    /** The insulin needed. Null only when the run has no details. */
-    val needed: TbrNeeded? = null,
-    /** The "No SMB" panel: basal + 2 × needed. Null when this run did not make that sum: an empty grey bar. */
-    val rate: TbrRate? = null,
-    /** The "With SMB" panel. Null when the SMB part did not run: an empty grey bar. */
-    val smbLowTemp: TbrSmbLowTemp? = null,
+    /** After which part the run decided: the decision line goes there and the parts after it are faded. */
+    val decisionAt: TbrDecisionAt = TbrDecisionAt.TOP,
     /** The BG checks, as in the SMB dialog: the guard line and the delta rows. Null when not stored. */
     val guardBar: SmbGuardBar? = null,
     val delta: DeltaCheck? = null,
     val mix: SmbGuardMix? = null,
-    /** The route this run took: it sets which needed sum and which route part are shown. Null without a run. */
-    val route: TbrRouteState? = null,
-    /** The zero temp of low glucose suspend. Null on every other path. */
-    val lowGuard: TbrLowGuard? = null,
-    /** The low temp when eventual BG is below min BG. Null on every other path. */
-    val lowTemp: TbrLowTemp? = null,
-    /** The check that ended the run on the basal (rising, delta, in range, IOB above max, naive below 40). Null otherwise. */
-    val check: TbrCheck? = null,
-    /** Why the running temp was kept. Null when the run set or cancelled a temp. */
-    val keep: TbrKeep? = null,
+    /** BG below the low limit, but no zero temp because IOB is very low and BG rises. Null otherwise. */
+    val lowGuardSkip: TbrLowGuardSkip? = null,
+    /** `min( eventual , Pred ↓ ) < max BG`, used only with SMB off. Null when not stored. */
+    val inRange: TbrCheck? = null,
+    /** `IOB > max IOB`. Null when not stored. */
+    val iobCheck: TbrCheck? = null,
+    /** The SMB average line: avg( naive , IOB ↓ ) against the target. Null when the SMB part did not run. */
+    val smbLowTemp: TbrSmbLowTemp? = null,
+    /** How the temp was worked out in this situation. Null without a run that the dialog can explain. */
+    val calc: TbrCalc? = null,
+    /** How the ISF of this run is made, shown when an ISF value is tapped. Null when not known. */
+    val isf: TbrIsfSource? = null,
+    /** The temp as asked and as the pump got it. Null when not known. */
+    val rateBars: TbrRateBars? = null,
     /** The basal of the last hours and the new temp. Null when there is no basal history. */
     val basal: BasalChart? = null,
     /** The reason the algorithm gave, shown when no block explains the result. Empty otherwise. */
     val reason: String = "",
     /** The rate asked for was above max basal: the part that is not given. Null otherwise. */
     val notGiven: TbrNotGiven? = null,
-    /** The SMB really given in this run, with unit, e.g. "0.30 U". Empty when none was given. */
-    val smbGiven: String = "",
     /** Where max basal comes from, shown when the max basal value is tapped. Master only, null otherwise. */
     val maxBasalSource: MaxBasalSource? = null,
-    /** The colour of the decision line: the state title is its text. */
+    /** The colour of the decision line: red zero temp, blue any other rate, grey nothing known. */
     val decisionTone: DecisionTone = DecisionTone.NEUTRAL
 )
 
@@ -146,13 +140,6 @@ enum class StateTone { GOOD, BAD, ACTIVE, NEUTRAL }
 /** A state box: what happened ([title]) and why ([reason], may be empty). */
 @Immutable
 data class StateBoxState(val title: String, val reason: String, val tone: StateTone)
-
-/**
- * One of the two rate options, "No SMB" and "With SMB". [bar] is null when the option has no rate in this run
- * ("–"). [info] are the lines of its popup.
- */
-@Immutable
-data class TbrOption(val bar: BarValue? = null, val active: Boolean = false, val info: List<String> = emptyList())
 
 /**
  * `min( max basal allowed , 3 × max daily basal , 4 × current basal )`, as `DetermineBasalSMB.getMaxSafeBasal`.
@@ -213,16 +200,13 @@ data class BasalChart(
 /** The three routes of `DetermineBasalSMB`, in the order it checks them. */
 enum class TbrRoute { ZERO_TEMP, BELOW_TARGET, ABOVE_TARGET }
 
-/**
- * The route tree: [route] taken, and [withSmb] whether SMB was on in this run (the split of the above target route).
- * The questions with their values, e.g. "Guard 3.6 < low 3.9?" and "Eventual 7.1 < min BG 5.5?"; empty when not known.
- */
+/** The route this run took ([route]), and [withSmb] whether SMB was on in this run. Sets which min delta notes apply. */
 @Immutable
-data class TbrRouteState(val route: TbrRoute, val withSmb: Boolean, val lowQuestion: String = "", val eventualQuestion: String = "")
+data class TbrRouteState(val route: TbrRoute, val withSmb: Boolean)
 
 /**
- * Low glucose suspend: `guard < low → zero temp`, `( target − guard ) ÷ ISF = U to make up`, which sets how long
- * the zero temp lasts. Plain numbers in the BG unit and U.
+ * Low glucose suspend: `guard < low`, `( target − guard ) ÷ ISF = U to make up`, which sets how long the zero temp
+ * lasts (see [TbrMinutesSteps]). Plain numbers in the BG unit and U.
  */
 @Immutable
 data class TbrLowGuard(
@@ -235,53 +219,29 @@ data class TbrLowGuard(
     val guard: String,
     val isf: String,
     /** ( target − guard ) ÷ ISF in U, e.g. "0.85". */
-    val worstCase: String,
-    /** Current basal in U/h, e.g. "0.60". On a client its own profile basal, e.g. "≈ 0.60". */
-    val basal: String,
-    /** The zero temp duration, e.g. "60 min". */
-    val duration: String,
-    /** The zero temp as asked (U to make up ÷ basal) and as the pump got it (in steps of 30 min). Null when not known. */
-    val bars: TbrRateBars? = null
+    val worstCase: String
 )
 
-/**
- * Eventual BG below min BG: `2 × ( eventual − target ) ÷ ISF = needed`, `basal + 2 × needed = rate`. Plain
- * numbers; [needed][insulinReq] is negative.
- */
-@Immutable
-data class TbrLowTemp(
-    val eventual: String,
-    val target: String,
-    val isf: String,
-    /** minDelta ÷ expected delta when BG falls only a little, e.g. "0.40". Null when not used. */
-    val deltaFactor: String? = null,
-    val insulinReq: String,
-    val approx: Boolean = false,
-    val basal: String,
-    /** basal + 2 × needed, after round_basal, e.g. "-0.62". */
-    val rate: String,
-    val rateApprox: Boolean = false,
-    /** The rate set (or asked for, when the running temp was kept) and its minutes, e.g. "0.00 U/h · 30 min". */
-    val result: String,
-    /** True when the rate was 0 or less: a zero temp. */
-    val zeroTemp: Boolean,
-    /** The temp as asked and as the pump got it. Null when not known. */
-    val bars: TbrRateBars? = null
-)
-
-/** Which check ended the run on the basal, see [TbrCheck]. */
+/** A check of the temp basal part of `DetermineBasalSMB`, see [TbrCheck]. */
 enum class TbrCheckKind { NAIVE_40, RISING, DELTA_BELOW, IN_RANGE, IOB_MAX }
 
 /**
- * `left < right → result` (or `>`), as the check of [kind]: naive < 40, Δ min > Δ expected, Δ min < Δ expected,
- * `min( eventual , Pred ↓ ) < max BG` ([left2] is Pred ↓), IOB > max IOB. [result] is the temp set or asked, e.g.
- * "0.79 U/h · 30 min". [pick] how Δ min is made, for the two delta checks. Plain numbers in their units.
+ * `left < right` (or `>`), as the check of [kind]: naive < 40, Δ min > Δ expected, Δ min < Δ expected,
+ * `min( eventual , Pred ↓ ) < max BG` ([left2] is Pred ↓), IOB > max IOB. [holds] false turns the sign round
+ * (e.g. `≥`). [pick] how Δ min is made, for the two delta checks. Plain numbers in their units.
  */
 @Immutable
 data class TbrCheck(
-    val kind: TbrCheckKind, val left: String, val left2: String = "", val right: String, val result: String, val pick: DeltaPick? = null,
+    val kind: TbrCheckKind, val left: String, val left2: String = "", val right: String, val pick: DeltaPick? = null,
     /** In `min( left , left2 )`: which one min() took; null = both (equal) or no min(). */
-    val leftUsed: Boolean? = null
+    val leftUsed: Boolean? = null,
+    /** True when the check is true for this run, e.g. IOB is above max IOB. */
+    val holds: Boolean = true,
+    /** False when this run did not use the check (e.g. in range with SMB on): grey, with [note]. */
+    val used: Boolean = true,
+    val note: String = "",
+    /** What the right value is, shown on a tap on it (max BG). Empty when there is no popup. */
+    val rightInfo: String = ""
 )
 
 /**
@@ -331,7 +291,14 @@ data class TbrNeeded(
     /** True when eventual BG is lower than Pred ↓, so the sum uses eventual BG. */
     val lowestIsEventual: Boolean = false,
     /** How Pred ↓ is made, shown on a tap. Null when not known. */
-    val predLow: PredLowSource? = null
+    val predLow: PredLowSource? = null,
+    /** How eventual BG is made, shown on a tap on eventual on the low path. Null when not known. */
+    val eventualSum: SmbEventual? = null,
+    /** IOB and max IOB in U, e.g. "1.20" and "3.00", for the max IOB row. Empty when max IOB did not cut it. */
+    val iob: String = "",
+    val maxIob: String = "",
+    /** How the ISF is made, shown on a tap on the ISF. Null when not known. */
+    val isfSource: TbrIsfSource? = null
 )
 
 /**
@@ -469,21 +436,6 @@ data class PredLowSource(
     val avgNotes: List<String> = emptyList()
 )
 
-/** `basal + needed × 2 = rate`. Max basal shows in the pump bar only. Plain numbers. */
-@Immutable
-data class TbrRate(
-    /** Basal in the algorithm (profile × ratio) in U/h, e.g. "0.89". */
-    val basal: String,
-    /** Insulin required in U, e.g. "0.86". */
-    val insulinReq: String,
-    /** basal + 2 × insulinReq in U/h, after rounding, e.g. "2.61". */
-    val rate: String,
-    /** True when rounding makes the shown numbers not give [rate] exactly: "≈". */
-    val approx: Boolean = false,
-    /** The rate as asked and as given (after max basal), as rate charts. Null when the basal is not known. */
-    val bars: TbrRateBars? = null
-)
-
 /** SMB path: `avg( naive , IOB ↓ ) < target → low temp`. Plain numbers; fractions 0..1 of one BG line. */
 @Immutable
 data class TbrSmbLowTemp(
@@ -493,8 +445,6 @@ data class TbrSmbLowTemp(
     val minIob: String,
     /** Target in the BG unit, e.g. "4.8". */
     val target: String,
-    /** The duration of the temp the algorithm set, e.g. "30 min". Empty when it kept the running temp. */
-    val duration: String,
     /** avg( naive , IOB ↓ ), e.g. "2.4". */
     val average: String = "",
     val naiveFraction: Float = 0f,
@@ -506,11 +456,7 @@ data class TbrSmbLowTemp(
     /** True when the SMB part set its low temp. */
     val lowTempSet: Boolean = true,
     /** Why there is no low temp although the average is below target. Empty otherwise. */
-    val note: String = "",
-    /** The hold back as asked and as the pump got it. Null when a value is not stored. */
-    val bars: TbrRateBars? = null,
-    /** The sums of the hold back. Null when no low temp was set or a value is not stored. */
-    val hold: TbrHoldBack? = null
+    val note: String = ""
 )
 
 /**
@@ -549,20 +495,17 @@ data class TbrRateBars(
 )
 
 /**
- * The SMB low temp as `DetermineBasalSMB` makes it: `( target − average ) ÷ ISF = held back`,
- * `held back ÷ basal → minutes`, then under 30 min `basal × ( 30 − minutes ) ÷ 30 = rate` for 30 min, else a
- * zero temp for 30 or 60 min. Plain numbers in the BG unit, U, U/h and min.
+ * The SMB hold back as `DetermineBasalSMB` makes it: `( target − average ) ÷ ISF = held back` (the minutes follow in
+ * [TbrMinutesSteps]), then under 30 min [lowRate]. Plain numbers in the BG unit and U.
  */
 @Immutable
 data class TbrHoldBack(
+    val target: String,
+    val average: String,
     val isf: String,
     val insulin: String,
-    val basal: String,
-    val minutes: String,
-    /** The lower rate for 30 min. Null when it is a zero temp. */
-    val lowRate: String? = null,
-    /** The zero temp duration, e.g. "60 min". Null when it is a lower rate. */
-    val zeroTemp: String? = null
+    /** The lower rate for 30 min, under 30 min held back. Null when it is a zero temp. */
+    val lowRate: TbrLowRate? = null
 )
 
 /** The BG predictions chart. All positions are fractions of the plot; an empty list is a missing curve. */
@@ -668,10 +611,10 @@ data class PredictionStart(val x: Float, val label: String, val info: String, va
 
 
 /**
- * Temp basal dialog: the predictions and the BG checks (the same as in the SMB dialog), then the insulin needed
- * and the two routes, the decision line with the state box under it, and the basal chart from 3 h ago to 2 h
- * ahead. The decision line goes where the run decided: right after the BG checks when it returned before the
- * insulin needed. All parts after the line are faded. The data shows each check; there is no written list.
+ * Temp basal dialog. First the data in the order of the code: the predictions, the guard, the delta rows, in range,
+ * IOB against max IOB and (SMB on) the SMB average line. The decision line, with its box, goes right after the part
+ * where the run decided; the parts after it are faded. Then the calculation of this situation, the temp as asked
+ * and as the pump got it, the profile, algorithm and temp basal bars, and the basal chart from 3 h ago to 2 h ahead.
  */
 @Composable
 fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
@@ -680,169 +623,111 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
         state.timer?.let { LoopTimer(it) }
         if (!state.tempSet && !state.cancelled) EquationNote(stringResource(UiStrings.chip_details_not_set_note))
         if (state.cancelled) EquationNote(stringResource(UiStrings.chip_details_temp_cancelled))
-        state.prediction?.let { chart -> PredictionSection(chart, onInfo = { info = it }) }
-        BgChecks(state.guardBar, state.delta, state.mix, state.prediction?.lowSource)
+        // The data in the order of the code: the decision line goes after the part where the run decided
+        val parts: List<@Composable () -> Unit> = listOf(
+            { state.prediction?.let { chart -> PredictionSection(chart, onInfo = { info = it }) } },
+            {
+                state.guardBar?.let { GuardChecks(it, state.mix, state.prediction?.lowSource) }
+                state.lowGuardSkip?.let { LowGuardSkipRows(it) }
+            },
+            { state.delta?.let { DeltaChecks(it, divider = state.guardBar != null) } },
+            { state.inRange?.let { MetricCheck(stringResource(UiStrings.chip_details_in_range_title), it, passed = null) } },
+            { state.iobCheck?.let { MetricCheck(stringResource(CoreUiStrings.iob), it, passed = !it.holds) } },
+            { state.smbLowTemp?.let { SmbHoldBackLine(it) } }
+        )
+        // TOP: before the predictions; else the ordinal + 1 is the number of parts before the line
+        val split = if (state.decisionAt == TbrDecisionAt.TOP) 0 else state.decisionAt.ordinal + 1
+        parts.take(split).forEach { it() }
+        state.state?.let { DecisionLine(it.title, it.reason, state.decisionTone) }
+        if (split < parts.size) AfterDecision(faded = true) { parts.drop(split).forEach { it() } }
         HorizontalDivider()
-        // Which route this run took, as a decision tree; a tap explains the three routes
-        state.route?.let { RouteTree(it) }
-        // The insulin needed, always here: the sum of the route the run took, with the BG it used
-        if (state.route?.route == TbrRoute.ZERO_TEMP) state.lowGuard?.let { LowGuardNeeded(it) }
-        else state.needed?.let { NeededCard(it) }
-        // A check that ended the run on the basal before the route's own temp
-        state.check?.let { CheckRow(it) }
-        // The routes, with the decision line right after the part of the route taken
-        TbrRoutes(state)
+        // How the temp was worked out in this situation, then what was asked and what the pump got
+        state.calc?.let { TbrCalculation(it, state.isf, state.basalSum, state.maxBasalSource, state.mix) }
+        state.rateBars?.let { RateBars(it) }
+        RateSummary(state)
         state.basal?.let { BasalSection(it) }
         if (state.reason.isNotEmpty()) ReasonBox(state.reason)
     }
     info?.let { PredictionInfoDialog(it, state.prediction?.naive, onDismiss = { info = null }) }
 }
 
-/** The decision line with the state box under it, after the chain of a kept temp. */
+/** A check of the data part, e.g. in range: its title with an optional pass mark, then the check row. */
 @Composable
-private fun TbrDecision(state: TbrDetailsUiState) {
-    state.keep?.let { KeepChain(it) }
-    state.state?.let {
-        DecisionLine(it.title, state.decisionTone)
-        StateBox(it)
+private fun MetricCheck(title: String, check: TbrCheck, passed: Boolean?) {
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+        SoftDivider()
+        SectionHeader(title, MaterialTheme.colorScheme.onSurface, passed = passed)
+        AfterDecision(faded = !check.used) { CheckRow(check) }
+        if (check.note.isNotEmpty()) EquationNote(check.note)
+    }
+}
+
+/** SMB on: the SMB average line against the target, with why no basal is held back when the average is below it. */
+@Composable
+private fun SmbHoldBackLine(low: TbrSmbLowTemp) {
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+        SoftDivider()
+        SectionHeader(stringResource(UiStrings.chip_details_with_smb), MaterialTheme.colorScheme.onSurface)
+        SmbAverageLine(low)
+        if (low.note.isNotEmpty()) EquationNote(low.note)
     }
 }
 
 /**
- * The reference bars (profile and algorithm basal with max basal), then the three routes in the order of the code,
- * each under its name: the route taken in the basal colour with its sums and rate charts, the others grey and crossed
- * out. Above target has two parts, With SMB and Without SMB (the one not used faded). At the end all 4 basal bars.
- * The decision line comes right after the route taken (at the end without a route); all parts after it are faded.
+ * The profile basal (grey: only a reference), the basal in the algorithm and the temp of this run on one rate scale
+ * with the max basal line. The part above max basal that is not given is a hollow part of the temp bar.
  */
 @Composable
-private fun TbrRoutes(state: TbrDetailsUiState) {
-    val limit = limitColor()
-    val grey = notUsedColor()
+private fun RateSummary(state: TbrDetailsUiState) {
+    if (state.profileBasal == null && state.algorithmBasal == null && state.tempBar == null) return
     var showMaxBasal by remember { mutableStateOf(false) }
     var showBasalSum by remember { mutableStateOf(false) }
-    var option by remember { mutableStateOf<Pair<String, TbrOption>?>(null) }
-    val noSmbLabel = noSmbLabel()
-    val withSmbLabel = stringResource(UiStrings.chip_details_with_smb)
-    val basal = basalColor()
-    val basalText = basalTextColor()
+    val grey = notUsedColor()
     val tempBasal = AapsTheme.elementColors.tempBasal
-    // Profile and algorithm basal: the reference (the 100 % of both routes), at the top and again in the summary
-    @Composable
-    fun ReferenceRows() {
-        // The profile basal is only a reference: grey, never crossed out
+    val basal = basalColor()
+    val maxLabel = if (state.maxBasal.isEmpty()) "" else stringResource(UiStrings.chip_details_max, state.maxBasal)
+    StackedBarRows(
+        state.maxBasalFraction,
+        limitColor(),
+        zeroFraction = 0f,
+        limitLabel = maxLabel,
+        onLimitClick = if (state.maxBasalSource != null) ({ showMaxBasal = true }) else null,
+        onLimitClickLabel = stringResource(UiStrings.chip_details_max_basal_how)
+    ) {
         state.profileBasal?.let { BarRow(stringResource(CoreUiStrings.profile), it, grey) }
         // A tap on "Algorithm" shows how the basal in the algorithm is made
         state.algorithmBasal?.let {
             BarRow(
                 label = stringResource(UiStrings.chip_details_algorithm),
                 bar = it,
-                // As the insulin needed of the SMB dialog: a light fill with a border in the basal colour
                 color = tempBasal,
                 style = SegmentStyle.LIGHT,
                 onLabelClick = if (state.basalSum != null) ({ showBasalSum = true }) else null,
                 onLabelClickLabel = stringResource(UiStrings.chip_details_basal_how)
             )
         }
+        BarRow(
+            label = stringResource(CoreUiStrings.temp_basal),
+            value = state.tempBar?.text ?: stringResource(UiStrings.chip_details_none_value),
+            segments = buildList {
+                val bar = state.tempBar ?: return@buildList
+                add(TrackSegment(0f, bar.fraction, tempBasal))
+                state.notGiven?.let { ng -> add(TrackSegment(state.maxBasalFraction ?: 1f, ng.requestedFraction, basal, outline = true)) }
+            },
+            emphasis = basalTextColor(),
+            valueBold = true
+        )
     }
-    val maxLabel = if (state.maxBasal.isEmpty()) "" else stringResource(UiStrings.chip_details_max, state.maxBasal)
-    val onMaxClick = if (state.maxBasalSource != null) ({ showMaxBasal = true }) else null
-    val route = state.route?.route
-    // A route under its name: the one taken in the basal colour with its parts, the others grey and crossed out
-    @Composable
-    fun RoutePart(r: TbrRoute, content: @Composable () -> Unit) {
-        val used = route == r
-        Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            SectionHeader(routeName(r), if (used) basalText else grey, struck = !used)
-            if (used) content()
-        }
-    }
-    // Part i of the routes (0 zero temp, 1 below, 2 above target, 3 the summary): faded after the decision line
-    val decideAfter = route?.ordinal ?: SUMMARY_PART
-    @Composable
-    fun Part(i: Int, content: @Composable ColumnScope.() -> Unit) {
-        AfterDecision(faded = i > decideAfter, content = content)
-        if (i == decideAfter) TbrDecision(state)
-    }
-    // Each part: first its sums, then its picture. The 4 basal bars at the end compare the two above target parts.
-    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraLarge)) {
-        if (state.profileBasal != null || state.algorithmBasal != null)
-            StackedBarRows(state.maxBasalFraction, limit, zeroFraction = 0f, limitLabel = maxLabel, onLimitClick = onMaxClick, onLimitClickLabel = stringResource(UiStrings.chip_details_max_basal_how)) { ReferenceRows() }
-        Part(TbrRoute.ZERO_TEMP.ordinal) { RoutePart(TbrRoute.ZERO_TEMP) { state.lowGuard?.let { LowGuardMinutes(it) } } }
-        Part(TbrRoute.BELOW_TARGET.ordinal) {
-            HorizontalDivider()
-            RoutePart(TbrRoute.BELOW_TARGET) { state.lowTemp?.let { LowTempRate(it) } }
-        }
-        Part(TbrRoute.ABOVE_TARGET.ordinal) {
-            HorizontalDivider()
-            RoutePart(TbrRoute.ABOVE_TARGET) {
-            // With SMB first, then Without SMB; the part not used is faded, as the parts after the decision in the SMB dialog
-            Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-                SectionHeader(withSmbLabel, if (state.withSmb.active) basalText else grey, struck = !state.withSmb.active)
-                AfterDecision(faded = !state.withSmb.active) {
-                    state.smbLowTemp?.let { SmbLowTempBar(it, smbGiven = state.smbGiven.isNotEmpty()) } ?: BarTrack(segments = emptyList())
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-                SectionHeader(noSmbLabel, if (state.noSmb.active) basalText else grey, struck = !state.noSmb.active)
-                AfterDecision(faded = !state.noSmb.active) {
-                    state.rate?.let { RateSumBar(it, state, used = state.noSmb.active, onBasalClick = if (state.basalSum != null) ({ showBasalSum = true }) else null) }
-                        ?: BarTrack(segments = emptyList())
-                }
-            }
-            }
-        }
-        Part(SUMMARY_PART) {
-        Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-            if (state.smbLine.isNotEmpty()) EquationNote(state.smbLine, toneColor(state.smbTone))
-            state.notGiven?.let {
-                Text(
-                    text = stringResource(UiStrings.chip_details_not_given, it.amount),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            // The max basal label under its line, at the bottom of the bars
-            StackedBarRows(
-                state.maxBasalFraction,
-                limit,
-                zeroFraction = 0f,
-                limitLabel = maxLabel,
-                onLimitClick = onMaxClick,
-                onLimitClickLabel = stringResource(UiStrings.chip_details_max_basal_how)
-            ) {
-                ReferenceRows()
-                listOf(noSmbLabel to state.noSmb, withSmbLabel to state.withSmb).forEach { (label, it) ->
-                    BarRow(
-                        label = label,
-                        // The used route is bold, the other crossed out: no "used" text, so the minutes fit
-                        value = it.bar?.text ?: stringResource(UiStrings.chip_details_none_value),
-                        segments = buildList {
-                            val bar = it.bar ?: return@buildList
-                            add(if (it.active) TrackSegment(0f, bar.fraction, tempBasal, style = SegmentStyle.LIGHT) else TrackSegment(0f, bar.fraction, grey))
-                            state.notGiven?.takeIf { _ -> it.active }?.let { ng -> add(TrackSegment(state.maxBasalFraction ?: 1f, ng.requestedFraction, basal, outline = true)) }
-                        },
-                        onLabelClick = { option = label to it },
-                        onLabelClickLabel = stringResource(UiStrings.chip_details_what_is, label),
-                        emphasis = if (it.active) basalText else null,
-                        struck = !it.active,
-                        valueBold = it.active
-                    )
-                }
-            }
-        }
-        }
+    state.notGiven?.let {
+        Text(
+            text = stringResource(UiStrings.chip_details_not_given, it.amount),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
     state.maxBasalSource?.let { if (showMaxBasal) MaxBasalDialog(it, onDismiss = { showMaxBasal = false }) }
     state.basalSum?.let { if (showBasalSum) BasalSumDialog(it, onDismiss = { showBasalSum = false }) }
-    option?.let { (title, it) ->
-        InfoDialog(title, onDismiss = { option = null }) {
-            it.info.forEach { line -> EquationNote(line) }
-        }
-    }
 }
-
-@Composable
-private fun noSmbLabel(): String = stringResource(UiStrings.chip_details_no_smb)
 
 /** The colour of a [StateTone]. */
 @Composable
@@ -878,15 +763,22 @@ internal fun StateBox(state: StateBoxState, color: Color? = null) {
     }
 }
 
-/** The insulin needed with its notes; a tap on Pred ↓ shows how it is made. The same in the SMB and the temp basal dialog. */
+/**
+ * The insulin needed with its notes. A tap on the BG value shows how it is made: the lowest BG (Pred ↓ and eventual
+ * BG), or on the low path eventual BG. The same in the SMB and the temp basal dialog.
+ */
 @Composable
 internal fun NeededCard(needed: TbrNeeded) {
-    var showPredLow by remember { mutableStateOf(false) }
+    var showSource by remember { mutableStateOf(false) }
+    val canShow = needed.predLow != null || needed.eventualSum != null
     EquationBox {
-        NeededRow(needed, onLowestClick = if (needed.predLow != null) ({ showPredLow = true }) else null)
+        NeededRow(needed, onLowestClick = if (canShow) ({ showSource = true }) else null)
         if (needed.deltaFactor != null) EquationNote(stringResource(UiStrings.chip_details_delta_factor_note))
     }
-    needed.predLow?.let { if (showPredLow) PredLowDialog(it, onDismiss = { showPredLow = false }) }
+    if (showSource) {
+        val close = { showSource = false }
+        needed.predLow?.let { PredLowDialog(it, onDismiss = close) } ?: needed.eventualSum?.let { EventualDialog(it, onDismiss = close) }
+    }
 }
 
 /**
@@ -904,9 +796,11 @@ private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
     var ztUamInfo by remember { mutableStateOf(false) }
     val showZtUam = if (p.ztUamCalc != null) ({ ztUamInfo = true }) else null
     val ztUamHow = stringResource(UiStrings.chip_details_zt_uam_how)
-    InfoDialog(stringResource(UiStrings.chip_details_pred_low_how), onDismiss) {
-        // The result first, in one line; the steps below are for who wants to follow them
-        EquationNote(stringResource(UiStrings.chip_details_pred_low_result, p.minPred))
+    InfoDialog(stringResource(UiStrings.chip_details_lowest_how), onDismiss) {
+        // The step that gives the value in the sum first: the lower of Pred ↓ and eventual BG; how each is made below
+        EquationNote(stringResource(UiStrings.chip_details_lowest_result, p.lowestStep.result))
+        PredLowStepView(p.lowestStep)
+        HorizontalDivider()
         // 1. The blend of COB and ZT·UAM, when that branch was taken
         if (p.branch == PredLowBranch.IOB_COB_BLEND && p.blend != null && p.cob != null && p.ztUam != null) EquationBox {
             EquationRow(compact = true) {
@@ -938,10 +832,11 @@ private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
             PredLowStepView(it)
             EquationNote(stringResource(UiStrings.chip_details_cob_max_note))
         }
-        // 5. Where eventual BG comes from, then the needed sum takes the lower of Pred ↓ and eventual BG
-        HorizontalDivider()
-        p.eventualSum?.let { EventualSum(it, onDevClick = { devInfo = true }) }
-        PredLowStepView(p.lowestStep)
+        // 5. Where eventual BG comes from
+        p.eventualSum?.let {
+            HorizontalDivider()
+            EventualSum(it, onDevClick = { devInfo = true })
+        }
         EquationNote(stringResource(UiStrings.chip_details_pred_low_note))
     }
     p.eventualSum?.let { e -> if (devInfo) DevDialog(e, onDismiss = { devInfo = false }) }
@@ -1141,62 +1036,6 @@ private val LINE_TERMS = setOf(PredLowTerm.IOB, PredLowTerm.COB, PredLowTerm.COB
 private const val PRED_LABEL_WEIGHT = 1.4f
 
 /**
- * The rate without SMB as two rate charts: asked (basal + 2 × needed) and what the pump gets (up to max basal).
- * A tap on "Asked" shows the sum, a tap on "Basal" where the basal comes from.
- */
-@Composable
-private fun RateSumBar(rate: TbrRate, state: TbrDetailsUiState, used: Boolean, onBasalClick: (() -> Unit)?) {
-    val tempBasal = if (used) AapsTheme.elementColors.tempBasal else notUsedColor()
-    val limit = limitColor()
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-        // First the sum, then asked (basal + 2 × needed) and what the pump gets (up to max basal), as the With SMB route
-        EquationBox {
-            EquationRow(compact = true) {
-                EquationTerm(rate.basal, stringResource(CoreUiStrings.basal), tempBasal)
-                EquationOp(Op.PLUS)
-                EquationTerm(rate.insulinReq, stringResource(UiStrings.chip_details_needed), AapsTheme.elementColors.insulin)
-                EquationOp(Op.TIMES_2)
-                EquationOp(if (rate.approx) Op.APPROX else Op.EQUALS)
-                EquationTerm(
-                    value = rate.rate,
-                    label = stringResource(CoreUiStrings.units_insulin_rate),
-                    color = tempBasal,
-                    result = true
-                )
-                // No arrow down to max basal here: the pump bar below stops at the max line when max basal cuts the rate
-            }
-        }
-        rate.bars?.let { RateBars(it) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
-            LegendItem(
-                text = stringResource(UiStrings.chip_details_name_value, stringResource(CoreUiStrings.basal), rate.basal),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = SwatchStyle.DASHED_LINE,
-                onClick = onBasalClick,
-                onClickLabel = stringResource(UiStrings.chip_details_basal_how)
-            )
-            if (state.maxBasal.isNotEmpty() && rate.bars?.maxRateFraction != null) LegendItem(stringResource(UiStrings.chip_details_max, state.maxBasal), limit, SwatchStyle.LINE)
-        }
-    }
-}
-
-/**
- * Step 3, SMB path: naive, IOB ↓, their average and the target on one BG line. The gap from the average up
- * to the target is what the loop holds back as a low temp.
- */
-@Composable
-private fun SmbLowTempBar(low: TbrSmbLowTemp, smbGiven: Boolean) {
-    // First the BG line the sums are made from, then the sums and the rate charts
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-        SmbAverageLine(low)
-        low.hold?.let { HoldBackSums(it, low) }
-        low.bars?.let { RateBars(it) }
-        if (low.note.isNotEmpty()) EquationNote(low.note)
-        if (smbGiven && low.lowTempSet) EquationNote(stringResource(UiStrings.chip_details_smb_holds_basal))
-    }
-}
-
-/**
  * The rate of 0..60 min as two charts, asked and what the pump got: time to the right, the rate as height in % of
  * the basal (a % axis on the left, a dashed line at 100 %), so the area is insulin. Filled = basal given, hollow
  * dashed = basal held back (below 100 %). A tick at the asked minutes, a red line along the bottom of a zero temp,
@@ -1340,64 +1179,9 @@ private const val RATE_HEADROOM = 1.1f
 private const val FULL_PERCENT = 100
 private const val HOLD_AXIS_START = "0"
 
-/**
- * How the SMB low temp is made: `( target − average ) ÷ ISF = held back`, `held back ÷ basal → minutes`, then
- * `basal × ( 30 − minutes ) ÷ 30 = rate` for 30 min, or a zero temp.
- */
-@Composable
-private fun HoldBackSums(hold: TbrHoldBack, low: TbrSmbLowTemp) {
-    val tempBasal = AapsTheme.elementColors.tempBasal
-    val insulin = AapsTheme.elementColors.insulin
-    val heldBack = stringResource(UiStrings.chip_details_held_back_label)
-    val minutes = stringResource(UiStrings.chip_details_minutes_label)
-    EquationBox {
-        EquationRow(compact = true) {
-            EquationOp(Op.OPEN)
-            EquationTerm(low.target, stringResource(CoreUiStrings.target_label), AapsTheme.elementColors.tempTarget)
-            EquationOp(Op.MINUS)
-            EquationTerm(low.average, stringResource(UiStrings.chip_details_average))
-            EquationOp(Op.CLOSE)
-            EquationOp(Op.DIVIDE)
-            EquationTerm(hold.isf, stringResource(CoreUiStrings.isf_short), isfTextColor())
-            EquationOp(Op.EQUALS)
-            EquationTerm(hold.insulin, heldBack, insulin, result = true)
-        }
-        EquationRow(compact = true) {
-            EquationTerm(hold.insulin, heldBack, insulin)
-            EquationOp(Op.DIVIDE)
-            EquationTerm(hold.basal, stringResource(CoreUiStrings.basal), tempBasal)
-            EquationOp(Op.ARROW)
-            EquationTerm(hold.minutes, minutes, result = true)
-        }
-        EquationRow(compact = true) {
-            hold.lowRate?.let { rate ->
-                EquationTerm(hold.basal, stringResource(CoreUiStrings.basal), tempBasal)
-                EquationOp(Op.TIMES)
-                EquationOp(Op.OPEN)
-                EquationTerm(HOLD_BACK_MINUTES, "")
-                EquationOp(Op.MINUS)
-                EquationTerm(hold.minutes, minutes)
-                EquationOp(Op.CLOSE)
-                EquationOp(Op.DIVIDE)
-                EquationTerm(HOLD_BACK_MINUTES, "")
-                EquationOp(Op.EQUALS)
-                EquationTerm(rate, low.duration, tempBasal, result = true)
-            }
-            hold.zeroTemp?.let {
-                EquationTerm(hold.minutes, minutes)
-                EquationOp(Op.ARROW)
-                EquationTerm(it, stringResource(UiStrings.chip_details_zero_temp), tempBasal, result = true)
-            }
-        }
-    }
-}
-
-/** The 30 min of the SMB low temp sum. A plain number, the same in every language. */
-private const val HOLD_BACK_MINUTES = "30"
-
 /** `profile basal × ratio = basal in algorithm`, opened from the "Algorithm" bar. */
 @Composable
-private fun BasalSumDialog(sum: TbrBasalSum, onDismiss: () -> Unit) {
+internal fun BasalSumDialog(sum: TbrBasalSum, onDismiss: () -> Unit) {
     val tempBasal = AapsTheme.elementColors.tempBasal
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1417,9 +1201,9 @@ private fun BasalSumDialog(sum: TbrBasalSum, onDismiss: () -> Unit) {
     )
 }
 
-/** Zero temp route, the needed sum: the guard (or BG) below the low limit, `( target − guard ) ÷ ISF = U to make up`. */
+/** Low glucose suspend, the needed sum: the guard (or BG) below the low limit, `( target − guard ) ÷ ISF = U to make up`. */
 @Composable
-private fun LowGuardNeeded(low: TbrLowGuard) {
+internal fun LowGuardNeeded(low: TbrLowGuard, onIsfClick: (() -> Unit)? = null, onGuardClick: (() -> Unit)? = null) {
     EquationBox {
         // The guard row above shows the guard; here BG, when BG itself is below the low limit
         if (low.isBg) GuardRow(
@@ -1433,41 +1217,24 @@ private fun LowGuardNeeded(low: TbrLowGuard) {
             EquationOp(Op.OPEN)
             EquationTerm(low.target, stringResource(CoreUiStrings.target_label), AapsTheme.elementColors.tempTarget)
             EquationOp(Op.MINUS)
-            EquationTerm(low.guard, stringResource(UiStrings.chip_details_guard_label))
+            EquationTerm(low.guard, stringResource(UiStrings.chip_details_guard_label), onClick = onGuardClick, onClickLabel = stringResource(UiStrings.chip_details_guard_calc))
             EquationOp(Op.CLOSE)
             EquationOp(Op.DIVIDE)
-            EquationTerm(low.isf, stringResource(CoreUiStrings.isf_short), isfTextColor())
+            EquationTerm(low.isf, stringResource(CoreUiStrings.isf_short), isfTextColor(), onClick = onIsfClick, onClickLabel = stringResource(UiStrings.chip_details_isf_how))
             EquationOp(Op.EQUALS)
             EquationTerm(low.worstCase, stringResource(UiStrings.chip_details_to_make_up), AapsTheme.elementColors.insulin, result = true)
         }
     }
 }
 
-/** Zero temp route, the temp: U to make up ÷ basal → minutes in steps of 30, then asked and pump as rate charts. */
+/**
+ * A check of the temp basal part, e.g. `Δ min > Δ expected`. When the check is not true for this run ([TbrCheck.holds]
+ * false) the sign is turned round. A tap on max BG says what it is.
+ */
 @Composable
-private fun LowGuardMinutes(low: TbrLowGuard) {
-    val tempBasal = AapsTheme.elementColors.tempBasal
-    EquationBox {
-        // 60 × U ÷ basal = minutes, then in steps of 30, from 30 to 120 min
-        EquationRow {
-            EquationTerm(low.worstCase, stringResource(UiStrings.chip_details_to_make_up), AapsTheme.elementColors.insulin)
-            if (low.basal.isNotEmpty()) {
-                EquationOp(Op.DIVIDE)
-                EquationTerm(low.basal, stringResource(CoreUiStrings.basal), tempBasal)
-            }
-            EquationOp(Op.ARROW)
-            EquationTerm(low.duration, stringResource(UiStrings.chip_details_zero_temp), tempBasal, result = true)
-        }
-        EquationNote(stringResource(UiStrings.chip_details_zero_temp_steps))
-    }
-    low.bars?.let { RateBars(it) }
-}
-
-/** The check that ended the run on the basal, then the temp it set or asked for. */
-@Composable
-private fun CheckRow(check: TbrCheck) {
+internal fun CheckRow(check: TbrCheck) {
     val delta = AapsTheme.generalColors.bgDelta
-    val tempBasal = AapsTheme.elementColors.tempBasal
+    var showRight by remember { mutableStateOf(false) }
     EquationBox {
         // How Δ min is made, for the two delta checks
         check.pick?.let { DeltaPickRow(it) }
@@ -1475,12 +1242,17 @@ private fun CheckRow(check: TbrCheck) {
             when (check.kind) {
                 TbrCheckKind.NAIVE_40    -> {
                     EquationTerm(check.left, stringResource(UiStrings.chip_details_naive))
-                    EquationOp(Op.LESS)
+                    EquationOp(if (check.holds) Op.LESS else Op.GREATER_EQUAL)
                     EquationTerm(check.right, "")
                 }
-                TbrCheckKind.RISING, TbrCheckKind.DELTA_BELOW -> {
+                TbrCheckKind.RISING      -> {
                     EquationTerm(check.left, stringResource(UiStrings.chip_details_min_delta_label), delta)
-                    EquationOp(if (check.kind == TbrCheckKind.RISING) Op.GREATER else Op.LESS)
+                    EquationOp(if (check.holds) Op.GREATER else Op.LESS_EQUAL)
+                    EquationTerm(check.right, stringResource(UiStrings.chip_details_expected_delta_label))
+                }
+                TbrCheckKind.DELTA_BELOW -> {
+                    EquationTerm(check.left, stringResource(UiStrings.chip_details_min_delta_label), delta)
+                    EquationOp(if (check.holds) Op.LESS else Op.GREATER_EQUAL)
                     EquationTerm(check.right, stringResource(UiStrings.chip_details_expected_delta_label))
                 }
                 TbrCheckKind.IN_RANGE    -> {
@@ -1489,26 +1261,29 @@ private fun CheckRow(check: TbrCheck) {
                     EquationOp(Op.COMMA)
                     EquationTerm(check.left2, stringResource(UiStrings.chip_details_pred_low), struck = check.leftUsed == true)
                     EquationOp(Op.CLOSE)
-                    EquationOp(Op.LESS)
-                    EquationTerm(check.right, stringResource(UiStrings.chip_details_max_bg), AapsTheme.elementColors.tempTarget)
+                    EquationOp(if (check.holds) Op.LESS else Op.GREATER_EQUAL)
+                    EquationTerm(
+                        value = check.right,
+                        label = stringResource(UiStrings.chip_details_max_bg),
+                        color = AapsTheme.elementColors.tempTarget,
+                        onClick = if (check.rightInfo.isNotEmpty()) ({ showRight = true }) else null,
+                        onClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(UiStrings.chip_details_max_bg))
+                    )
                 }
                 TbrCheckKind.IOB_MAX     -> {
                     EquationTerm(check.left, stringResource(CoreUiStrings.iob), iobColor())
-                    EquationOp(Op.GREATER)
+                    EquationOp(if (check.holds) Op.GREATER else Op.LESS_EQUAL)
                     EquationTerm(check.right, stringResource(UiStrings.chip_details_max_iob), limit = true)
                 }
             }
-            if (check.result.isNotEmpty()) {
-                EquationOp(Op.ARROW)
-                EquationTerm(check.result, stringResource(CoreUiStrings.temp_basal), tempBasal, result = true)
-            }
         }
     }
+    if (showRight) InfoDialog(stringResource(UiStrings.chip_details_max_bg), onDismiss = { showRight = false }) { EquationNote(check.rightInfo) }
 }
 
 /** The running temp was kept: asked → running at the time of the run, then the rule that kept it. */
 @Composable
-private fun KeepChain(keep: TbrKeep) {
+internal fun KeepChain(keep: TbrKeep) {
     val tempBasal = AapsTheme.elementColors.tempBasal
     EquationBox {
         EquationRow(compact = true) {
@@ -1522,124 +1297,9 @@ private fun KeepChain(keep: TbrKeep) {
     }
 }
 
-/** Eventual BG below min BG: the lower rate from the negative insulin needed (shown in the needed card). */
-@Composable
-private fun LowTempRate(low: TbrLowTemp) {
-    val tempBasal = AapsTheme.elementColors.tempBasal
-    val insulin = AapsTheme.elementColors.insulin
-    EquationBox {
-        EquationRow(compact = true) {
-            EquationTerm(low.basal, stringResource(CoreUiStrings.basal), tempBasal)
-            EquationOp(Op.PLUS)
-            EquationTerm(low.insulinReq, stringResource(UiStrings.chip_details_needed), insulin)
-            EquationOp(Op.TIMES_2)
-            EquationOp(if (low.rateApprox) Op.APPROX else Op.EQUALS)
-            EquationTerm(low.rate, stringResource(CoreUiStrings.units_insulin_rate))
-            EquationOp(Op.ARROW)
-            EquationTerm(low.result, stringResource(if (low.zeroTemp) UiStrings.chip_details_zero_temp else CoreUiStrings.temp_basal), tempBasal, result = true)
-        }
-        if (low.zeroTemp) EquationNote(stringResource(UiStrings.chip_details_zero_temp_below_0))
-    }
-    low.bars?.let { RateBars(it) }
-}
-
-/** The short name of a route. */
-@Composable
-private fun routeName(route: TbrRoute): String = stringResource(
-    when (route) {
-        TbrRoute.ZERO_TEMP    -> UiStrings.chip_details_route_zero
-        TbrRoute.BELOW_TARGET -> UiStrings.chip_details_route_below
-        TbrRoute.ABOVE_TARGET -> UiStrings.chip_details_route_above
-    }
-)
-
-/**
- * The route as a decision tree: the questions in the order `DetermineBasalSMB` asks them, each with its values, and
- * where each answer leads. The path this run took is in the basal colour, the rest grey. A tap explains the routes.
- */
-@Composable
-private fun RouteTree(route: TbrRouteState) {
-    var open by remember { mutableStateOf(false) }
-    val tint = AapsTheme.elementColors.tempBasal
-    val grey = MaterialTheme.colorScheme.onSurfaceVariant
-    val none = stringResource(UiStrings.chip_details_none_value)
-    val zero = route.route == TbrRoute.ZERO_TEMP
-    val below = route.route == TbrRoute.BELOW_TARGET
-    val above = route.route == TbrRoute.ABOVE_TARGET
-    val withSmb = stringResource(UiStrings.chip_details_with_smb)
-    val noSmb = noSmbLabel()
-    val name = routeName(route.route)
-    val title = if (above) stringResource(UiStrings.chip_details_route_part, name, if (route.withSmb) withSmb else noSmb) else name
-    @Composable
-    fun Node(text: String, on: Boolean, bold: Boolean = false) =
-        Text(text, style = MaterialTheme.typography.labelMedium, color = if (on) tint else grey, fontWeight = if (bold && on) FontWeight.Bold else null)
-    /** A question, and its yes branch to [target]. [asked]: the run came to this question. */
-    @Composable
-    fun Question(question: String, asked: Boolean, yes: Boolean, target: String) =
-        Row(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium), verticalAlignment = Alignment.CenterVertically) {
-            Node(question.ifEmpty { none }, asked)
-            Node(stringResource(UiStrings.chip_details_route_yes), yes)
-            Node(target, yes, bold = true)
-        }
-    @Composable
-    fun No(on: Boolean) = Box(modifier = Modifier.padding(start = AapsSpacing.large)) { Node(stringResource(UiStrings.chip_details_route_no_down), on) }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .background(tint.copy(alpha = GUARD_BOX_ALPHA))
-            .clickable(role = Role.Button, onClickLabel = stringResource(UiStrings.chip_details_route_how), onClick = { open = true })
-            .padding(AapsSpacing.medium),
-        verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)
-    ) {
-        Text(
-            stringResource(UiStrings.chip_details_route_title, title),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = tint,
-            textDecoration = TextDecoration.Underline
-        )
-        Question(route.lowQuestion, asked = true, yes = zero, target = routeName(TbrRoute.ZERO_TEMP))
-        No(!zero)
-        Question(route.eventualQuestion, asked = !zero, yes = below, target = routeName(TbrRoute.BELOW_TARGET))
-        No(above)
-        // Above target splits on SMB
-        Row(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-            Node(routeName(TbrRoute.ABOVE_TARGET), above, bold = true)
-            Node(stringResource(UiStrings.chip_details_route_question_smb), above)
-            Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-                    Node(stringResource(UiStrings.chip_details_route_yes), above && route.withSmb)
-                    Node(withSmb, above && route.withSmb, bold = true)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-                    Node(stringResource(UiStrings.chip_details_route_no_side), above && !route.withSmb)
-                    Node(noSmb, above && !route.withSmb, bold = true)
-                }
-            }
-        }
-    }
-    if (open) InfoDialog(stringResource(UiStrings.chip_details_route_how), onDismiss = { open = false }) {
-        EquationNote(stringResource(UiStrings.chip_details_route_order))
-        listOf(
-            TbrRoute.ZERO_TEMP to UiStrings.chip_details_route_zero_info,
-            TbrRoute.BELOW_TARGET to UiStrings.chip_details_route_below_info,
-            TbrRoute.ABOVE_TARGET to UiStrings.chip_details_route_above_info
-        ).forEach { (r, text) ->
-            Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
-                SectionHeader(routeName(r), if (r == route.route) tint else grey)
-                EquationNote(stringResource(text))
-            }
-        }
-    }
-}
-
-/** The part index of the 4-bar summary, after the three routes. */
-private const val SUMMARY_PART = 3
-
 /** How max basal is made: one row per candidate, the smallest one is used. */
 @Composable
-private fun MaxBasalDialog(source: MaxBasalSource, onDismiss: () -> Unit) {
+internal fun MaxBasalDialog(source: MaxBasalSource, onDismiss: () -> Unit) {
     val limit = limitColor()
     val tempBasal = AapsTheme.elementColors.tempBasal
     val used = stringResource(UiStrings.chip_details_used)
@@ -1745,19 +1405,26 @@ internal fun GuardRow(
 @Composable
 internal fun NeededRow(needed: TbrNeeded, onLowestClick: (() -> Unit)? = null) {
     var showFactor by remember { mutableStateOf(false) }
+    var showIsf by remember { mutableStateOf(false) }
     EquationRow(compact = needed.lowPath) {
         EquationOp(if (needed.lowPath) Op.TIMES_2_OPEN else Op.OPEN)
         EquationTerm(
             value = needed.lowest,
             label = stringResource(if (needed.lowestIsEventual) UiStrings.chip_details_eventual else UiStrings.chip_details_pred_low),
             onClick = onLowestClick,
-            onClickLabel = stringResource(UiStrings.chip_details_pred_low_how)
+            onClickLabel = stringResource(if (needed.lowPath) UiStrings.chip_details_eventual_how else UiStrings.chip_details_lowest_how)
         )
         EquationOp(Op.MINUS)
         EquationTerm(needed.target, stringResource(CoreUiStrings.target_label), AapsTheme.elementColors.tempTarget)
         EquationOp(Op.CLOSE)
         EquationOp(Op.DIVIDE)
-        EquationTerm(needed.isf, stringResource(CoreUiStrings.isf_short), isfTextColor())
+        EquationTerm(
+            value = needed.isf,
+            label = stringResource(CoreUiStrings.isf_short),
+            color = isfTextColor(),
+            onClick = needed.isfSource?.let { { showIsf = true } },
+            onClickLabel = stringResource(UiStrings.chip_details_isf_how)
+        )
         needed.deltaFactor?.let {
             EquationOp(Op.TIMES)
             EquationTerm(
@@ -1774,12 +1441,25 @@ internal fun NeededRow(needed: TbrNeeded, onLowestClick: (() -> Unit)? = null) {
             color = AapsTheme.elementColors.insulin,
             result = needed.maxIobCap == null
         )
-        needed.maxIobCap?.let {
-            EquationOp(Op.ARROW)
-            EquationTerm(it, stringResource(UiStrings.chip_details_max_iob), AapsTheme.elementColors.insulin, result = true, limit = true)
+    }
+    // Max IOB cut the insulin needed: its own row, `min( needed , max IOB − IOB ) = needed`
+    needed.maxIobCap?.let { cap ->
+        EquationRow(compact = true) {
+            EquationOp(Op.MIN_OPEN)
+            EquationTerm(needed.insulinReq, stringResource(UiStrings.chip_details_needed), AapsTheme.elementColors.insulin, struck = true)
+            EquationOp(Op.COMMA)
+            if (needed.maxIob.isNotEmpty() && needed.iob.isNotEmpty()) {
+                EquationTerm(needed.maxIob, stringResource(UiStrings.chip_details_max_iob), limit = true)
+                EquationOp(Op.MINUS)
+                EquationTerm(needed.iob, stringResource(CoreUiStrings.iob), iobColor())
+            } else EquationTerm(cap, stringResource(UiStrings.chip_details_max_iob), limit = true)
+            EquationOp(Op.CLOSE)
+            EquationOp(Op.EQUALS)
+            EquationTerm(cap, stringResource(UiStrings.chip_details_needed), AapsTheme.elementColors.insulin, result = true)
         }
     }
     needed.deltaFactorSum?.let { if (showFactor) DeltaFactorDialog(it, onDismiss = { showFactor = false }) }
+    needed.isfSource?.let { if (showIsf) IsfSourceDialog(it, onDismiss = { showIsf = false }) }
 }
 
 /** `( target − ( naive + dev ) ) ÷ 24 = to target`, then `BGI + to target = expected Δ`. Nothing when a value is not stored. */

@@ -97,6 +97,8 @@ internal object ChipDetailsSamples {
             dynamic = IsfDynamic(
             tdd = "30.9 U",
             tddLast8h = BarValue("31.3 U", 0.87f, "33%"),
+            last4h = "1.2",
+            last8to4h = "0.9",
             tdd1d = BarValue("36.0 U", 1f, "33%"),
             tdd7dAvg = BarValue("25.6 U", 0.71f, "34%"),
             curve = IsfCurve(
@@ -107,7 +109,8 @@ internal object ChipDetailsSamples {
             ),
             k = "100",
             tddValue = "30.9",
-            factor = "0.55",
+            adjustment = "0.55",
+            profileFactor = "1.00",
             bgTerm = "1.05",
             isf = "5.6",
             bg = "6.7",
@@ -124,6 +127,8 @@ internal object ChipDetailsSamples {
             dynamic = IsfDynamic(
             tdd = "30.9 U",
             tddLast8h = BarValue("31.3 U", 0.87f, "33%"),
+            last4h = "1.2",
+            last8to4h = "0.9",
             tdd1d = BarValue("36.0 U", 1f, "33%"),
             tdd7dAvg = BarValue("25.6 U", 0.71f, "34%"),
             curve = IsfCurve(
@@ -134,7 +139,8 @@ internal object ChipDetailsSamples {
             ),
             k = "1800",
             tddValue = "30.9",
-            factor = "0.55",
+            adjustment = "0.55",
+            profileFactor = "1.00",
             bgTerm = "1.05",
             isf = "101",
             bg = "121",
@@ -297,17 +303,32 @@ internal object ChipDetailsSamples {
         lines = listOf(DialogLine("Profile basal: 0.60 U/h"), DialogLine("Basal in algorithm: 0.89 U/h"), DialogLine("Temp basal: 2.0 U/h · 30 min", emphasis = LineEmphasis.VALUE)),
         profileBasal = BarValue("0.60", 0.24f),
         algorithmBasal = BarValue("0.89", 0.36f),
-        smbLine = "SMB off",
-        noSmb = TbrOption(BarValue("2.0", 0.8f), active = true, info = listOf("Basal + 2 × needed, up to max basal.")),
-        withSmb = TbrOption(info = listOf("SMB off")),
-        state = StateBoxState("High temp", "More insulin is needed.", StateTone.ACTIVE),
-        route = TbrRouteState(TbrRoute.ABOVE_TARGET, withSmb = false, lowQuestion = "Guard 6.1 < low 3.9?", eventualQuestion = "Eventual 9.6 < min BG 5.5?"),
+        tempBar = BarValue("2.00 · 30m", 0.8f),
+        state = StateBoxState("High temp · 2.00 U/h · 30 min", "More insulin is needed.", StateTone.ACTIVE),
+        decisionAt = TbrDecisionAt.IOB,
+        decisionTone = DecisionTone.BASAL,
         maxBasalFraction = 0.8f,
         maxBasal = "2.0 U/h",
         prediction = prediction,
-        needed = TbrNeeded(lowest = "9.6", target = "4.8", isf = "5.6", insulinReq = "0.86", insulinReqText = "0.86 U"),
-        rate = TbrRate(basal = "0.89", insulinReq = "0.86", rate = "2.61",
-            bars = TbrRateBars(askedFraction = 0.5f, askedMinutes = 30, asked = "2.61 U/h", askedRateFraction = 2.93f, pumpFraction = 0.5f, pumpRateFraction = 2.25f, pump = "2.0 U/h", maxRateFraction = 2.25f, showTick = false)),
+        iobCheck = TbrCheck(TbrCheckKind.IOB_MAX, "1.20", right = "3.00", holds = false),
+        inRange = TbrCheck(TbrCheckKind.IN_RANGE, "16.0", "9.6", "7.8", leftUsed = false, holds = false),
+        calc = TbrCalc(
+            situation = TbrSituation.HIGH_NO_SMB,
+            needed = TbrNeeded(
+                lowest = "9.6", target = "4.8", isf = "5.6", insulinReq = "0.86", insulinReqText = "0.86 U",
+                predLow = PredLowSource(
+                    branch = PredLowBranch.IOB,
+                    minPred = "9.6",
+                    branchStep = PredLowStep(true, listOf(PredLowBar(PredLowTerm.IOB, "9.6", 0.4f, true)), "9.6", 0.4f),
+                    avgStep = PredLowStep(false, listOf(PredLowBar(PredLowTerm.IOB, "9.6", 0.4f, true), PredLowBar(PredLowTerm.AVERAGE, "12.8", 0.6f, false)), "9.6", 0.4f),
+                    // The step of the sum: min( Pred ↓ 9.6 , eventual 16.0 ) = 9.6
+                    lowestStep = PredLowStep(false, listOf(PredLowBar(PredLowTerm.PRED_LOW, "9.6", 0.4f, true), PredLowBar(PredLowTerm.EVENTUAL, "16.0", 0.9f, false)), "9.6", 0.4f)
+                )
+            ),
+            rate = TbrRateSteps(basal = "0.89", needed = "0.86", raw = "2.61", maxBasal = "2.00", clamped = "2.00", cut = true, pump = "2.00"),
+            fixedMinutes = true
+        ),
+        rateBars = TbrRateBars(askedFraction = 0.5f, askedMinutes = 30, asked = "2.61 U/h", askedRateFraction = 2.93f, pumpFraction = 0.5f, pumpRateFraction = 2.25f, pump = "2.0 U/h", maxRateFraction = 2.25f, showTick = false),
         guardBar = SmbGuardBar(
             points = listOf(GuardBarMark(0.55f, "6.4", PredictionCurve.IOB, partOfGuard = true)),
             lowFraction = 0.1f, low = "3.5", guardFraction = 0.55f, guard = "6.4", allowed = true,
@@ -321,46 +342,58 @@ internal object ChipDetailsSamples {
         basal = basal(newTemp = 2.0, noSmb = null)
     )
 
-    /** SMB path: the SMB is given and the loop sets a zero temp. */
+    /** SMB path: the SMB is given and the loop holds back basal: a lower rate for 30 min. */
     val tbrSmb = tbrHighTemp.copy(
-        lines = listOf(DialogLine("Profile basal: 0.60 U/h"), DialogLine("Basal in algorithm: 0.89 U/h"), DialogLine("Temp basal: 0.00 U/h · 30 min", emphasis = LineEmphasis.VALUE)),
-        smbLine = "SMB given: 0.30 U",
-        smbTone = StateTone.GOOD,
-        noSmb = TbrOption(BarValue("≈ 2.0", 0.8f), info = listOf("Basal + 2 × needed, up to max basal.")),
-        withSmb = TbrOption(BarValue("0.00", 0f), active = true, info = listOf("With SMB: SMB 0.30 U is given anyway.")),
-        state = StateBoxState("Zero temp", "With the SMB, basal is held back.", StateTone.ACTIVE),
-        smbGiven = "0.30 U",
-        route = TbrRouteState(TbrRoute.ABOVE_TARGET, withSmb = true, lowQuestion = "Guard 6.1 < low 3.9?", eventualQuestion = "Eventual 9.6 < min BG 5.5?"),
+        lines = listOf(DialogLine("Profile basal: 0.60 U/h"), DialogLine("Basal in algorithm: 0.89 U/h"), DialogLine("Temp basal: 0.14 U/h · 30 min", emphasis = LineEmphasis.VALUE)),
+        tempBar = BarValue("0.14 · 30m", 0.06f),
+        state = StateBoxState("Temp below basal · 0.14 U/h · 30 min", "With the SMB, basal is held back.", StateTone.ACTIVE),
+        decisionAt = TbrDecisionAt.SMB,
         delta = DeltaCheck(
             maxDelta = null,
             minDelta = DeltaRow(value = "0.05", limit = "-0.10", zero = 0.6f, valueFraction = 0.65f, limitFraction = 0.5f),
             minUsed = false,
             smbLine = "SMB on"
         ),
+        inRange = TbrCheck(TbrCheckKind.IN_RANGE, "16.0", "9.6", "7.8", leftUsed = false, holds = false, used = false, note = "Not used: SMB is on."),
         smbLowTemp = TbrSmbLowTemp(
-            naive = "1.6", minIob = "3.2", target = "4.8", duration = "30 min",
-            average = "2.4", naiveFraction = 0.08f, minIobFraction = 0.46f, averageFraction = 0.27f, targetFraction = 0.83f,
-            bars = TbrRateBars(askedFraction = 23 / 60f, askedMinutes = 23, asked = "-0.23 U · 23 min", pumpFraction = 0.5f, pumpRateFraction = 0.23f, pump = "-0.23 U · 30 min",
-                askedInfo = "The SMB route asks to hold back 0.23 U: 23 min of the profile basal 0.60 U/h.", pumpInfo = "The pump holds back 0.23 U: 0.14 U/h for 30 min.", hold = true),
-            hold = TbrHoldBack(isf = "6.2", insulin = "0.23", basal = "0.60", minutes = "23", lowRate = "0.14")
+            naive = "1.6", minIob = "3.2", target = "4.8",
+            average = "2.4", naiveFraction = 0.08f, minIobFraction = 0.46f, averageFraction = 0.27f, targetFraction = 0.83f
         ),
+        calc = TbrCalc(
+            situation = TbrSituation.SMB_LOW,
+            hold = TbrHoldBack(target = "4.8", average = "2.4", isf = "6.2", insulin = "0.23", lowRate = TbrLowRate(basal = "0.89", minutes = "23", raw = "0.207", rate = "0.21")),
+            minutes = TbrMinutesSteps(insulin = "0.23", basal = "0.60", raw = "23.0", whole = 23, final = 23, axis = 60),
+            fixedMinutes = true
+        ),
+        rateBars = TbrRateBars(askedFraction = 23 / 60f, askedMinutes = 23, asked = "-0.23 U · 23 min", pumpFraction = 0.5f, pumpRateFraction = 0.23f, pump = "-0.23 U · 30 min",
+            askedInfo = "The SMB route asks to hold back 0.23 U: 23 min of the profile basal 0.60 U/h.", pumpInfo = "The pump holds back 0.23 U: 0.14 U/h for 30 min.", hold = true),
         basal = basal(newTemp = 0.0, noSmb = 2.0)
     )
 
-    /** Any other path: only the reason. */
+    /** Low glucose suspend: the guard is below the low limit, a zero temp of 90 min. */
     val tbrOtherPath = tbrHighTemp.copy(
         lines = listOf(DialogLine("Profile basal: 0.60 U/h"), DialogLine("Temp basal: 0.00 U/h", emphasis = LineEmphasis.VALUE)),
-        noSmb = TbrOption(BarValue("0.00", 0f), active = true),
-        state = StateBoxState("Zero temp", "BG or the guard is below the low limit.", StateTone.BAD),
+        tempBar = BarValue("0.00 · 90m", 0f),
+        state = StateBoxState("Zero temp · 0.00 U/h · 90 min", "BG or the guard is below the low limit.", StateTone.BAD),
+        decisionAt = TbrDecisionAt.GUARD,
+        decisionTone = DecisionTone.STOP,
         guardBar = SmbGuardBar(
             points = listOf(GuardBarMark(0.3f, "3.6", PredictionCurve.IOB, partOfGuard = true)),
             lowFraction = 0.36f, low = "3.9", guardFraction = 0.3f, guard = "3.6", allowed = false,
             guardFrom = listOf(PredictionCurve.IOB), minBgFraction = 0.7f, minBg = "5.6", eventualFraction = 0.5f, eventual = "4.4", eventualOk = false
         ),
-        route = TbrRouteState(TbrRoute.ZERO_TEMP, withSmb = true, lowQuestion = "Guard 3.6 < low 3.9?", eventualQuestion = "Eventual 4.2 < min BG 5.5?"),
-        needed = null,
-        rate = null,
-        reason = "minGuardBG 3.6 < 3.9"
+        // No carbs, UAM off: the IOB line is the guard
+        mix = SmbGuardMix(
+            parts = listOf(PredictionCurve.IOB to "3.6"), guard = "3.6", iobOnly = true,
+            eventual = SmbEventual(naive = "4.0", dev = "0.4", cob = null, uam = null, eventual = "4.4", from = null, minDelta = "0.05")
+        ),
+        calc = TbrCalc(
+            situation = TbrSituation.LOW_GUARD,
+            lowGuard = TbrLowGuard(value = "3.6", isBg = false, low = "3.9", target = "5.5", guard = "3.6", isf = "2.2", worstCase = "0.86"),
+            minutes = TbrMinutesSteps(insulin = "0.86", basal = "0.60", raw = "86.0", whole = 86, stepped = 90, lo = 30, hi = 120, final = 90)
+        ),
+        rateBars = null,
+        reason = ""
     )
 
     private val cobDeviations = listOf(0.1, -0.2, 0.3, 0.2, 0.0, 0.4, 1.0, 1.2, 1.4, 1.3, 1.2, 1.0, 0.8, 0.7, 0.6, 0.56)
@@ -387,7 +420,7 @@ internal object ChipDetailsSamples {
                     deviationY = devY(cobDeviations[i]),
                     minUsed = cobDeviations[i] < 0.44,
                     absorptionY = devY(0.0) + (1f - devY(0.0)) * (maxOf(cobDeviations[i], 0.44) / 1.5).toFloat(),
-                    minAbsorptionY = devY(0.0) + (1f - devY(0.0)) * (0.44 / 1.5).toFloat()
+                    minDeviationY = devY(0.44)
                 )
             },
             zeroY = devY(0.0),

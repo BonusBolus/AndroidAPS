@@ -6,6 +6,7 @@ import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.objects.extensions.round
 import app.aaps.core.ui.CoreUiStrings
+import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.fraction
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.niceRange
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.round
@@ -29,11 +30,16 @@ class IobDetailsBuilder(
         val bolus = iobCobCalculator.calculateIobFromBolus().round().iob
         val basal = iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended().round().basaliob
         val total = bolus + basal
-        val lines = listOf(
-            DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.bolus_iob_label), source.insulinUnits(bolus))),
-            DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.treatments_wizard_basaliob_label), source.insulinUnits(basal))),
-            DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.iob), source.insulinUnits(total)), LineEmphasis.VALUE)
-        )
+        val run = source.loopRun()
+        val lines = buildList {
+            add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.bolus_iob_label), source.insulinUnits(bolus))))
+            add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.treatments_wizard_basaliob_label), source.insulinUnits(basal))))
+            add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.iob), source.insulinUnits(total)), LineEmphasis.VALUE))
+            // The loop counts basal IOB against the profile basal × the sensitivity ratio, so its IOB can differ from the one above
+            run?.rt?.IOB?.let { add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_iob_in_loop), source.insulinUnits(it)))) }
+            run?.let { add(source.runLine(it.time)) }
+            if (source.isClient) add(DialogLine(rh.gs(UiStrings.chip_details_client_iob)))
+        }
         val now = nowBar(bolus, basal)
         return IobDetailsUiState(
             lines = lines,

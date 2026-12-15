@@ -1,5 +1,8 @@
 package app.aaps.ui.compose.overview.chips.dialogs
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -30,6 +33,10 @@ class ChipDetailsDialogsTest {
     val compose = createComposeRule()
 
     private fun assertShown(vararg texts: String) = texts.forEach { compose.onAllNodesWithText(it).onFirst().assertExists() }
+
+    /** Taps the value whose tap action has [label] (an equation term that opens a popup). */
+    private fun tapAction(label: String) =
+        compose.onNode(SemanticsMatcher("tap: $label") { it.config.getOrNull(SemanticsActions.OnClick)?.label == label }).performScrollTo().performClick()
 
     @Test
     fun `autosens dialog shows the bars and the sum`() {
@@ -90,10 +97,10 @@ class ChipDetailsDialogsTest {
     }
 
     @Test
-    fun `temp basal dialog shows two steps on the high temp path`() {
+    fun `temp basal dialog shows the calculation on the high temp path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp, onDismiss = {}) }
-        // The sum of the rate is shown before its rate charts
-        assertShown("max 2.0 U/h", "Pred ↓", "0.86", "Basal 0.89", "2.61", "Asked: 2.61 U/h", "Without SMB", "With SMB")
+        // The title of the situation, then the sum of the rate, before its rate charts
+        assertShown("max 2.0 U/h", "Pred ↓", "High temp without SMB", "0.86", "0.89", "2.61", "Asked: 2.61 U/h")
         compose.onAllNodesWithText("Min IOB").assertCountEquals(0)
         compose.onNodeWithContentDescription("Predicted BG for +4h. Lowest 9.6, eventual 16.0, target 4.8").assertExists()
     }
@@ -102,14 +109,10 @@ class ChipDetailsDialogsTest {
     fun `temp basal dialog shows the low temp step on the smb path`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
         compose.onNodeWithContentDescription("Naive 1.6, IOB lowest 3.2, average 2.4, target 4.8").assertExists()
-        assertShown("Without SMB", "With SMB", "Asked: -0.23 U · 23 min", "Pump: -0.23 U · 30 min", "The SMB gives insulin now, so the loop holds basal back for a while.")
+        assertShown("Low temp: hold back basal after SMB", "Asked: -0.23 U · 23 min", "Pump: -0.23 U · 30 min")
         // The long text of a rate chart label opens on a tap
         compose.onNodeWithText("Pump: -0.23 U · 30 min").performScrollTo().performClick()
         assertShown("The pump holds back 0.23 U: 0.14 U/h for 30 min.")
-        compose.onAllNodesWithText("OK").onLast().performClick()
-        // The option bar explains itself on a tap on "With SMB"; the section title comes before the bar label now
-        compose.onAllNodesWithText("With SMB").onLast().performScrollTo().performClick()
-        assertShown("With SMB: SMB 0.30 U is given anyway.")
     }
 
     @Test
@@ -147,10 +150,41 @@ class ChipDetailsDialogsTest {
     }
 
     @Test
-    fun `temp basal dialog shows the reason and no sum for another path`() {
+    fun `temp basal dialog shows the minutes of a low glucose suspend`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrOtherPath, onDismiss = {}) }
-        assertShown("minGuardBG 3.6 < 3.9")
+        // The rounding of the minutes is a step of its own: 86.0, 86, 90
+        assertShown("Zero temp: guard below low", "0.86", "86.0", "86", "90")
+        compose.onNodeWithContentDescription("86", substring = true).assertExists()
         compose.onAllNodesWithText("Lowest").assertCountEquals(0)
+    }
+
+    @Test
+    fun `the guard of a low glucose suspend opens how the guard is made, without eventual BG`() {
+        compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrOtherPath, onDismiss = {}) }
+        tapAction("Guard calculation")
+        assertShown("Guard calculation", "Guard = IOB lowest (no carbs, UAM off).")
+        // Eventual BG is not part of this sum
+        compose.onAllNodesWithText("Naive plus dev", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `eventual BG of the low path opens how it is made`() {
+        val eventual = SmbEventual(naive = "4.0", dev = "0.4", cob = null, uam = null, eventual = "4.4", from = null, minDelta = "0.05")
+        val needed = TbrNeeded(
+            lowest = "4.4", target = "4.8", isf = "2.2", insulinReq = "-0.36", insulinReqText = "-0.36 U", lowPath = true, lowestIsEventual = true, eventualSum = eventual
+        )
+        val state = ChipDetailsSamples.tbrHighTemp.copy(calc = TbrCalc(TbrSituation.LOW_TEMP, needed = needed))
+        compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(state, onDismiss = {}) }
+        tapAction("Eventual BG: the highest end")
+        assertShown("Eventual BG: the highest end", "0.4")
+        compose.onAllNodesWithText("Naive plus dev, then raised", substring = true).onFirst().assertExists()
+    }
+
+    @Test
+    fun `the lowest BG of the high temp opens the min step first`() {
+        compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp, onDismiss = {}) }
+        tapAction("Lowest BG calculation")
+        assertShown("Lowest BG = 9.6: the lower of Pred ↓ and eventual BG. The steps below show how each is made.", "16.0")
     }
 
     @Test
@@ -184,8 +218,8 @@ class ChipDetailsDialogsTest {
     }
 
     @Test
-    fun `temp basal dialog shows the smb line and the state box`() {
+    fun `temp basal dialog shows the smb line and the decision line`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp, onDismiss = {}) }
-        assertShown("SMB off", "High temp", "More insulin is needed.")
+        assertShown("SMB off: no SMB rule on", "High temp · 2.00 U/h · 30 min", "More insulin is needed.")
     }
 }

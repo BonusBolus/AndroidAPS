@@ -117,6 +117,18 @@
   average to ZT ↓ is two bars. Max SMB popup: IOB and the insulin for COB as two bars.
 - Temp basal dialog: no max delta row; above min delta "SMB on" or "SMB off: reason". Fix: min delta and the
   route now use the final SMB state (smbEnabled is stored before the guard and max delta switch SMB off).
+- SMB and temp basal dialogs: the decision line and the state box are one element, the box in the middle of the
+  line. SMB: the line goes right after the part that blocked or decided (guard, BG change, max IOB, SMB sum,
+  interval); SMB setting off puts it above the loop timer.
+- Temp basal dialog: the decision line (red for a zero temp, blue for any other rate) goes after the part that
+  decided, the parts after it are faded. Then a calculation for that situation (14 situations), with a title that
+  says why: the checks, the insulin needed, `basal + 2 × needed`, `max( 0 , min( rate , max basal ) )`, the pump
+  rate, and the minutes `60 × U ÷ basal` with each rounding as its own step and a picture of the rounding to 30
+  min. ISF and max BG open where they come from. Then the asked/pump bars and profile, algorithm and temp bars.
+  The BG in each `target − BG` sum opens where it comes from: the guard (low glucose suspend), eventual BG (low
+  temp) and the lowest BG (high temp: the min( Pred ↓ , eventual ) bars first, then how each is made).
+- Algorithm: determine_basal stores two flags for the dialog: low glucose suspend skipped (IOB very low, BG
+  rising) and the temp cancelled at 55 min past the hour. Display only: no calculation changed.
 ## UI
 
 - Overview: show the profile glucose target and the current sensitivity-adjusted target, with the active target highlighted. Use a direction arrow for the adjusted target.

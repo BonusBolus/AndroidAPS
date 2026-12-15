@@ -221,19 +221,31 @@ class SmbDetailsBuilder(
     }
 
     /**
-     * After which part of the dialog the run decided, in the order of `DetermineBasalSMB`: the short text and the
-     * tone of the line. [title] is the title of the state box, used where it says it best.
+     * After which part of the dialog the run decided, in the order of `DetermineBasalSMB`: the title of the box in the
+     * decision line and the tone of the line. [title] is the title of the state box, used where it says it best.
      */
     internal fun decision(d: RtDetails?, given: Boolean, chain: SmbChain?, title: String): Triple<SmbDecisionAt, String, DecisionTone> {
         val rh = source.rh
         val state = smbState(d)
         return when {
             d == null                                -> Triple(SmbDecisionAt.TOP, title, DecisionTone.NEUTRAL)
+            // The loop mode or the limits: decided before the run
+            state == SmbState.OFF && d.microBolusAllowed == false -> Triple(SmbDecisionAt.BEFORE_RUN, title, DecisionTone.STOP)
+            // The conditions of the run (temp target, COB): decided before the predictions
             state == SmbState.OFF                    -> Triple(SmbDecisionAt.TOP, title, DecisionTone.STOP)
-            state == SmbState.BLOCKED                -> Triple(SmbDecisionAt.CHECKS, title, DecisionTone.STOP)
-            state == SmbState.NOT_REACHED            -> Triple(if (d.basalIobAboveMax == true) SmbDecisionAt.IOB else SmbDecisionAt.CHECKS, title, DecisionTone.STOP)
-            chain?.negative == true                  -> Triple(SmbDecisionAt.SMB, rh.gs(UiStrings.chip_details_decision_no_insulin), DecisionTone.STOP)
-            chain != null && chain.step.isNotEmpty() && chain.stepCount == 0 -> Triple(SmbDecisionAt.SMB, rh.gs(UiStrings.chip_details_decision_too_small), DecisionTone.STOP)
+            // The guard is checked before max delta
+            state == SmbState.BLOCKED                -> Triple(if (d.smbBlockedByGuard == true) SmbDecisionAt.GUARD else SmbDecisionAt.DELTA, title, DecisionTone.STOP)
+            state == SmbState.NOT_REACHED            -> Triple(
+                when {
+                    d.lowGuardZeroTemp == true || d.cancelBeforeHour == true -> SmbDecisionAt.GUARD
+                    d.basalIobAboveMax == true                              -> SmbDecisionAt.IOB
+                    else                                                    -> SmbDecisionAt.DELTA
+                },
+                title,
+                DecisionTone.STOP
+            )
+            chain?.negative == true                  -> Triple(SmbDecisionAt.SMB, title, DecisionTone.STOP)
+            chain != null && chain.step.isNotEmpty() && chain.stepCount == 0 -> Triple(SmbDecisionAt.SMB, title, DecisionTone.STOP)
             d.smbTooSoon == true                     -> Triple(SmbDecisionAt.END, rh.gs(UiStrings.chip_details_decision_wait), DecisionTone.STOP)
             given                                    -> Triple(SmbDecisionAt.END, title, DecisionTone.GO)
             else                                     -> Triple(SmbDecisionAt.END, title, DecisionTone.NEUTRAL)

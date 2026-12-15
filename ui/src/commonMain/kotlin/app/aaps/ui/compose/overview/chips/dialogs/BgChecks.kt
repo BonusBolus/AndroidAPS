@@ -178,34 +178,36 @@ internal fun guardCurveName(curve: PredictionCurve): String = when (curve) {
 private enum class GuardTarget { LOW, MIN_BG, GUARD }
 
 /**
- * The BG checks of the loop, the same in the SMB and the temp basal dialog: the guard line with what the guard
- * is made of, a divider, then the delta rows. Each has a small title in its colour. The guard, the low value and
- * min BG each open their own popup.
+ * The guard check: the guard line with its labels and the COB/UAM share bar, with a pass mark. A tap on a label opens
+ * how that value is made. The same in the SMB and the temp basal dialog.
  */
 @Composable
-internal fun BgChecks(bar: SmbGuardBar?, delta: DeltaCheck?, mix: SmbGuardMix?, lowSource: SmbLowSource?) {
+internal fun GuardChecks(bar: SmbGuardBar, mix: SmbGuardMix?, lowSource: SmbLowSource?) {
     var open by remember { mutableStateOf<GuardTarget?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-        bar?.let {
-            val showMix = if (mix != null) ({ open = GuardTarget.GUARD }) else null
-            SectionHeader(stringResource(UiStrings.chip_details_guard_label), MaterialTheme.colorScheme.onSurface, onTitleClick = showMix, passed = it.passed)
-            GuardBar(
-                bar = it,
-                onClick = { target -> if (target != GuardTarget.LOW || lowSource != null) if (target != GuardTarget.GUARD || mix != null) open = target }
-            )
-            GuardShares(it.shares)
-        }
-        if (bar != null && delta != null) SoftDivider()
-        delta?.let {
-            SectionHeader(stringResource(UiStrings.chip_details_delta_title), AapsTheme.generalColors.bgDelta, passed = it.passed)
-            DeltaRows(it)
-        }
+        val showMix = if (mix != null) ({ open = GuardTarget.GUARD }) else null
+        SectionHeader(stringResource(UiStrings.chip_details_guard_label), MaterialTheme.colorScheme.onSurface, onTitleClick = showMix, passed = bar.passed)
+        GuardBar(
+            bar = bar,
+            onClick = { target -> if (target != GuardTarget.LOW || lowSource != null) if (target != GuardTarget.GUARD || mix != null) open = target }
+        )
+        GuardShares(bar.shares)
     }
     when (open) {
         GuardTarget.GUARD  -> mix?.let { GuardMixDialog(it, onDismiss = { open = null }) }
         GuardTarget.LOW    -> lowSource?.let { LowSourceDialog(it, onDismiss = { open = null }) }
-        GuardTarget.MIN_BG -> bar?.let { MinBgDialog(it.minBg, onDismiss = { open = null }) }
+        GuardTarget.MIN_BG -> MinBgDialog(bar.minBg, onDismiss = { open = null })
         null               -> Unit
+    }
+}
+
+/** The delta check: the purple delta rows with a pass mark, after a soft divider when [divider]. */
+@Composable
+internal fun DeltaChecks(delta: DeltaCheck, divider: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
+        if (divider) SoftDivider()
+        SectionHeader(stringResource(UiStrings.chip_details_delta_title), AapsTheme.generalColors.bgDelta, passed = delta.passed)
+        DeltaRows(delta)
     }
 }
 

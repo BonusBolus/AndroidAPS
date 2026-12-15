@@ -57,7 +57,9 @@ class AutosensDetailsBuilder(
             if (source.isClient) add(DialogLine(source.rh.gs(UiStrings.chip_details_client_autosens)))
             if (isEmpty()) add(source.noDataLine())
         }
-        val isfIsAverage = IsfForCarbs.load(persistenceLayer, now, now).averageMgdl(now) != null
+        // The ISF of the autosens result: the average ISF at the time it was made
+        val at = last?.time ?: now
+        val isfIsAverage = IsfForCarbs.load(persistenceLayer, at, at).averageMgdl(at) != null
         val autosensHistory = ads.dataLock.withLock {
             val table = ads.autosensDataTable
             (0 until table.size()).map { table.valueAt(it) }.filter { it.time > now - T.hours(24).msecs() }.map { it.time to it.autosensResult.ratio }
@@ -69,7 +71,10 @@ class AutosensDetailsBuilder(
             // A client gets no 8 h / 24 h values from the main phone: that part is not shown there
             calc = if (source.isClient) null else last?.let { calc(it, isfIsAverage) },
             tdd = if (rt?.runningDynamicIsf == true && algorithmRatio != null) rt.details?.let { tdd(it, algorithmRatio) } else null,
-            history = history(autosensHistory, results, now, showBand = ratioSource == RatioSource.AUTOSENS)
+            history = history(autosensHistory, results, now, showBand = ratioSource == RatioSource.AUTOSENS),
+            // UNKNOWN or no run: not faded, there is nothing that says it was not used
+            calcNotUsed = ratioSource != null && ratioSource != RatioSource.AUTOSENS && ratioSource != RatioSource.UNKNOWN,
+            notUsedNote = sourceNote(ratioSource).orEmpty()
         )
     }
 
@@ -99,9 +104,10 @@ class AutosensDetailsBuilder(
                 false -> RatioSource.DYN_NO_ADJUST
                 null  -> RatioSource.UNKNOWN
             }
+            // A temp target ratio replaces the ratio the algorithm got, also when autosens is off (then 1.00)
+            autosensRatio != null && rt.sensitivityRatio != null && df.to2Decimal(autosensRatio) != df.to2Decimal(rt.sensitivityRatio ?: 1.0) -> RatioSource.TEMP_TARGET
             autosensUsed == false -> RatioSource.AUTOSENS_OFF
             autosensUsed == null  -> RatioSource.UNKNOWN
-            autosensRatio != null && rt.sensitivityRatio != null && df.to2Decimal(autosensRatio) != df.to2Decimal(rt.sensitivityRatio ?: 1.0) -> RatioSource.TEMP_TARGET
             else                  -> RatioSource.AUTOSENS
         }
     }
@@ -139,19 +145,34 @@ class AutosensDetailsBuilder(
             )
         }
         val ratioText = df.to2Decimal(result.ratio)
-        val limited = min(max(min(round(ratio8h, 2), round(ratio24h, 2)), autosensMin), autosensMax)
+        // SensitivityOref1Plugin takes the 8 h ratio only when it is lower (raw values, a tie takes 24 h); hoursUsed says which
+        val used8h = result.hoursUsed?.let { it == 8 } ?: (ratio8h < ratio24h)
+        val picked = if (used8h) ratio8h else ratio24h
+        // fillResult: clamp to the limits, then use only a part of it with too little data, then round to 0.01
+        val clamped = min(max(picked, autosensMin), autosensMax)
+        val factor = result.dataFactor ?: 1.0
+        val shown = if (factor < 1.0) factor * (round(clamped, 2) - 1) + 1 else clamped
         return AutosensCalc(
             autosensValue = source.rh.gs(CoreUiStrings.units_format_percent, (result.ratio * 100).roundToInt()),
             bgUnit = source.bgUnit,
             deviations = strips(result),
             // min() of the two rounded ratios: a tie uses both
-            period8h = period(median8h, ratio8h).copy(used = round(ratio8h, 2) <= round(ratio24h, 2)),
-            period24h = period(median24h, ratio24h).copy(used = round(ratio24h, 2) <= round(ratio8h, 2)),
+            period8h = period(median8h, ratio8h).copy(used = used8h),
+            period24h = period(median24h, ratio24h).copy(used = !used8h),
             autosensRatio = ratioText,
             minLabel = df.to2Decimal(autosensMin),
             maxLabel = df.to2Decimal(autosensMax),
-            // Less than 24 h of data uses only a part of the ratio (fillResult)
-            approx = df.to2Decimal(limited) != ratioText || (result.dataFactor ?: 1.0) != 1.0,
+            // Only rounding: the clamp and the data part are shown as their own steps
+            approx = df.to2Decimal(shown) != ratioText,
+            picked = df.to2Decimal(picked),
+            clamped = df.to2Decimal(clamped),
+            clampedBy = when {
+                picked < autosensMin -> df.to2Decimal(autosensMin)
+                picked > autosensMax -> df.to2Decimal(autosensMax)
+                else                 -> ""
+            },
+            clampedAtMin = picked < autosensMin,
+            dataFactor = if (factor < 1.0) df.to2Decimal(factor) else "",
             isfIsAverage = isfIsAverage,
             dataNote = result.dataFactor?.takeIf { it < 1.0 }?.let { source.rh.gs(UiStrings.chip_details_too_little_data, (it * 100).roundToInt()) }.orEmpty(),
             limits = limits(ratio8h, ratio24h, result.ratio),
@@ -258,7 +279,8 @@ class AutosensDetailsBuilder(
         val carbs24h = d.carbsLast24H ?: return null
         val carbs7d = d.carbs7D ?: return null
         val df = source.decimalFormatter
-        val tddRatio = if (last24h > 0.0 && week > 0.0) last24h / week else 1.0
+        val insulinUsed = last24h > 0.0 && week > 0.0
+        val tddRatio = if (insulinUsed) last24h / week else 1.0
         val carbsUsed = carbs24h != 0.0 && carbs7d != 0.0 && d.carbs7DAllDaysHaveCarbs == true
         val carbsRatio = if (carbsUsed) carbs24h / carbs7d else 1.0
         val carbsFactor = if (carbsUsed) ((carbsRatio - 1.0) * 0.6) + 1.0 else 1.0
@@ -288,6 +310,12 @@ class AutosensDetailsBuilder(
             carbsLast24h = BarValue(grams(carbs24h), (carbs24h / carbsLargest).toFloat()),
             carbs7dAvg = BarValue(grams(carbs7d), (carbs7d / carbsLargest).toFloat()),
             carbsFactor = df.to2Decimal(carbsFactor),
+            insulinNote = if (insulinUsed) "" else rh.gs(UiStrings.chip_details_tdd_insulin_not_used),
+            carbsNote = when {
+                carbsUsed                              -> ""
+                d.carbs7DAllDaysHaveCarbs != true      -> rh.gs(UiStrings.chip_details_tdd_carbs_not_all_days)
+                else                                   -> rh.gs(UiStrings.chip_details_tdd_carbs_zero)
+            },
             algorithmRatio = df.to2Decimal(algorithmRatio),
             algorithmPercent = source.rh.gs(CoreUiStrings.units_format_percent, (algorithmRatio * 100).roundToInt()),
             scale = scale,

@@ -7,10 +7,12 @@ import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.objects.aps.IsfForCarbs
 import app.aaps.core.ui.CoreUiStrings
+import app.aaps.ui.UiStrings
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.fraction
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.niceRange
 import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.round
 import dev.zacsweers.metro.Inject
+import kotlin.math.exp
 import kotlin.math.ln
 
 /**
@@ -30,19 +32,40 @@ class IsfDetailsBuilder(
         val rt = source.lastRt()
         val profile = profileFunction.getProfile()
         val isfForCarbs = IsfForCarbs.load(persistenceLayer, now, now)
-        val variableSens = rt?.variable_sens?.takeIf { it > 0.0 }
+        // AutoISF also writes variable_sens when it doses with another ISF: only a dynamic ISF run uses it
+        val variableSens = rt?.variable_sens?.takeIf { it > 0.0 && rt.runningDynamicIsf }
+        val details = rt?.details
+        val dynamic = if (variableSens != null && details != null) dynamic(details, variableSens) else null
         val lines = buildList {
             profile?.let { add(DialogLine(source.rh.gs(CoreUiStrings.isf_profile, source.bgValue(it.getProfileIsfMgdl())))) }
             variableSens?.let { add(DialogLine(source.rh.gs(CoreUiStrings.isf_variable, source.bgValue(it)), LineEmphasis.VARIABLE)) }
+            dynamic?.dosingIsf?.let { add(DialogLine(source.rh.gs(UiStrings.chip_details_dosing_isf_line, it))) }
             profile?.let { add(DialogLine(source.rh.gs(CoreUiStrings.isf_for_carbs, source.bgValue(isfForCarbs.isfMgdl(it, now))), LineEmphasis.AVERAGE)) }
             if (isEmpty()) add(source.noDataLine())
         }
-        val details = rt?.details
         return IsfDetailsUiState(
             lines = lines,
             bgUnit = source.bgUnit,
-            dynamic = if (rt?.runningDynamicIsf == true && variableSens != null && details != null) dynamic(details, variableSens) else null,
+            dynamic = dynamic,
+            fixed = if (rt != null && variableSens == null && profile != null) fixed(profile.getIsfMgdl("IsfDetailsBuilder"), rt.sensitivityRatio, details?.sens) else null,
             average = isfForCarbs.valuesMgdl(now)?.let { average(it, now) }
+        )
+    }
+
+    /**
+     * Without dynamic ISF the loop doses with `round( profile ISF ÷ ratio , 1 )` (determine_basal `sens`).
+     * The profile ISF is the one of now; the run was at most a few minutes ago, so "≈" shows when it changed.
+     */
+    internal fun fixed(profileIsfMgdl: Double, ratio: Double?, sensMgdl: Double?): IsfFixed? {
+        val r = ratio?.takeIf { it > 0.0 } ?: return null
+        val sens = sensMgdl ?: return null
+        val df = source.decimalFormatter
+        val shown = source.bgRounded(profileIsfMgdl) / round(r, 2)
+        return IsfFixed(
+            profileIsf = source.bg(profileIsfMgdl),
+            ratio = df.to2Decimal(r),
+            isf = source.bg(sens),
+            approx = (if (source.isMmol) df.to1Decimal(shown) else df.to0Decimal(shown)) != source.bg(sens)
         )
     }
 
@@ -62,36 +85,46 @@ class IsfDetailsBuilder(
         // The parts as calculateRawDynIsf adds them, before the factor
         val last8h = ((1.4 * last4h) + (0.6 * last8to4h)) * 3
         val tdd = (last8h * 0.33) + (week * 0.34) + (day * 0.33)
-        val factor = adjustment / 100.0 * multiplier
+        val adjust = adjustment / 100.0
         val bgTerm = ln((bgMgdl / divisor) + 1)
         val k = if (source.isMmol) K_MGDL / MGDL_PER_MMOL else K_MGDL
         val isf = source.bg(variableSensMgdl)
-        val shown = k / (round(tdd, 1) * round(factor, 2) * round(bgTerm, 2))
+        val shown = k / (round(tdd, 1) * round(adjust, 2) * round(multiplier, 2) * round(bgTerm, 2))
         val shownText = if (source.isMmol) df.to1Decimal(shown) else df.to0Decimal(shown)
         val largest = maxOf(last8h, day, week).takeIf { it > 0.0 } ?: 1.0
         fun units(u: Double) = rh.gs(CoreUiStrings.value_with_unit, df.to1Decimal(u), rh.gs(CoreUiStrings.insulin_unit_shortname))
         fun share(p: Int) = rh.gs(CoreUiStrings.units_format_percent, p)
+        // The dosing ISF (future_sens) is 1800 ÷ ( TDD × ln( dosing BG ÷ divisor + 1 ) ): its BG is found back from it
+        val dosingMgdl = (d.insulinReqSens ?: d.lowTempSens)?.takeIf { it > 0.0 }
+        val dosingBg = dosingMgdl?.let { divisor * (exp(K_MGDL / (weighted * it)) - 1) }?.takeIf { it.isFinite() && it > 0.0 }
+        val bgShown = source.bgRounded(bgMgdl)
+        val divisorShown = if (source.isMmol) round(divisor / MGDL_PER_MMOL, 1) else divisor
         return IsfDynamic(
             tdd = units(tdd),
             tddLast8h = BarValue(units(last8h), (last8h / largest).toFloat(), share(33)),
+            last4h = df.to1Decimal(last4h),
+            last8to4h = df.to1Decimal(last8to4h),
             tdd1d = BarValue(units(day), (day / largest).toFloat(), share(33)),
             tdd7dAvg = BarValue(units(week), (week / largest).toFloat(), share(34)),
-            curve = curve(weighted, divisor, bgMgdl),
+            curve = curve(weighted, divisor, bgMgdl, dosingBg),
             k = df.to0Decimal(k),
             tddValue = df.to1Decimal(tdd),
-            factor = df.to2Decimal(factor),
+            adjustment = df.to2Decimal(adjust),
+            profileFactor = df.to2Decimal(multiplier),
             bgTerm = df.to2Decimal(bgTerm),
             isf = isf,
             bg = source.bg(bgMgdl),
             divisor = if (source.isMmol) df.to1Decimal(divisor / MGDL_PER_MMOL) else df.to0Decimal(divisor),
-            approx = shownText != isf
+            approx = shownText != isf,
+            bgTermApprox = df.to2Decimal(ln(bgShown / divisorShown + 1)) != df.to2Decimal(bgTerm),
+            dosingIsf = dosingMgdl?.let { source.bg(it) }
         )
     }
 
     /** ISF at each BG with the TDD of this run: `1800 ÷ ( TDD × ln( BG ÷ divisor + 1 ) )`. */
-    private fun curve(weightedTdd: Double, divisor: Double, bgMgdl: Double): IsfCurve {
-        val bgLow = minOf(CURVE_LOW_MGDL, bgMgdl)
-        val bgHigh = maxOf(CURVE_HIGH_MGDL, bgMgdl)
+    private fun curve(weightedTdd: Double, divisor: Double, bgMgdl: Double, dosingBgMgdl: Double?): IsfCurve {
+        val bgLow = minOf(CURVE_LOW_MGDL, bgMgdl, dosingBgMgdl ?: bgMgdl)
+        val bgHigh = maxOf(CURVE_HIGH_MGDL, bgMgdl, dosingBgMgdl ?: bgMgdl)
         fun isf(bg: Double) = K_MGDL / (weightedTdd * ln((bg / divisor) + 1))
         val bgs = (0..CURVE_POINTS).map { bgLow + (bgHigh - bgLow) * it / CURVE_POINTS }
         val (xRange, xTicks) = niceRange(source.bgValue(bgLow), source.bgValue(bgHigh), 3)
@@ -104,6 +137,7 @@ class IsfDetailsBuilder(
         return IsfCurve(
             points = bgs.map { point(it) },
             current = point(bgMgdl),
+            dosing = dosingBgMgdl?.let { point(it) },
             xTicks = source.valueTicks(xTicks, xRange.start, xRange.endInclusive, format),
             yTicks = source.valueTicks(yTicks, yRange.start, yRange.endInclusive, format)
         )

@@ -32,6 +32,9 @@ private const val FLOOR_ALPHA = 0.3f
 /** Alpha of the profile target line in the 24 h chart. */
 private const val PROFILE_ALPHA = 0.6f
 
+/** Alpha of the band of the range min BG … max BG on the target scale. */
+private const val RANGE_ALPHA = 0.35f
+
 /** How far under the track the lowest-target label sits: under the profile target label. */
 private val FLOOR_LABEL_OFFSET = 14.dp
 
@@ -76,8 +79,18 @@ data class TargetAdjustment(
     val fixed: String,
     /** The autosens ratio the algorithm used, plain number, e.g. "1.49". */
     val ratio: String,
-    /** True when rounding or the lowest possible target makes the shown numbers not give the target exactly: "≈". */
-    val approx: Boolean = false
+    /** The result of the sum before the lowest possible target, e.g. "78". The same as [algorithmTarget] when not [floored]. */
+    val sumTarget: String = algorithmTarget,
+    /** True when the sum gave less than the lowest possible target, so the target was raised to it: `max( 80 , 78 )`. */
+    val floored: Boolean = false,
+    /** True when rounding of the shown numbers makes them not give the sum exactly: "≈". */
+    val approx: Boolean = false,
+    /** The range min BG … max BG the run used after the same sum (no floor), 0..1 on the scale. Null when not stored. */
+    val rangeStart: Float? = null,
+    val rangeEnd: Float? = null,
+    /** min BG and max BG of that range, plain numbers. */
+    val minBg: String = "",
+    val maxBg: String = ""
 )
 
 /** Targets of the last 24 h, oldest first. Fractions of the plot. */
@@ -136,7 +149,7 @@ private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
     val floor = limitColor()
     val track = MaterialTheme.colorScheme.outlineVariant
     val surface = MaterialTheme.colorScheme.surfaceContainerHigh
-    val floorLabel = stringResource(UiStrings.chip_details_min, adjustment.floorTarget)
+    val floorLabel = stringResource(UiStrings.chip_details_autosens_floor, adjustment.floorTarget)
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(stringResource(CoreUiStrings.target_label), target, unit = adjustment.bgUnit)
         ScaleCanvas(
@@ -145,6 +158,13 @@ private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
             roomBelow = true
         ) { rect, text ->
             drawRoundRect(track, rect.topLeft, rect.size, CornerRadius(rect.height / 2))
+            // The range min BG … max BG of the run, as a band on the track
+            val rangeStart = adjustment.rangeStart
+            val rangeEnd = adjustment.rangeEnd
+            if (rangeStart != null && rangeEnd != null) {
+                val left = rect.xAt(rangeStart)
+                drawRoundRect(target.copy(alpha = RANGE_ALPHA), Offset(left, rect.top), rect.size.copy(width = rect.xAt(rangeEnd) - left), CornerRadius(rect.height / 2))
+            }
             val floorX = rect.xAt(adjustment.floorPosition)
             drawRoundRect(floor.copy(alpha = FLOOR_ALPHA), rect.topLeft, rect.size.copy(width = floorX - rect.left), CornerRadius(rect.height / 2))
             drawLine(floor, Offset(floorX, rect.top - rect.height), Offset(floorX, rect.bottom + rect.height), CHART_STROKE.toPx() / 2, pathEffect = dashEffect())
@@ -162,6 +182,9 @@ private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
             // The lowest possible target under its line, one row lower than the profile target so they do not meet
             text.draw(this, floorLabel, Offset(floorX, rect.bottom + FLOOR_LABEL_OFFSET.toPx()), below = true, color = floor, fontWeight = FontWeight.Normal)
         }
+        if (adjustment.rangeStart != null) LegendRow {
+            LegendItem(stringResource(UiStrings.chip_details_range_in_algorithm, adjustment.minBg, adjustment.maxBg), target.copy(alpha = RANGE_ALPHA), SwatchStyle.BOX)
+        }
     }
     EquationBox {
         EquationRow {
@@ -175,6 +198,17 @@ private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
             EquationOp(Op.PLUS)
             EquationTerm(adjustment.fixed, stringResource(UiStrings.chip_details_fixed))
             EquationOp(if (adjustment.approx) Op.APPROX else Op.EQUALS)
+            if (adjustment.floored) EquationTerm(adjustment.sumTarget, stringResource(UiStrings.chip_details_sum))
+            else EquationTerm(adjustment.algorithmTarget, stringResource(CoreUiStrings.target_label), target, result = true)
+        }
+        // The lowest possible target is a limit: the sum is struck, the floor is used
+        if (adjustment.floored) EquationRow {
+            EquationOp(Op.MAX_OPEN)
+            EquationTerm(adjustment.floorTarget, stringResource(UiStrings.chip_details_autosens_floor_label), limitColor(cut = true), limit = true)
+            EquationOp(Op.COMMA)
+            EquationTerm(adjustment.sumTarget, stringResource(UiStrings.chip_details_sum), struck = true)
+            EquationOp(Op.CLOSE)
+            EquationOp(Op.EQUALS)
             EquationTerm(adjustment.algorithmTarget, stringResource(CoreUiStrings.target_label), target, result = true)
         }
     }
@@ -186,7 +220,7 @@ private fun TargetAdjustmentContent(adjustment: TargetAdjustment) {
 private fun TargetHistoryChart(history: TargetHistory) {
     val target = AapsTheme.elementColors.tempTarget
     val floor = limitColor()
-    val floorLabel = stringResource(UiStrings.chip_details_min, history.floorTarget)
+    val floorLabel = stringResource(UiStrings.chip_details_autosens_floor, history.floorTarget)
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(stringResource(UiStrings.chip_details_last_24h), target, unit = history.bgUnit)
         // The algorithm target dashed, as the overview's algorithm target series; the target before it thin and solid
@@ -212,7 +246,7 @@ private fun TargetHistoryChart(history: TargetHistory) {
             marks = listOfNotNull(lastPoint?.let { point -> lastColor?.let { ChartMark(point, it, text = history.currentTarget, below = true) } })
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
-            LegendItem(stringResource(UiStrings.chip_details_profile_target), beforeColor, SwatchStyle.LINE)
+            LegendItem(stringResource(UiStrings.chip_details_target_before_autosens), beforeColor, SwatchStyle.LINE)
             LegendItem(stringResource(UiStrings.chip_details_algorithm_target), algorithmColor, SwatchStyle.DASHED_LINE)
             history.tempTargets.lastOrNull()?.let { LegendItem(stringResource(CoreUiStrings.temporary_target), it.reason.ttReasonColor(generalColors), SwatchStyle.LINE) }
             if (history.floorY != null) LegendItem(floorLabel, floor, SwatchStyle.DASHED_LINE)

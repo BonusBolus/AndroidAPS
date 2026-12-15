@@ -38,15 +38,26 @@ class TargetDetailsBuilder(
         val rt = source.lastRt()
         val details = rt?.details
         val tempTarget = persistenceLayer.getTemporaryTargetActiveAt(now)
-        val profileTarget = details?.profileTargetBG ?: profileFunction.getProfile()?.getTargetMgdl()
+        val run = source.loopRun()
+        // The temp target of the run, not of now: with one the run used it as is and never moved it
+        val runTempTarget = run?.let { persistenceLayer.getTemporaryTargetActiveAt(it.time) }
+        val profile = profileFunction.getProfile()
         val lines = buildList {
-            if (tempTarget != null)
-                add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.temp_target_management), pu.fromMgdlToStringWithUnits(tempTarget.target()))))
-            else if (profileTarget != null)
-                add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_profile_target), pu.fromMgdlToStringWithUnits(profileTarget))))
+            // profileTargetBG is the middle of min_bg and max_bg of the run: the temp target when one ran
+            val before = details?.profileTargetBG
+            when {
+                before != null ->
+                    add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_target_before_autosens), pu.fromMgdlToStringWithUnits(before))))
+                tempTarget != null ->
+                    add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.temp_target_management), pu.fromMgdlToStringWithUnits(tempTarget.target()))))
+                profile != null ->
+                    add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_profile_target), pu.fromMgdlToStringWithUnits(profile.getTargetMgdl()))))
+            }
             rt?.targetBG?.let { add(DialogLine(rh.gs(InterfacesStrings.confirmation_line, rh.gs(UiStrings.chip_details_algorithm_target), pu.fromMgdlToStringWithUnits(it)), LineEmphasis.VALUE)) }
             // The run time: a temp target set or ended after the run is not in "Target in algorithm" yet
-            source.loopRun()?.let { add(source.runLine(it.time)) }
+            run?.let { add(source.runLine(it.time)) }
+            if (run != null && runTempTarget?.id != tempTarget?.id)
+                add(DialogLine(rh.gs(if (runTempTarget == null) UiStrings.chip_details_tt_not_in_run else UiStrings.chip_details_tt_changed_after_run)))
             if (isEmpty()) add(source.noDataLine())
         }
         // The ratio of the target sum is autosens_data.ratio. A client has only the result: there it is the
@@ -56,7 +67,7 @@ class TargetDetailsBuilder(
         val to = details?.adjustedTargetBG
         val adjustment =
             if (details?.targetAdjusted == true && from != null && to != null && ratio != null && ratio > 0.0)
-                adjustment(from, to, ratio)
+                adjustment(from, to, ratio, details.thresholdMinBg, details.maxBg)
             else null
         // The running temp target in a box, with its name (the reason it was set)
         val box = tempTarget?.let { tt ->
@@ -75,18 +86,27 @@ class TargetDetailsBuilder(
         )
     }
 
-    internal fun adjustment(fromMgdl: Double, toMgdl: Double, ratio: Double): TargetAdjustment {
+    /**
+     * The target sum, and the range ([minBgMgdl] … [maxBgMgdl]) the run used after it. min_bg and max_bg move by the same sum,
+     * without the floor of 80, and feed the low threshold and the max BG checks.
+     */
+    internal fun adjustment(fromMgdl: Double, toMgdl: Double, ratio: Double, minBgMgdl: Double? = null, maxBgMgdl: Double? = null): TargetAdjustment {
         val df = source.decimalFormatter
-        val low = minOf(FLOOR_MGDL, fromMgdl, toMgdl) - MARGIN_MGDL
-        val high = maxOf(FLOOR_MGDL, fromMgdl, toMgdl) + MARGIN_MGDL
+        val bgRange = if (minBgMgdl != null && maxBgMgdl != null && maxBgMgdl >= minBgMgdl) minBgMgdl to maxBgMgdl else null
+        val low = minOf(FLOOR_MGDL, fromMgdl, toMgdl, bgRange?.first ?: toMgdl) - MARGIN_MGDL
+        val high = maxOf(FLOOR_MGDL, fromMgdl, toMgdl, bgRange?.second ?: toMgdl) + MARGIN_MGDL
         val (range, ticks) = niceRange(source.bgValue(low), source.bgValue(high), 4)
         val lo = range.start
         val hi = range.endInclusive
         val ratioText = df.to2Decimal(ratio)
-        // The sum with the numbers as they are shown. "≈" when rounding or the lowest target (80) makes it differ.
+        // The sum before the floor, as determine_basal makes it: round( ( target − 60 ) ÷ ratio ) + 60
+        val raw = round((fromMgdl - FIXED_MGDL) / ratio, 0) + FIXED_MGDL
+        val floored = raw < FLOOR_MGDL && toMgdl == FLOOR_MGDL
+        // The sum with the numbers as they are shown. "≈" only when rounding makes it differ.
         val fixed = source.bgRounded(FIXED_MGDL)
         val shown = (source.bgRounded(fromMgdl) - fixed) / round(ratio, 2) + fixed
         val algorithmTarget = source.bg(toMgdl)
+        val rawText = source.bg(raw)
         val shownText = if (source.isMmol) df.to1Decimal(shown) else df.to0Decimal(shown)
         return TargetAdjustment(
             bgUnit = source.bgUnit,
@@ -99,7 +119,13 @@ class TargetDetailsBuilder(
             floorTarget = source.bg(FLOOR_MGDL),
             fixed = source.bg(FIXED_MGDL),
             ratio = ratioText,
-            approx = shownText != algorithmTarget
+            sumTarget = rawText,
+            floored = floored,
+            approx = shownText != (if (floored) rawText else algorithmTarget),
+            rangeStart = bgRange?.let { fraction(source.bgValue(it.first), lo, hi) },
+            rangeEnd = bgRange?.let { fraction(source.bgValue(it.second), lo, hi) },
+            minBg = bgRange?.let { source.bg(it.first) }.orEmpty(),
+            maxBg = bgRange?.let { source.bg(it.second) }.orEmpty()
         )
     }
 

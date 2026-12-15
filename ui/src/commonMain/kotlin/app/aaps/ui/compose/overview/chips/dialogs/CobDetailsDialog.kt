@@ -88,7 +88,9 @@ data class CobDetailsUiState(
     /** The ISF is the average ISF; false: there is no average (dynamic ISF off), it is the profile ISF. */
     val isfIsAverage: Boolean = true,
     /** The newest 5 min absorbed nothing yet (carbs just entered): no sum, only a note. */
-    val notYet: Boolean = false
+    val notYet: Boolean = false,
+    /** True when the sensitivity plugin makes the MCI from the meal size (Sensitivity AAPS, Weighted Average), not from the setting. */
+    val mciDynamic: Boolean = false
 )
 
 /** `MCI × 12 × IC ÷ ISF = g/h`: the lowest absorption the COB calculation uses now. Plain numbers. */
@@ -124,6 +126,8 @@ data class CobView(val meals: List<CobMeal>, val chart: CobChart, val hours: Lis
 @Immutable
 data class CobMeal(
     val absorbed: Float,
+    /** The part the COB calculation dropped at the absorption cut-off, not absorbed. */
+    val dropped: Float = 0f,
     val remaining: Float,
     val future: Float = 0f,
     /** COB / carbs of this meal, with the part still to come in brackets as on the COB chip, e.g. "6 / 40 g", "6 / 40(10) g". */
@@ -180,8 +184,8 @@ data class CobPoint(
     val absorptionY: Float,
     /** Height of the BGI (the BG change the insulin explains) on the deviation scale, 0..1. */
     val bgiY: Float = 0f,
-    /** Height of the lowest absorption the calculation used here (min carb impact) on the left scale. Null when nothing was absorbing. */
-    val minAbsorptionY: Float? = null
+    /** Height of the min carb impact (BG per 5 min) on the deviation scale, 0..1. Null when nothing was absorbing. */
+    val minDeviationY: Float? = null
 )
 
 /** Meal lines close together share one badge: the badge label and the meal numbers (1-based) under it. */
@@ -247,9 +251,11 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                     value = meal.text,
                     segments = listOf(
                         TrackSegment(0f, meal.absorbed, absorbed),
-                        TrackSegment(meal.absorbed, meal.absorbed + meal.remaining, cob),
+                        // Dropped at the cut-off: not absorbed, so a hollow part
+                        TrackSegment(meal.absorbed, meal.absorbed + meal.dropped, absorbed, style = SegmentStyle.CUT),
+                        TrackSegment(meal.absorbed + meal.dropped, meal.absorbed + meal.dropped + meal.remaining, cob),
                         // Extended carbs still to come: they move into COB as time goes on
-                        TrackSegment(meal.absorbed + meal.remaining, meal.absorbed + meal.remaining + meal.future, cob, style = SegmentStyle.EXTENDED)
+                        TrackSegment(meal.absorbed + meal.dropped + meal.remaining, meal.absorbed + meal.dropped + meal.remaining + meal.future, cob, style = SegmentStyle.EXTENDED)
                     ),
                     numbered = true,
                     labelWeight = MEAL_LABEL_WEIGHT,
@@ -260,6 +266,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 LegendItem(stringResource(UiStrings.chip_details_absorbed), absorbed)
                 LegendItem(stringResource(CoreUiStrings.cob), cob)
                 if (view.meals.any { it.future > 0f }) LegendItem(stringResource(UiStrings.chip_details_to_come), cob, SwatchStyle.EXTENDED)
+                if (view.meals.any { it.dropped > 0f }) LegendItem(stringResource(UiStrings.chip_details_dropped_cut_off), absorbed, SwatchStyle.DASHED_BOX)
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
@@ -270,17 +277,15 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 onTitleClick = { info = CobInfo.ABS_DEV }
             )
             DetailsChart(
-                // Left scale: the carb absorption and the min carb impact of each 5 min
-                series = buildList {
-                    add(ChartSeries(chart.points.map { ChartPoint(it.x, it.absorptionY) }, absorptionLine))
-                    val min = chart.points.mapNotNull { p -> p.minAbsorptionY?.let { ChartPoint(p.x, it) } }
-                    if (min.size > 1) add(ChartSeries(min, minLine))
-                },
-                // Right scale: the deviations, and the BGI when switched on
+                // Left scale: the carb absorption of each 5 min
+                series = listOf(ChartSeries(chart.points.map { ChartPoint(it.x, it.absorptionY) }, absorptionLine)),
+                // Right scale: the deviations, the min carb impact (the calculation takes the larger) and the BGI when switched on
                 endSeries = buildList {
                     types.forEach { type ->
                         add(ChartSeries(chart.points.map { ChartPoint(it.x, if (it.type == type) it.deviationY else chart.zeroY) }, createColumnLine(deviationColor(type))))
                     }
+                    val min = chart.points.mapNotNull { p -> p.minDeviationY?.let { ChartPoint(p.x, it) } }
+                    if (min.size > 1) add(ChartSeries(min, minLine))
                     if (showBgi) add(ChartSeries(chart.points.map { ChartPoint(it.x, it.bgiY) }, bgiLine))
                 },
                 xTicks = chart.xTicks,
@@ -291,8 +296,8 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 zeroY = chart.zeroY,
                 // Meal lines close together share one badge; a tap on it lists the meals
                 vLines = badges.mapIndexed { i, b -> ChartVLine(b.x, badgeColor, b.label, tapId = i) },
-                // The dots where the minimum was used, on top of the deviation columns
-                marks = chart.points.filter { it.minUsed }.map { ChartMark(ChartPoint(it.x, it.absorptionY), failover, size = FAILOVER_DOT_RADIUS) },
+                // The dots where the minimum was used: on the MCI line, above the lower deviation column
+                marks = chart.points.filter { it.minUsed }.map { ChartMark(ChartPoint(it.x, it.minDeviationY ?: it.absorptionY), failover, size = FAILOVER_DOT_RADIUS) },
                 onTap = { i -> openBadge = badges.getOrNull(i) }
             )
             // The labels of the chart on one line with the BGI switch; a tap explains each
@@ -381,7 +386,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 CobInfo.ABSORPTION -> EquationNote(stringResource(UiStrings.chip_details_abs_info))
                 CobInfo.DEVIATION  -> EquationNote(stringResource(UiStrings.chip_details_dev_info))
                 CobInfo.MIN        -> {
-                    EquationNote(stringResource(UiStrings.chip_details_mci_info))
+                    EquationNote(stringResource(if (state.mciDynamic) UiStrings.chip_details_mci_info_dynamic else UiStrings.chip_details_mci_info))
                     state.minSum?.let { MinSumRow(it, failover) }
                 }
             }

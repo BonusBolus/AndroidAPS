@@ -65,7 +65,11 @@ data class AutosensDetailsUiState(
      */
     val tdd: AutosensTdd? = null,
     /** Autosens and algorithm ratio of the last 24 h. Null when there is no history. */
-    val history: RatioHistory? = null
+    val history: RatioHistory? = null,
+    /** True when the loop did not use the autosens value (TDD ratio, temp target, autosens off): [calc] is faded. */
+    val calcNotUsed: Boolean = false,
+    /** Why the autosens value was not used, shown above the faded part. */
+    val notUsedNote: String = ""
 )
 
 /** oref1 autosens: the deviations, both periods and `min(8 h, 24 h) → limits = autosens`. */
@@ -87,11 +91,18 @@ data class AutosensCalc(
     val minLabel: String,
     /** Autosens max, plain number, e.g. "1.20". */
     val maxLabel: String,
-    /**
-     * True when the shown numbers do not give the result exactly: rounding, or less than 24 h of data
-     * (then only a part of the ratio is used). The sum then shows "≈".
-     */
+    /** True when rounding makes the shown numbers not give the result exactly: "≈". */
     val approx: Boolean = false,
+    /** The ratio of the period that was used (8 h or 24 h), before the limits, plain number. */
+    val picked: String = "",
+    /** [picked] held to the limits, plain number. */
+    val clamped: String = "",
+    /** The limit that cut [picked], plain number, e.g. "1.20". Empty when no limit cut it. */
+    val clampedBy: String = "",
+    /** True when the limit that cut it is the min: `max( min , picked )`, else `min( max , picked )`. */
+    val clampedAtMin: Boolean = false,
+    /** The share of the ratio used with too little data, e.g. "0.60". Empty with enough data. */
+    val dataFactor: String = "",
     /** The ISF of the sums is the ISF for carbs: the average ISF, or the profile ISF when there is no average. */
     val isfIsAverage: Boolean = true,
     /** "Too little data: 60% of the ratio used", or empty. */
@@ -166,6 +177,10 @@ data class AutosensTdd(
     val carbs7dAvg: BarValue,
     /** Carbs factor of the sum: (carbs ratio − 1) × 0.6 + 1, plain number, e.g. "1.29". */
     val carbsFactor: String,
+    /** Why the insulin ratio is 1.00 (a day with 0 U), or empty when it is used. */
+    val insulinNote: String = "",
+    /** Why the carbs are not used, or empty when they are. */
+    val carbsNote: String = "",
     /** The ratio the algorithm uses, plain number, e.g. "1.15". */
     val algorithmRatio: String,
     /** The same ratio in %, for the heading, e.g. "115%". */
@@ -290,6 +305,9 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
             // 2. The autosens value itself.
             if (calc != null) {
                 if (tdd != null) HorizontalDivider()
+                // Not used by the loop: one visible line, the part itself faded as the steps after a decision
+                if (state.calcNotUsed && state.notUsedNote.isNotEmpty()) EquationNote(state.notUsedNote)
+                AfterDecision(faded = state.calcNotUsed) {
                 val range = stringResource(UiStrings.chip_details_range, calc.minLabel, calc.maxLabel)
                 SectionHeader(stringResource(UiStrings.chip_details_autosens_value, calc.autosensValue), autosens)
                 DeviationChart(calc)
@@ -298,7 +316,7 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                     PeriodRow(calc.period8h, stringResource(UiStrings.chip_details_median_8h), stringResource(UiStrings.chip_details_8h), isfLabel) { showMaxBasal = true }
                     PeriodRow(calc.period24h, stringResource(UiStrings.chip_details_median_24h), stringResource(UiStrings.chip_details_24h), isfLabel) { showMaxBasal = true }
                     val limits = calc.limits
-                    if (limits != null) LimitsBar(limits, calc.approx)
+                    if (limits != null) LimitsBar(limits, calc.approx && calc.dataFactor.isEmpty())
                     else EquationRow(dense = true) {
                         EquationOp(Op.MIN_OPEN)
                         // The value min() does not take is crossed out
@@ -311,11 +329,13 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                         EquationOp(if (calc.approx) Op.APPROX else Op.EQUALS)
                         EquationTerm(calc.autosensRatio, stringResource(UiStrings.chip_details_autosens), autosens, result = true)
                     }
+                    ClampAndDataRows(calc)
                     if (calc.dataUsed == null && calc.dataNote.isNotEmpty()) EquationNote(calc.dataNote)
                 }
                 calc.dataUsed?.let {
                     HorizontalDivider()
                     DataUsedPart(it, calc.dataNote)
+                }
                 }
             }
             // 3. Both over the last 24 h.
@@ -331,6 +351,35 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
         }
     }
 }
+
+/**
+ * The steps of `fillResult` after min(): a limit that cut the ratio (the ratio struck, the limit in the cut colour),
+ * then with too little data only a part of it: `part × ( ratio − 1 ) + 1`, rounded to 0.01.
+ */
+@Composable
+private fun ClampAndDataRows(calc: AutosensCalc) {
+    val autosens = AapsTheme.elementColors.autosens
+    if (calc.clampedBy.isNotEmpty()) EquationRow(dense = true) {
+        EquationOp(if (calc.clampedAtMin) Op.MAX_OPEN else Op.MIN_OPEN)
+        EquationTerm(calc.clampedBy, stringResource(UiStrings.chip_details_limits), limitColor(cut = true), limit = true)
+        EquationOp(Op.COMMA)
+        EquationTerm(calc.picked, stringResource(UiStrings.chip_details_ratio_label), autosens, struck = true)
+        EquationOp(Op.CLOSE)
+        EquationOp(if (calc.dataFactor.isEmpty() && calc.approx) Op.APPROX else Op.EQUALS)
+        EquationTerm(calc.clamped, stringResource(UiStrings.chip_details_autosens), autosens, result = calc.dataFactor.isEmpty())
+    }
+    if (calc.dataFactor.isNotEmpty()) EquationRow(dense = true) {
+        EquationTerm(calc.dataFactor, stringResource(UiStrings.chip_details_ratio_used_label))
+        EquationOp(Op.TIMES)
+        EquationOp(Op.OPEN)
+        EquationTerm(calc.clamped, stringResource(UiStrings.chip_details_ratio_label), autosens)
+        EquationOp(MINUS_ONE_PLUS_ONE)
+        EquationOp(if (calc.approx) Op.APPROX else Op.EQUALS)
+        EquationTerm(calc.autosensRatio, stringResource(UiStrings.chip_details_autosens), autosens, result = true)
+    }
+}
+
+private const val MINUS_ONE_PLUS_ONE = "− 1 ) + 1"
 
 /**
  * Step 3 as one bar: the 8 h ratio (ring), the 24 h ratio (dot), the autosens min..max band, 1.00, and the
@@ -451,6 +500,7 @@ private fun TddPart(tdd: AutosensTdd) {
     val last24h = stringResource(UiStrings.chip_details_last_24h)
     val avg7d = stringResource(UiStrings.chip_details_7d_avg)
     var showDamping by remember { mutableStateOf(false) }
+    val carbsUsed = tdd.carbsRatio.isNotEmpty()
     // ( carbs ratio − 1 ) × 0.6 + 1: the carbs change the ratio less than the insulin does
     if (showDamping) InfoDialog(stringResource(UiStrings.chip_details_carbs_damped_how), onDismiss = { showDamping = false }) {
         EquationBox {
@@ -467,6 +517,7 @@ private fun TddPart(tdd: AutosensTdd) {
         SectionHeader(stringResource(CoreUiStrings.insulin_label), insulin, value = stringResource(UiStrings.chip_details_ratio, tdd.insulinRatio))
         BarRow(last24h, tdd.insulinLast24h, insulin)
         BarRow(avg7d, tdd.insulin7dAvg, insulin)
+        if (tdd.insulinNote.isNotEmpty()) EquationNote(tdd.insulinNote)
     }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
         SectionHeader(
@@ -474,14 +525,19 @@ private fun TddPart(tdd: AutosensTdd) {
             carbs,
             value = if (tdd.carbsRatio.isEmpty()) "" else stringResource(UiStrings.chip_details_ratio, tdd.carbsRatio)
         )
-        BarRow(last24h, tdd.carbsLast24h, carbs)
-        BarRow(avg7d, tdd.carbs7dAvg, carbs)
+        // Carbs the sum does not use: grey bars and one line why
+        val carbsBars = if (carbsUsed) carbs else notUsedColor()
+        BarRow(last24h, tdd.carbsLast24h, carbsBars)
+        BarRow(avg7d, tdd.carbs7dAvg, carbsBars)
+        if (tdd.carbsNote.isNotEmpty()) EquationNote(tdd.carbsNote)
     }
     EquationBox {
         EquationRow {
             EquationTerm(tdd.insulinRatio, stringResource(CoreUiStrings.insulin_label), insulin)
             EquationOp(Op.DIVIDE)
-            EquationTerm(tdd.carbsFactor, stringResource(UiStrings.chip_details_carbs_damped), carbs, onClick = { showDamping = true }, onClickLabel = stringResource(UiStrings.chip_details_carbs_damped_how))
+            // The factor is 1.00 when the carbs are not used: nothing to explain then
+            if (carbsUsed) EquationTerm(tdd.carbsFactor, stringResource(UiStrings.chip_details_carbs_damped), carbs, onClick = { showDamping = true }, onClickLabel = stringResource(UiStrings.chip_details_carbs_damped_how))
+            else EquationTerm(tdd.carbsFactor, stringResource(UiStrings.chip_details_carbs_damped), notUsedColor())
             EquationOp(if (tdd.approx) Op.APPROX else Op.EQUALS)
             EquationTerm(tdd.algorithmRatio, stringResource(UiStrings.chip_details_algorithm), autosens, result = true)
         }
