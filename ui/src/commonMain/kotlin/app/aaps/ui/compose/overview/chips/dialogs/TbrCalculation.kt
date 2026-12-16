@@ -245,12 +245,17 @@ internal fun TbrCalculation(calc: TbrCalc, isf: TbrIsfSource?, basalSum: TbrBasa
     val onMaxClick = if (maxBasalSource != null) ({ showMaxBasal = true }) else null
     val (title, why) = calc.situation.texts()
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-        CalcTitle(stringResource(title), stringResource(why))
-        calc.checks.forEach { CheckRow(it) }
+        // The route as a line, like the decision line, in the temp basal blue
+        DecisionLine(stringResource(title), stringResource(why), DecisionTone.BASAL)
+        // The checks go in the one box, unless a card with its own sum comes between them and the rate
+        val checksInBox = calc.lowGuard == null && calc.needed == null
+        if (!checksInBox) calc.checks.forEach { CheckRow(it) }
         calc.lowGuard?.let { LowGuardNeeded(it, onIsfClick, onGuardClick = if (mix != null) ({ showGuard = true }) else null) }
         calc.needed?.let { NeededCard(it) }
-        // From the rate and the held back insulin to the result: one box, no lines between the rows
-        if (calc.rate != null || calc.naive != null || calc.hold != null || calc.minutes != null) EquationBox {
+        // From the checks or the held back insulin to the result: one box, no lines between the rows
+        val inBox = checksInBox && calc.checks.isNotEmpty()
+        if (inBox || calc.rate != null || calc.naive != null || calc.hold != null || calc.minutes != null) EquationBox {
+            if (checksInBox) calc.checks.forEach { CheckRow(it, boxed = false) }
             calc.rate?.let { RateStepsRows(it, onBasalClick, onMaxClick) }
             calc.naive?.let { NaiveNeedRow(it, onIsfClick) }
             calc.hold?.let { HoldBackRow(it, onIsfClick) }
@@ -268,23 +273,6 @@ internal fun TbrCalculation(calc: TbrCalc, isf: TbrIsfSource?, basalSum: TbrBasa
     if (showGuard) mix?.let { GuardMixDialog(it, onDismiss = { showGuard = false }, showEventual = false) }
     if (showBasal) basalSum?.let { BasalSumDialog(it, onDismiss = { showBasal = false }) }
     if (showMaxBasal) maxBasalSource?.let { MaxBasalDialog(it, onDismiss = { showMaxBasal = false }) }
-}
-
-/** The title block of the calculation: which calculation and why, in the temp basal colour. */
-@Composable
-private fun CalcTitle(title: String, why: String) {
-    val tint = AapsTheme.elementColors.tempBasal
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .background(tint.copy(alpha = GUARD_BOX_ALPHA))
-            .padding(AapsSpacing.medium),
-        verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)
-    ) {
-        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = tint)
-        Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
 }
 
 /**
@@ -383,18 +371,15 @@ private fun HoldBackRow(hold: TbrHoldBack, onIsfClick: (() -> Unit)?) {
 }
 
 /**
- * The minutes, one step per row: `60 × U ÷ basal ≈ whole`, the steps this path allows (a grey box), `round( whole ÷
- * 30 ) × 30 = stepped` with a picture of that rounding, `min( hi , max( lo , stepped ) ) = minutes`.
+ * The minutes: `60 × U ÷ basal ≈ whole`, the steps this path allows (a grey box), then a picture from the whole
+ * minutes to the minutes the run set (steps of 30, within the limits).
  */
 @Composable
 private fun MinutesStepsRows(m: TbrMinutesSteps, insulinLabel: String, onBasalClick: (() -> Unit)?) {
     val tempBasal = AapsTheme.elementColors.tempBasal
     val minutes = stringResource(UiStrings.chip_details_minutes_label)
-    val last = when {
-        m.lo != null && m.hi != null && m.stepped != null -> 3
-        m.stepped != null                                 -> 2
-        else                                              -> 1
-    }
+    // Without steps (under 30 min, or below 0) this row gives the minutes
+    val last = m.stepped == null
     run {
         // Rounded to whole minutes straight away
         EquationRow(compact = true) {
@@ -404,47 +389,24 @@ private fun MinutesStepsRows(m: TbrMinutesSteps, insulinLabel: String, onBasalCl
             EquationOp(Op.DIVIDE)
             // The minutes come from the profile basal, not the basal in the algorithm
             EquationTerm(m.basal, stringResource(CoreUiStrings.profile), tempBasal, onClick = onBasalClick, onClickLabel = stringResource(UiStrings.chip_details_basal_how))
-            EquationOp(if (m.rounded || (m.approx && last == 1)) Op.APPROX else Op.EQUALS)
-            EquationTerm(m.whole.toString(), minutes, result = last == 1)
+            EquationOp(if (m.rounded || (m.approx && last)) Op.APPROX else Op.EQUALS)
+            EquationTerm(m.whole.toString(), minutes, result = last)
         }
         if (m.belowZero) EquationNote(stringResource(UiStrings.chip_details_calc_minutes_below_zero))
         if (m.info.isNotEmpty()) StepInfoBox(m.info)
-        m.stepped?.let { stepped ->
-            EquationRow(compact = true) {
-                EquationOp(Op.ROUND_OPEN)
-                EquationTerm(m.whole.toString(), minutes)
-                EquationOp(Op.DIVIDE)
-                EquationTerm(STEP_MINUTES, "")
-                EquationOp(Op.CLOSE)
-                EquationOp(Op.TIMES)
-                EquationTerm(STEP_MINUTES, "")
-                EquationOp(if (m.approx && last == 2) Op.APPROX else Op.EQUALS)
-                EquationTerm(stepped.toString(), stringResource(UiStrings.chip_details_calc_steps_30), result = last == 2)
-            }
-            RoundingScale(whole = m.whole, stepped = stepped, axis = m.axis, lo = m.lo, hi = m.hi)
-            if (m.lo != null && m.hi != null) EquationRow(compact = true) {
-                EquationOp(Op.MIN_OPEN)
-                EquationTerm(m.hi.toString(), stringResource(UiStrings.chip_details_calc_longest), struck = stepped <= m.hi)
-                EquationOp(Op.COMMA)
-                EquationOp(Op.MAX_OPEN)
-                EquationTerm(m.lo.toString(), stringResource(UiStrings.chip_details_calc_shortest), struck = stepped >= m.lo)
-                EquationOp(Op.COMMA)
-                EquationTerm(stepped.toString(), stringResource(UiStrings.chip_details_calc_steps_30), struck = stepped < m.lo || stepped > m.hi)
-                EquationOp(Op.CLOSE)
-                EquationOp(Op.CLOSE)
-                EquationOp(if (m.approx) Op.APPROX else Op.EQUALS)
-                EquationTerm(m.final.toString(), minutes, tempBasal, result = true)
-            }
-        }
+        // The grey block says why: the picture shows the shift to the minutes the run set
+        if (m.stepped != null) RoundingScale(whole = m.whole, result = m.final, axis = m.axis, lo = m.lo, hi = m.hi)
     }
 }
 
 /**
  * The rounding to steps of 30 min as a picture: a time line 0..[axis] min with a tick every 30 min, the allowed part
- * [lo]..[hi] shaded, [whole] as a ring and the result [stepped] as a dot, with an arrow from the ring to the dot.
+ * [lo]..[hi] shaded, [whole] as a ring and the [result] the run set as a dot (its label bold), with an arrow from the
+ * ring to the dot.
  */
 @Composable
-private fun RoundingScale(whole: Int, stepped: Int, axis: Int, lo: Int?, hi: Int?) {
+private fun RoundingScale(whole: Int, result: Int, axis: Int, lo: Int?, hi: Int?) {
+    val stepped = result
     val measurer = rememberTextMeasurer()
     val label = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
     val track = MaterialTheme.colorScheme.outlineVariant
@@ -467,7 +429,7 @@ private fun RoundingScale(whole: Int, stepped: Int, axis: Int, lo: Int?, hi: Int
         var m = 0
         while (m <= top) {
             drawLine(track, Offset(x(m), lineY - ROUNDING_TICK.toPx()), Offset(x(m), lineY + ROUNDING_TICK.toPx()), strokeWidth = ROUNDING_TRACK.toPx())
-            val text = measurer.measure(m.toString(), label)
+            val text = measurer.measure(m.toString(), if (m == result) label.copy(color = tint, fontWeight = FontWeight.Bold) else label)
             drawText(text, topLeft = Offset((x(m) - text.size.width / 2f).coerceIn(0f, size.width - text.size.width), lineY + ROUNDING_TICK.toPx() + ROUNDING_GAP.toPx()))
             m += STEP
         }
@@ -522,15 +484,16 @@ private fun LowRateRows(low: TbrLowRate) {
     }
 }
 
-/** A grey box with an info icon: which steps and durations a temp of this path can have. */
+/** A grey block with an info icon: which steps and durations a temp of this path can have, or why a temp is kept. */
 @Composable
-private fun StepInfoBox(text: String) {
+internal fun StepInfoBox(text: String) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.small)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            // Tinted as the route box, in grey: the dialog itself is in the surface colours
+            .background(quiet.copy(alpha = GUARD_BOX_ALPHA))
             .padding(AapsSpacing.medium),
         horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium),
         verticalAlignment = Alignment.CenterVertically

@@ -311,7 +311,6 @@ internal object ChipDetailsSamples {
         maxBasal = "2.0 U/h",
         prediction = prediction,
         iobBar = TbrIobBar(iob = "1.20 U", max = "max 3.00 U", zero = 0f, iobFraction = 0.35f, maxFraction = 0.87f, above = false),
-        inRange = TbrCheck(TbrCheckKind.IN_RANGE, "16.0", "9.6", "7.8", leftUsed = false, holds = false),
         calc = TbrCalc(
             situation = TbrSituation.HIGH_NO_SMB,
             needed = TbrNeeded(

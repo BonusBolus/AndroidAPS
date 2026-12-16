@@ -526,16 +526,14 @@ internal class ChipDetailsBuildersTest {
     }
 
     @Test
-    fun `E6 the average note names how the average is made in this run`() {
-        val d = highTemp.copy(
-            minIOBPredBG = 150.0, minCOBPredBG = 170.0, carbsEntered = true, carbsFraction = 0.6, guardUsesUam = false,
-            minPredBGMix = 170.0, avgPredBG = 165.0, minZTGuardBG = 165.0
-        )
-        val p = tbr().build(run(rt(d, rate = 2.0, duration = 30)), 1.0, null, null).calc!!.needed!!.predLow!!
-        assertThat(p.avgNotes).containsExactly(
-            "Average: (IOB + COB) ÷ 2, with the values at 4 h. Pred ↓ may not be above it.",
-            "The average may not be below ZT ↓ 165: a lower average is raised to it."
-        ).inOrder()
+    fun `E6 a BG value below 0 puts the bars on a 0 line`() {
+        val d = RtDetails(naiveEventualBG = -40.0, minDelta = 2.0)
+        val rt = smbRt(d).also { it.predBGs = Predictions(IOB = listOf(150, 140)) }
+        val bars = tbr().eventualSum(rt, d)!!.bars!!
+        // naive is left of 0, naive + dev (eventual BG 180) right of it
+        assertThat(bars.zero).isGreaterThan(0f)
+        assertThat(bars.naive).isLessThan(bars.zero)
+        assertThat(bars.naiveDev).isGreaterThan(bars.zero)
     }
 
     @Test

@@ -96,7 +96,8 @@ class SmbDetailsBuilder(
                 // What the algorithm did: insulinReq > max IOB − IOB
                 cut = need != null && d.maxIobLimited == true,
                 // `DetermineBasalSMB`: IOB > max IOB gives no SMB, IOB = max IOB leaves 0 U
-                blocked = room <= 0.0
+                blocked = room <= 0.0,
+                maxInfo = rh.gs(UiStrings.chip_details_max_iob_info, source.insulinUnits(maxIob))
             )
         } else null
         val tempRate = run?.tempRate
@@ -135,6 +136,7 @@ class SmbDetailsBuilder(
             decision = text,
             decisionTone = tone,
             isfKind = if (rt?.runningDynamicIsf == true) IsfKind.VARIABLE else IsfKind.PROFILE,
+            isfStep = isfStep(d?.sens, run?.oapsProfile?.sens),
             timeline = timeline(smbs, now),
             tempLine = tempLine,
             reason = if (d == null) rt?.reason?.toString().orEmpty() else ""

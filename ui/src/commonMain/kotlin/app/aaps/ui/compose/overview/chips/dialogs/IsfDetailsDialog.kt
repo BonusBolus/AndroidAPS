@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import app.aaps.core.interfaces.overview.IsfStep
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
@@ -31,6 +32,8 @@ import app.aaps.ui.compose.overview.graphs.rememberSeriesColors
 /** What the Variable ISF dialog shows. All values are display-ready. */
 @Immutable
 data class IsfDetailsUiState(
+    /** Variable ISF against the profile ISF, for the arrow of the variable ISF. */
+    val isfStep: IsfStep = IsfStep.SAME,
     /**
      * The top lines: profile ISF, variable ISF ([LineEmphasis.VARIABLE]) and "Average ISF for Calculator
      * and Carbs" ([LineEmphasis.AVERAGE], the existing `isf_for_carbs` text).
@@ -208,7 +211,7 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
                         )
                         EquationOp(Op.CLOSE)
                         EquationOp(if (dynamic.approx) Op.APPROX else Op.EQUALS)
-                        IsfTerm(dynamic.isf, IsfKind.VARIABLE, stringResource(UiStrings.chip_details_variable_isf), result = true)
+                        IsfTerm(dynamic.isf, IsfKind.VARIABLE, stringResource(UiStrings.chip_details_variable_isf), result = true, step = state.isfStep)
                     }
                 }
             }

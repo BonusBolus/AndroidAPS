@@ -573,7 +573,7 @@
     <string name="chip_details_label_separator" translatable="false">" · "</string>
     <string name="chip_details_min_bg_value" comment="Popup title. %1$s=BG. Example: Min BG 6.7">Min BG %1$s</string>
     <string name="chip_details_min_bg_info">The low end of the target range, after autosens changed the target. When eventual BG is below it, the loop lowers the basal. The low limit is made from it.</string>
-    <string name="chip_details_eventual_how">Eventual BG: the highest end</string>
+    <string name="chip_details_eventual_how" comment="Title. The arrow is the sign of eventual BG on the prediction chart">→ Eventual BG: the highest end</string>
     <string name="chip_details_eventual_note">Naive plus dev, then raised to the end of the COB line and of the UAM line when they are higher. The dot of eventual BG has the colour of the part that is highest.</string>
     <string name="chip_details_dev_how">Where dev comes from</string>
     <string name="chip_details_dev_eventual_info">dev is the BG change of the next 30 min (6 × 5 min) that insulin does not explain: 6 × (Δ min − BGI). BGI is the BG change from insulin alone. When this is below 0, the smaller of the short and long average change is used in place of Δ min, and when that is still below 0, the long average change.</string>
@@ -661,7 +661,6 @@
     <string name="chip_details_keep_running" comment="%1$s=why the temp is kept (a sentence), %2$s=rate and time left. Example: The loop changed nothing. Running: 0.00 U/h · 18 min.">%1$s Running: %2$s.</string>
     <string name="chip_details_min_delta_smb_off">SMB is off and eventual BG is above target: when min delta is below the expected delta, BG rises slower than expected and the loop keeps the basal.</string>
     <string name="chip_details_min_delta_below_target">Eventual BG is below target: when min delta is above the expected delta, BG rises and the loop keeps the basal. Min delta also makes the insulin needed smaller (delta factor).</string>
-    <string name="chip_details_min_delta_not_reached">Not used: the zero temp ended the run first.</string>
     <string name="chip_details_zero_asked_info" comment="%1$s=insulin with unit, %2$s=time, %3$s=basal rate with unit. Example: The guard asks to make up 0.85 U: 85 min at the basal of 0.60 U/h.">The guard asks to make up %1$s: %2$s at the basal of %3$s.</string>
     <string name="chip_details_zero_pump_info" comment="%1$s=time. Example: The pump gets a zero temp of 90 min: the asked time in steps of 30 min, from 30 to 120 min.">The pump gets a zero temp of %1$s: the asked time in steps of 30 min, from 30 to 120 min.</string>
     <string name="chip_details_low_asked_info" comment="%1$s=temp basal rate with unit. Example: Below target the loop asks for 0.12 U/h for 30 min: basal + 2 × needed.">Below target the loop asks for %1$s for 30 min: basal + 2 × needed.</string>
@@ -775,13 +774,7 @@
     <string name="chip_details_pred_low_section" comment="Section title: how the lowest predicted BG (Pred ↓) is made">Pred ↓ calculation</string>
     <string name="chip_details_step_result" comment="Result of a step, under a line on a bar chart. %1$s=BG, %2$s=the name it gets. Example: 7.2 → Pred ↓">%1$s → %2$s</string>
     <string name="chip_details_cob_max" comment="Short label: the last value of the COB line that was above the highest IOB value up to that time. It is not the highest COB value.">COB above IOB</string>
-    <string name="chip_details_cob_max_note">COB above IOB: the last COB value that was above the highest IOB value up to that time. It is not the highest COB value.</string>
     <string name="chip_details_pred_low_note">Pred ↓ uses the lowest values after the start time: 90 min for IOB and COB, 60 min for UAM.</string>
-    <string name="chip_details_avg_note_cob_uam">Average: the UAM and COB values at 4 h, mixed by the carbs left. Pred ↓ may not be above it.</string>
-    <string name="chip_details_avg_note_cob">Average: (IOB + COB) ÷ 2, with the values at 4 h. Pred ↓ may not be above it.</string>
-    <string name="chip_details_avg_note_uam">Average: (IOB + UAM) ÷ 2, with the values at 4 h. Pred ↓ may not be above it.</string>
-    <string name="chip_details_avg_note_iob">Average: the IOB value at 4 h. Pred ↓ may not be above it.</string>
-    <string name="chip_details_avg_note_zt" comment="%1$s = BG in the BG unit. Example: The average may not be below ZT ↓ 95: a lower average is raised to it.">The average may not be below ZT ↓ %1$s: a lower average is raised to it.</string>
     <string name="chip_details_smb_below_step">No low temp: the SMB is smaller than one pump step.</string>
     <string name="chip_details_smb_hold_zero">No low temp: the time to hold basal back rounds to 0 min.</string>
     <string name="chip_details_negative_iob_room" comment="Legend of the max IOB bar. %1$s=insulin with unit. Example: IOB below 0: 0.60 U more room">IOB below 0: %1$s more room</string>
@@ -805,6 +798,7 @@
     <string name="chip_details_long_avg_delta_range" comment="Time range of the long average BG change, in minutes before now">17.5–42.5 min</string>
     <string name="chip_details_check_passed" comment="Screen-reader text of a green check mark before a title or a sum">Passed</string>
     <string name="chip_details_check_failed" comment="Screen-reader text of a red cross before a title or a sum">Not passed</string>
+    <string name="chip_details_max_iob_info" comment="%1$s=the max IOB setting with unit. Example: 3.00 U">Max IOB is a setting, here %1$s. The loop gives no temp basal above the basal and no SMB that would bring IOB above it.</string>
     <string name="chip_details_check_partial" comment="Screen-reader text of a yellow mark before a title: the check let only a part of the insulin through">Passed in part</string>
     <string name="chip_details_naive_plus_dev" comment="Short label: naive eventual BG plus the deviation (dev)">naive + dev</string>
     <string name="chip_details_smb_line_on">SMB on</string>
@@ -854,9 +848,6 @@
     <string name="chip_details_calc_fixed_30">On this path the temp always runs 30 min.</string>
     <string name="chip_details_calc_pump_step">The pump sets the rate in its own steps.</string>
     <string name="chip_details_calc_minutes_below_zero">Below 0 min: no zero temp from this sum.</string>
-    <string name="chip_details_calc_steps_30" comment="Short label under a number of minutes in a sum: the minutes after rounding to steps of 30 min">steps of 30</string>
-    <string name="chip_details_calc_longest" comment="Short label under a number in a sum: the longest a temp may run, in minutes">longest</string>
-    <string name="chip_details_calc_shortest" comment="Short label under a number in a sum: the shortest a temp may run, in minutes">shortest</string>
     <string name="chip_details_calc_steps_low_guard">The zero temp is set in steps of 30 min: at least 30 min, at most 120 min.</string>
     <string name="chip_details_calc_steps_low_temp">The zero temp is set in steps of 30 min, at most 120 min. 0 min or less: no zero temp.</string>
     <string name="chip_details_calc_steps_smb">30 min or more: a zero temp in steps of 30 min, at most 60 min. Less than 30 min: a temp of 30 min with a lower rate, rounded to 0.01 U/h.</string>
@@ -867,7 +858,6 @@
     <string name="chip_details_isf_in_algorithm">ISF in algorithm</string>
     <string name="chip_details_isf_dynamic_note">Dynamic ISF: the ISF chip shows how it is made.</string>
     <string name="chip_details_isf_future_note" comment="%1$s=ISF value in the BG unit. Example: With dynamic ISF the insulin needed uses the future ISF 2.9.">With dynamic ISF the insulin needed uses the future ISF %1$s.</string>
-    <string name="chip_details_in_range_title">In range</string>
     <string name="chip_details_max_bg_info" comment="%1$s=max BG in the BG unit. Example: Max BG 7.8 is the top of the target range, or of the temp target.">Max BG %1$s is the top of the target range, or of the temp target.</string>
     <string name="a11y_minutes_rounding" comment="Screen-reader text of the rounding picture. %1$d and %2$d=minutes. Example: 87 minutes round to 90 minutes">%1$d minutes round to %2$d minutes</string>
 </resources>

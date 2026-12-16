@@ -60,7 +60,11 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import app.aaps.core.interfaces.navigation.ElementType
+import app.aaps.core.interfaces.overview.IsfStep
 import app.aaps.core.ui.compose.icons.IcArrowFlat
+import app.aaps.core.ui.compose.icons.IcArrowFortyfiveDown
+import app.aaps.core.ui.compose.icons.IcArrowFortyfiveUp
+import app.aaps.ui.compose.overview.chips.dialogs.ChipDetailsSource.Companion.round
 import app.aaps.core.ui.compose.navigation.icon
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -157,7 +161,6 @@ internal object Op {
     const val MIN_OPEN = "min("
     const val AVG_OPEN = "avg("
     const val MAX_OPEN = "max("
-    const val ROUND_OPEN = "round("
     const val ONE_PLUS = "1 +"
     const val TIMES_2 = "× 2"
     const val TIMES_2_OPEN = "2 × ("
@@ -951,6 +954,9 @@ internal fun StackedBarRows(
     limitTop: Dp = 0.dp,
     /** The limit label is the value the next step uses: a faint green box around it. */
     limitUsed: Boolean = false,
+    /** The check of the limit label failed: a faint red box around it. */
+    limitFailed: Boolean = false,
+    limitBold: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val spacing = AapsSpacing.medium
@@ -999,6 +1005,7 @@ internal fun StackedBarRows(
             if (label.isNotEmpty() && limitFraction != null) Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (limitBold) FontWeight.Bold else null,
                 color = limitColor,
                 maxLines = 1,
                 textDecoration = if (onLimitClick != null) TextDecoration.Underline else null,
@@ -1017,7 +1024,7 @@ internal fun StackedBarRows(
                         labelDrop = zero
                         layout(constraints.maxWidth, placeable.height + zero) { placeable.place(left.toInt(), zero) }
                     }
-                    .usedBox(limitUsed)
+                    .usedBox(limitUsed || limitFailed, failed = limitFailed)
                     .then(if (onLimitClick != null) Modifier.clickable(role = Role.Button, onClickLabel = onLimitClickLabel, onClick = onLimitClick) else Modifier)
             )
         }
@@ -1298,9 +1305,10 @@ private val LABEL_ICON = 12.dp
  * Nothing when [used] is false.
  */
 @Composable
-internal fun Modifier.usedBox(used: Boolean): Modifier {
+internal fun Modifier.usedBox(used: Boolean, failed: Boolean = false): Modifier {
     if (!used) return this
-    val green = AapsTheme.generalColors.bgInRange
+    // Red for a check that failed, else the green of the value used
+    val green = if (failed) MaterialTheme.colorScheme.error else AapsTheme.generalColors.bgInRange
     val shape = RoundedCornerShape(AapsSpacing.small)
     return this
         .clip(shape)
@@ -1323,6 +1331,18 @@ enum class IsfKind { VARIABLE, AVERAGE, PROFILE }
  */
 internal val LocalRunIsfKind = staticCompositionLocalOf { IsfKind.PROFILE }
 
+/** The way the variable ISF of the run goes from the profile ISF, for its arrow: up, down or the same. */
+internal val LocalRunIsfStep = staticCompositionLocalOf { IsfStep.SAME }
+
+/** As the ISF chip: up when [variable] is above [profile], down when below; the same when equal or not known. */
+internal fun isfStep(variable: Double?, profile: Double?): IsfStep = when {
+    variable == null || profile == null -> IsfStep.SAME
+    // Compared at 1 decimal: a tiny float difference is not a step
+    round(variable, 1) > round(profile, 1) -> IsfStep.UP
+    round(variable, 1) < round(profile, 1) -> IsfStep.DOWN
+    else -> IsfStep.SAME
+}
+
 /** An ISF value in a sum, with the icon of its [kind] before the label and the text style of the kind. */
 @Composable
 internal fun RowScope.IsfTerm(
@@ -1332,7 +1352,8 @@ internal fun RowScope.IsfTerm(
     result: Boolean = false,
     used: Boolean = false,
     onClick: (() -> Unit)? = null,
-    onClickLabel: String? = null
+    onClickLabel: String? = null,
+    step: IsfStep = LocalRunIsfStep.current
 ) = EquationTerm(
     value = value,
     label = label,
@@ -1344,12 +1365,16 @@ internal fun RowScope.IsfTerm(
     onClick = onClick,
     onClickLabel = onClickLabel,
     used = used,
-    labelIcon = isfIcon(kind)
+    labelIcon = isfIcon(kind, step)
 )
 
-/** The icon of an ISF kind: the arrow of the chip, the wizard, or the profile. */
-internal fun isfIcon(kind: IsfKind): ImageVector = when (kind) {
-    IsfKind.VARIABLE -> IcArrowFlat
+/** The icon of an ISF kind: the arrow of the chip (up, down or flat by [step]), the wizard, or the profile. */
+internal fun isfIcon(kind: IsfKind, step: IsfStep = IsfStep.SAME): ImageVector = when (kind) {
+    IsfKind.VARIABLE -> when (step) {
+        IsfStep.UP   -> IcArrowFortyfiveUp
+        IsfStep.DOWN -> IcArrowFortyfiveDown
+        IsfStep.SAME -> IcArrowFlat
+    }
     IsfKind.AVERAGE  -> ElementType.BOLUS_WIZARD.icon()
     IsfKind.PROFILE  -> ElementType.PROFILE_MANAGEMENT.icon()
 }

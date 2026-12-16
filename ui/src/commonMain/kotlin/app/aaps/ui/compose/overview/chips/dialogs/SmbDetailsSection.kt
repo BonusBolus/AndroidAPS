@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.ui.text.style.TextDecoration
+import app.aaps.core.interfaces.overview.IsfStep
 import app.aaps.core.interfaces.InterfacesStrings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -75,6 +76,8 @@ data class SmbDetailsUiState(
     val decisionTone: DecisionTone = DecisionTone.NEUTRAL,
     /** The ISF the run used: variable with dynamic ISF, else profile. Every ISF value of the section shows it. */
     val isfKind: IsfKind = IsfKind.PROFILE,
+    /** Variable ISF against the profile ISF, for its arrow. */
+    val isfStep: IsfStep = IsfStep.SAME,
     /** The SMBs of the last hour, also when there were none. */
     val timeline: SmbTimeline? = null,
     /** "With this SMB: temp basal 0.00 U/h · 30 min". Empty when no SMB was given or no temp set. */
@@ -176,14 +179,18 @@ data class DevCases(
     val terms: List<DeltaTerm>,
     val scale: DeltaScale,
     val usedKinds: List<DeltaKind>,
-    val loser: DeltaKind?
+    val loser: DeltaKind?,
+    /** The two min() of the bars, `min( Δ last , Δ short avg )` and `min( Δ short avg , Δ long avg )`: their place on the scale, value and the delta min() did not take. */
+    val mins: List<Float> = emptyList(),
+    val minValues: List<String> = emptyList(),
+    val minLosers: List<DeltaKind> = emptyList()
 ) {
     val from: Int get() = cases.last().from
 }
 
 /** [SmbEventual] as bars on one BG scale, 0..1: naive, naive + dev, the line ends (null when not in the sum) and eventual BG. */
 @Immutable
-data class EventualBars(val naive: Float, val naiveDev: Float, val cob: Float?, val uam: Float?, val eventual: Float)
+data class EventualBars(val naive: Float, val naiveDev: Float, val cob: Float?, val uam: Float?, val eventual: Float, val zero: Float = 0f)
 
 /** `− activity × ISF × 5 = BGI`: activity in U/min, ISF and BGI in the BG unit. [approx] when the shown numbers are rounded. */
 @Immutable
@@ -330,6 +337,8 @@ data class SmbIobRoom(
     val roomInside: Boolean = true,
     /** IOB is at or above max IOB: no room, so no SMB. */
     val blocked: Boolean = false,
+    /** What max IOB is, with its value: the popup of the title. */
+    val maxInfo: String = "",
     /** "room 2.08 U": the label of the end of the room in the zoomed bar. */
     val roomText: String = "",
     /** "max 7.70 U →": at the end of the zoomed bar when max IOB is past it. */
@@ -362,7 +371,7 @@ data class SmbTimeline(val points: List<ChartPoint>, val xTicks: List<ScaleTick>
  */
 @Composable
 fun SmbDetailsSection(state: SmbDetailsUiState, settingOff: Boolean = false) =
-    CompositionLocalProvider(LocalRunIsfKind provides state.isfKind) { SmbDetailsContent(state, settingOff) }
+    CompositionLocalProvider(LocalRunIsfKind provides state.isfKind, LocalRunIsfStep provides state.isfStep) { SmbDetailsContent(state, settingOff) }
 
 @Composable
 private fun SmbDetailsContent(state: SmbDetailsUiState, settingOff: Boolean) {
@@ -425,10 +434,18 @@ private fun MaxIobBar(room: SmbIobRoom) {
     val limit = limitColor(room.cut)
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     var full by remember { mutableStateOf(false) }
+    var maxInfo by remember { mutableStateOf(false) }
+    if (maxInfo) MaxIobDialog(room.maxInfo, onDismiss = { maxInfo = false })
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small), modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = room.description }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
             // Check: max IOB let the SMB through; cross: no room left; yellow: it cut the insulin needed
-            Box(Modifier.weight(1f)) { SectionHeader(stringResource(UiStrings.chip_details_max_iob), iob, value = room.room, passed = !room.blocked, partial = room.cut && !room.blocked) }
+            // A tap on the title says what max IOB is
+            Box(Modifier.weight(1f)) {
+                SectionHeader(
+                    stringResource(UiStrings.chip_details_max_iob), iob, value = room.room, passed = !room.blocked, partial = room.cut && !room.blocked,
+                    onTitleClick = if (room.maxInfo.isNotEmpty()) ({ maxInfo = true }) else null
+                )
+            }
             CompactToggle(stringResource(UiStrings.chip_details_full_range), selected = full, onClick = { full = !full })
         }
         if (full) {
@@ -544,37 +561,42 @@ internal fun EventualSum(e: SmbEventual, onDevClick: () -> Unit, header: Boolean
         // The line label with the arrow of eventual BG on the guard line, e.g. "→ 8.7"
         StackedBarRows(
             bars.eventual, e.from?.let { guardCurveColor(it) } ?: ink,
-            limitLabel = stringResource(UiStrings.chip_details_marker_end, e.eventual), limitUsed = true, labelWeight = EVENTUAL_LABEL_WEIGHT
+            limitLabel = stringResource(UiStrings.chip_details_marker_end, e.eventual), limitUsed = true, labelWeight = EVENTUAL_LABEL_WEIGHT,
+            // A value below 0: the bars start at a 0 line, the part below it striped
+            zeroFraction = bars.zero.takeIf { it > 0f }
         ) {
+            val z = bars.zero
+            // naive from 0, then dev from naive (striped when dev is below 0)
+            val naive = if (bars.naive >= z) TrackSegment(z, minOf(bars.naive, maxOf(bars.naiveDev, z)), ink)
+            else TrackSegment(bars.naive, z, ink, style = SegmentStyle.NEGATIVE)
             val dev = if (bars.naiveDev >= bars.naive) TrackSegment(bars.naive, bars.naiveDev, delta)
             else TrackSegment(bars.naiveDev, bars.naive, delta, style = SegmentStyle.NEGATIVE)
             BarRow(
                 label = stringResource(UiStrings.chip_details_naive_plus_dev),
                 value = e.naiveDev,
-                segments = listOf(TrackSegment(0f, minOf(bars.naive, bars.naiveDev), ink), dev),
+                segments = listOf(naive, dev),
                 emphasis = ink,
                 struck = e.from != null,
                 keepColor = true,
-                used = e.from == null,
                 onLabelClick = onDevClick,
                 onLabelClickLabel = stringResource(UiStrings.chip_details_dev_how),
                 labelWeight = EVENTUAL_LABEL_WEIGHT
             )
+            // Always both line ends: a line that is not in this run is a grey row without a bar
             listOf(PredictionCurve.COB to (e.cob to bars.cob), PredictionCurve.UAM to (e.uam to bars.uam)).forEach { (curve, end) ->
                 val (value, fraction) = end
-                if (value != null && fraction != null) {
-                    val color = guardCurveColor(curve)
-                    BarRow(
-                        label = stringResource(UiStrings.chip_details_marker_end_name, guardCurveName(curve)),
-                        value = value,
-                        segments = listOf(TrackSegment(0f, fraction, color)),
-                        emphasis = color,
-                        struck = e.from != curve,
-                        keepColor = true,
-                        used = e.from == curve,
-                        labelWeight = EVENTUAL_LABEL_WEIGHT
-                    )
-                }
+                val inSum = value != null && fraction != null
+                val color = if (inSum) guardCurveColor(curve) else notUsedColor()
+                BarRow(
+                    label = stringResource(UiStrings.chip_details_marker_end_name, guardCurveName(curve)),
+                    value = value ?: stringResource(UiStrings.chip_details_none_value),
+                    segments = if (fraction == null) emptyList()
+                    else listOf(if (fraction >= z) TrackSegment(z, fraction, color) else TrackSegment(fraction, z, color, style = SegmentStyle.NEGATIVE)),
+                    emphasis = color,
+                    struck = inSum && e.from != curve,
+                    keepColor = true,
+                    labelWeight = EVENTUAL_LABEL_WEIGHT
+                )
             }
         }
         LegendRow {
@@ -631,41 +653,21 @@ internal fun EventualDialog(e: SmbEventual, onDismiss: () -> Unit) {
 @Composable
 internal fun DevDialog(e: SmbEventual, onDismiss: () -> Unit) {
     val c = e.cases
-    var bgiInfo by remember { mutableStateOf(false) }
     InfoDialog(stringResource(UiStrings.chip_details_dev_how), onDismiss) {
         if (c != null) {
-            // The time line, then each try of dev, then the three deltas
+            // The time line, then each min() the run checked as bars, then only the sum it used
             DeltaTimeline(c.terms.map { it.kind })
-            HorizontalDivider(modifier = Modifier.padding(vertical = AapsSpacing.medium))
+            HorizontalDivider()
+            DevDeltaBars(c)
         } else e.deltas?.let { DeltaPickBars(it) }
         EquationBox {
-            if (c != null) c.cases.forEach { DevCaseRow(it, e.bgi, onBgiClick = { bgiInfo = true }) }
-            else DevRows(e, withNaive = false)
+            DevRows(e, withNaive = false)
             if (e.exact) when (e.deltaFrom) {
                 1 -> EquationNote(stringResource(UiStrings.chip_details_dev_from_avg_note))
                 2 -> EquationNote(stringResource(UiStrings.chip_details_dev_from_long_note))
             }
             EquationNote(stringResource(UiStrings.chip_details_dev_eventual_info))
         }
-        c?.let { DevDeltaBars(it) }
-    }
-    if (bgiInfo) BgiDialog(e.bgiSum, onDismiss = { bgiInfo = false })
-}
-
-/** One try: `6 × ( Δ − BGI ) = dev`, crossed out when the run did not keep it, the kept dev in a green box. */
-@Composable
-private fun DevCaseRow(case: DevCase, bgi: String, onBgiClick: () -> Unit) {
-    val delta = AapsTheme.generalColors.bgDelta
-    val bgiName = stringResource(UiStrings.chip_details_bgi)
-    val struck = !case.used
-    EquationRow(compact = true) {
-        EquationOp(Op.SIX_TIMES_OPEN)
-        EquationTerm(case.delta, stringResource(devDeltaName(case.from)), delta, struck = struck)
-        EquationOp(Op.MINUS)
-        EquationTerm(bgi, bgiName, iobColor(), onClick = onBgiClick, onClickLabel = stringResource(UiStrings.chip_details_what_is, bgiName), struck = struck)
-        EquationOp(Op.CLOSE)
-        EquationOp(Op.EQUALS)
-        EquationTerm(case.dev, stringResource(UiStrings.chip_details_dev_short), delta, result = case.used, struck = struck, used = case.used)
     }
 }
 

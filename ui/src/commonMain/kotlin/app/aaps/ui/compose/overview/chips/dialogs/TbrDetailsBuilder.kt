@@ -190,7 +190,6 @@ class TbrDetailsBuilder(
             },
             mix = if (rt != null && d != null) mix(rt, d) else null,
             lowGuardSkip = if (rt != null && d != null) lowGuardSkip(rt, d, basal) else null,
-            inRange = if (rt != null && d != null) inRangeCheck(rt, d) else null,
             iobBar = if (rt != null && d != null) iobBar(rt, d) else null,
             smbLowTemp = smbLowTemp,
             calc = calc,
@@ -203,7 +202,8 @@ class TbrDetailsBuilder(
             notGiven = notGiven,
             maxBasalSource = run?.oapsProfile?.let { maxBasalSource(it, maxSafe) },
             decisionTone = decisionTone(run, keptRate, keptMinutes),
-            isfKind = if (rt?.runningDynamicIsf == true) IsfKind.VARIABLE else IsfKind.PROFILE
+            isfKind = if (rt?.runningDynamicIsf == true) IsfKind.VARIABLE else IsfKind.PROFILE,
+            isfStep = isfStep(d?.sens, run?.oapsProfile?.sens)
         )
     }
 
@@ -668,23 +668,16 @@ class TbrDetailsBuilder(
         // How avgPredBG is made: the same tests as `DetermineBasalSMB` (a stored lowest value means the line was made)
         val hasCob = d.minCOBPredBG != null
         val hasUam = d.minUAMPredBG != null
-        val avgNote = when {
-            hasCob && hasUam -> UiStrings.chip_details_avg_note_cob_uam
-            hasCob           -> UiStrings.chip_details_avg_note_cob
-            hasUam           -> UiStrings.chip_details_avg_note_uam
-            else             -> UiStrings.chip_details_avg_note_iob
-        }
         // Raised to the lowest ZT value when that was higher
         val lifted = d.minZTGuardBG?.takeIf { it == avg }
         val ends = lineEndAverage(rt, d, hasCob, hasUam)
         // All steps on one BG scale, a bit below the lowest value so its bar still shows
         val values = listOfNotNull(iob, cob, ztUam, d.blendedMinPredBG, d.minGuardBG, mix, avg, maxCob, minPred, eventual, ends?.second?.takeIf { lifted != null })
-        val margin = ((values.max() - values.min()) * 0.1).coerceAtLeast(5.0)
-        val lo = values.min() - 2 * margin
-        val hi = values.max() + margin
+        val (lo, hi) = barScale(values)
+        val zero = if (lo < 0.0) fraction(0.0, lo, hi) else 0f
         fun bar(term: PredLowTerm, mgdl: Double, result: Double) = PredLowBar(term, source.bg(mgdl), fraction(mgdl, lo, hi), used = source.bg(mgdl) == source.bg(result))
         fun step(max: Boolean, result: Double, vararg terms: Pair<PredLowTerm, Double?>) =
-            PredLowStep(max, terms.mapNotNull { (term, v) -> v?.let { bar(term, it, result) } }, source.bg(result), fraction(result, lo, hi))
+            PredLowStep(max, terms.mapNotNull { (term, v) -> v?.let { bar(term, it, result) } }, source.bg(result), fraction(result, lo, hi), zero = zero)
         val branchStep = when (branch) {
             PredLowBranch.IOB           -> step(true, mix, PredLowTerm.IOB to iob)
             PredLowBranch.GUARD         -> step(true, mix, PredLowTerm.GUARD to d.minGuardBG)
@@ -709,7 +702,6 @@ class TbrDetailsBuilder(
             .from((cobStep ?: avgStep).origin)
             .let { s -> s.copy(bars = s.bars.map { if (it.term == PredLowTerm.EVENTUAL) it.copy(origin = eventualTerm) else it }, final = true) }
         return PredLowSource(
-            avgNotes = listOfNotNull(source.rh.gs(avgNote), lifted?.let { source.rh.gs(UiStrings.chip_details_avg_note_zt, source.bg(it)) }),
             branch = branch,
             cob = cob?.let { source.bg(it) },
             ztUam = ztUam?.let { source.bg(it) },
@@ -912,14 +904,12 @@ class TbrDetailsBuilder(
         val cob = end(rt.predBGs?.COB)
         val uam = end(rt.predBGs?.UAM)
         val naiveDev = dev?.let { naive + it }
-        // All bars on one BG scale, a bit below the lowest value so its bar still shows
+        // All bars on one BG scale, a bit below the lowest value so its bar still shows; a value below 0 gets a 0 line
         val bars = naiveDev?.let { nd ->
             val values = listOfNotNull(naive, nd, cob, uam, eventual)
-            val margin = ((values.max() - values.min()) * 0.1).coerceAtLeast(5.0)
-            val lo = values.min() - 2 * margin
-            val hi = values.max() + margin
+            val (lo, hi) = barScale(values)
             fun at(mgdl: Double) = fraction(mgdl, lo, hi)
-            EventualBars(at(naive), at(nd), cob?.let { at(it) }, uam?.let { at(it) }, at(eventual))
+            EventualBars(at(naive), at(nd), cob?.let { at(it) }, uam?.let { at(it) }, at(eventual), zero = if (lo < 0.0) at(0.0) else 0f)
         }
         return SmbEventual(
             naive = source.bg(naive),
@@ -975,8 +965,22 @@ class TbrDetailsBuilder(
             terms = listOf(DeltaKind.LAST, DeltaKind.SHORT_AVG, DeltaKind.LONG_AVG).mapIndexed { i, kind -> DeltaTerm(source.deviation(values[i]), kind) },
             scale = deltaScale(picked, picked, lo - margin, hi + margin, terms = values),
             usedKinds = usedKinds,
-            loser = loser
+            loser = loser,
+            mins = deltas.take(2).map { deltaScaleAt(it, lo - margin, hi + margin) },
+            minValues = deltas.take(2).map { source.deviation(it) },
+            // The first one wins a tie, as min() does
+            minLosers = listOf(if (last <= short) DeltaKind.SHORT_AVG else DeltaKind.LAST, if (short <= long) DeltaKind.LONG_AVG else DeltaKind.SHORT_AVG)
         )
+    }
+
+    /**
+     * The scale of BG bars: a bit below the lowest value so its bar still shows. With a value below 0 the scale holds
+     * 0 too, and the bars start at that 0 line (as the delta bars).
+     */
+    private fun barScale(values: List<Double>): Pair<Double, Double> {
+        val margin = ((values.max() - values.min()) * 0.1).coerceAtLeast(5.0)
+        val lo = if (values.min() < 0.0) values.min() - margin else values.min() - 2 * margin
+        return lo to maxOf(values.max(), 0.0) + margin
     }
 
     /** `− activity × sens × 5 = BGI`, as `DetermineBasalSMB` makes BGI (then rounded to 2 decimals in mg/dL). Null when not stored. */
@@ -1111,6 +1115,9 @@ class TbrDetailsBuilder(
         }
     )
 
+    /** [u] as a position on the scale [lo]..[hi] of [deltaScale], in mg/dL. */
+    private fun deltaScaleAt(u: Double, lo: Double, hi: Double): Float = deltaScale(u, u, lo, hi).result
+
     /** [result], [limit] and [bg] as positions on the scale [lo]..[hi], all in mg/dL. */
     private fun deltaScale(result: Double, limit: Double, lo: Double, hi: Double, bg: Double? = null, terms: List<Double> = emptyList()): DeltaScale {
         val span = (hi - lo).takeIf { it > 0.0 } ?: 1.0
@@ -1190,7 +1197,8 @@ class TbrDetailsBuilder(
         val rh = source.rh
         return when (route?.route) {
             null                 -> true to ""
-            TbrRoute.ZERO_TEMP    -> false to rh.gs(UiStrings.chip_details_min_delta_not_reached)
+            // The decision line above already says that the zero temp ended the run
+            TbrRoute.ZERO_TEMP    -> false to ""
             TbrRoute.BELOW_TARGET -> true to rh.gs(UiStrings.chip_details_min_delta_below_target)
             // SMB on: the line above the row says so
             TbrRoute.ABOVE_TARGET -> if (!smbOn(d)) true to rh.gs(UiStrings.chip_details_min_delta_smb_off) else false to ""
@@ -1352,7 +1360,8 @@ class TbrDetailsBuilder(
             zero = fraction(0.0, lo, hi),
             iobFraction = fraction(iob, lo, hi),
             maxFraction = fraction(maxIob, lo, hi),
-            above = iob > maxIob
+            above = iob > maxIob,
+            maxInfo = source.rh.gs(UiStrings.chip_details_max_iob_info, source.insulinUnits(maxIob))
         )
     }
 

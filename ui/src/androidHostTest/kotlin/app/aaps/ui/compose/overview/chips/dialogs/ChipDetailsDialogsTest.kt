@@ -152,9 +152,9 @@ class ChipDetailsDialogsTest {
     @Test
     fun `temp basal dialog shows the minutes of a low glucose suspend`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrOtherPath, onDismiss = {}) }
-        // Straight to whole minutes (86), the steps this path allows, then 90 in steps of 30
-        assertShown("Zero temp: guard below low", "0.86", "86", "90", "The zero temp is set in steps of 30 min: at least 30 min, at most 120 min.")
-        compose.onNodeWithContentDescription("86", substring = true).assertExists()
+        // Straight to whole minutes (86), the steps this path allows, then the picture of 86 to 90 min
+        assertShown("Zero temp: guard below low", "0.86", "86", "The zero temp is set in steps of 30 min: at least 30 min, at most 120 min.")
+        compose.onNodeWithContentDescription("86 minutes round to 90 minutes").assertExists()
         compose.onAllNodesWithText("Lowest").assertCountEquals(0)
     }
 
@@ -175,8 +175,8 @@ class ChipDetailsDialogsTest {
         )
         val state = ChipDetailsSamples.tbrHighTemp.copy(calc = TbrCalc(TbrSituation.LOW_TEMP, needed = needed))
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(state, onDismiss = {}) }
-        tapAction("Eventual BG: the highest end")
-        assertShown("Eventual BG: the highest end", "0.4")
+        tapAction("→ Eventual BG: the highest end")
+        assertShown("→ Eventual BG: the highest end", "0.4")
         compose.onAllNodesWithText("Naive plus dev, then raised", substring = true).onFirst().assertExists()
     }
 

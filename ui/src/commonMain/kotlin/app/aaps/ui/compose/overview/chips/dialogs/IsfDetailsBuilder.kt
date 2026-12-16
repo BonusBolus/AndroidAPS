@@ -44,6 +44,7 @@ class IsfDetailsBuilder(
             if (isEmpty()) add(source.noDataLine())
         }
         return IsfDetailsUiState(
+            isfStep = isfStep(variableSens, profile?.getProfileIsfMgdl()),
             lines = lines,
             bgUnit = source.bgUnit,
             dynamic = dynamic,

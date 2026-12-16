@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import app.aaps.core.interfaces.overview.IsfStep
 import app.aaps.core.interfaces.InterfacesStrings
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.clickable
@@ -112,8 +113,6 @@ data class TbrDetailsUiState(
     val mix: SmbGuardMix? = null,
     /** BG below the low limit, but no zero temp because IOB is very low and BG rises. Null otherwise. */
     val lowGuardSkip: TbrLowGuardSkip? = null,
-    /** `min( eventual , Pred ↓ ) < max BG`, only with SMB off: with SMB on the run does not check it. Null then. */
-    val inRange: TbrCheck? = null,
     /** IOB against max IOB as a bar. Null when not stored. */
     val iobBar: TbrIobBar? = null,
     /** The SMB average line: avg( naive , IOB ↓ ) against the target. Null when the SMB part did not run. */
@@ -135,7 +134,9 @@ data class TbrDetailsUiState(
     /** The colour of the decision line: red zero temp, blue any other rate, grey nothing known. */
     val decisionTone: DecisionTone = DecisionTone.NEUTRAL,
     /** The ISF the run used: variable with dynamic ISF, else profile. Every ISF value of the dialog shows it. */
-    val isfKind: IsfKind = IsfKind.PROFILE
+    val isfKind: IsfKind = IsfKind.PROFILE,
+    /** Variable ISF against the profile ISF, for its arrow. */
+    val isfStep: IsfStep = IsfStep.SAME
 )
 
 /** The colour of a state box: green (allowed), red (blocked, low stop), the temp basal colour (a temp) or grey. */
@@ -366,7 +367,9 @@ data class PredLowStep(
     val result: String,
     val resultFraction: Float,
     val resultTerm: PredLowTerm? = null,
-    val final: Boolean = false
+    val final: Boolean = false,
+    /** The 0 line when a value is below 0, else 0 (the bars start at the left end). */
+    val zero: Float = 0f
 ) {
     /** The value the result came from: the origin of the bar the step took. */
     val origin: PredLowTerm? get() = bars.firstOrNull { it.used }?.let { it.origin ?: it.term }
@@ -448,9 +451,7 @@ data class PredLowSource(
     /** How eventual BG is made. */
     val eventualSum: SmbEventual? = null,
     /** min( Pred ↓ , eventual ): what the needed sum uses. */
-    val lowestStep: PredLowStep,
-    /** How the average is made in this run, one note each. */
-    val avgNotes: List<String> = emptyList()
+    val lowestStep: PredLowStep
 )
 
 /** SMB path: `avg( naive , IOB ↓ ) < target → low temp`. Plain numbers; fractions 0..1 of one BG line. */
@@ -637,7 +638,7 @@ data class PredictionStart(val x: Float, val label: String, val info: String, va
  */
 @Composable
 fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) =
-    CompositionLocalProvider(LocalRunIsfKind provides state.isfKind) { TbrDetailsContent(state, onDismiss) }
+    CompositionLocalProvider(LocalRunIsfKind provides state.isfKind, LocalRunIsfStep provides state.isfStep) { TbrDetailsContent(state, onDismiss) }
 
 @Composable
 private fun TbrDetailsContent(state: TbrDetailsUiState, onDismiss: () -> Unit) {
@@ -664,9 +665,8 @@ private fun TbrDetailsContent(state: TbrDetailsUiState, onDismiss: () -> Unit) {
                 }
             }
         )
-        // The parts of one route (in range with SMB off, the SMB line): under the decision line
+        // The part of the SMB route (the SMB line): under the decision line. In range is only in the calculation
         val route: List<Pair<Int, @Composable () -> Unit>> = listOf(
-            3 to { state.inRange?.let { MetricCheck(stringResource(UiStrings.chip_details_in_range_title), it) } },
             5 to { state.smbLowTemp?.let { SmbHoldBackLine(it) } }
         )
         checks.filter { it.first < split }.forEach { it.second() }
@@ -674,7 +674,8 @@ private fun TbrDetailsContent(state: TbrDetailsUiState, onDismiss: () -> Unit) {
         route.filter { it.first < split }.forEach { it.second() }
         val notReached = (checks + route).filter { it.first >= split }
         if (notReached.isNotEmpty()) AfterDecision(faded = true) { notReached.forEach { it.second() } }
-        HorizontalDivider()
+        // The calculation starts with its own line; without it a divider
+        if (state.calc == null) HorizontalDivider()
         // How the temp was worked out in this situation, then what was asked and what the pump got
         state.calc?.let { TbrCalculation(it, state.isf, state.basalSum, state.maxBasalSource, state.mix) }
         state.rateBars?.let { RateBars(it) }
@@ -685,16 +686,6 @@ private fun TbrDetailsContent(state: TbrDetailsUiState, onDismiss: () -> Unit) {
     info?.let { PredictionInfoDialog(it, state.prediction?.naive, onDismiss = { info = null }) }
 }
 
-/** A check of the data part, e.g. in range: its title, then the check row. */
-@Composable
-private fun MetricCheck(title: String, check: TbrCheck) {
-    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
-        SoftDivider()
-        SectionHeader(title, MaterialTheme.colorScheme.onSurface)
-        CheckRow(check)
-    }
-}
-
 /**
  * IOB against max IOB as one bar, as in the SMB dialog: a check mark when IOB is not above max IOB, else a cross.
  * Not [used] (the run decided before it): title and bar grey, the mark keeps its colour.
@@ -702,10 +693,14 @@ private fun MetricCheck(title: String, check: TbrCheck) {
 @Composable
 private fun IobBarCheck(bar: TbrIobBar, used: Boolean) {
     val iob = iobColor()
+    var info by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(stringResource(UiStrings.chip_details_max_iob), if (used) iob else notUsedColor(), passed = !bar.above)
         AfterDecision(faded = !used) {
-            StackedBarRows(bar.maxFraction, limitColor(bar.above), zeroFraction = bar.zero, limitLabel = bar.max) {
+            StackedBarRows(
+                bar.maxFraction, limitColor(bar.above), zeroFraction = bar.zero, limitLabel = bar.max,
+                onLimitClick = { info = true }, onLimitClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(UiStrings.chip_details_max_iob))
+            ) {
                 BarRow(
                     label = stringResource(CoreUiStrings.iob),
                     value = bar.iob,
@@ -718,6 +713,13 @@ private fun IobBarCheck(bar: TbrIobBar, used: Boolean) {
             }
         }
     }
+    if (info) MaxIobDialog(bar.maxInfo, onDismiss = { info = false })
+}
+
+/** What max IOB is: [text] names the setting and its value. Opened from the max IOB line of the SMB and temp basal dialogs. */
+@Composable
+internal fun MaxIobDialog(text: String, onDismiss: () -> Unit) {
+    InfoDialog(stringResource(UiStrings.chip_details_max_iob), onDismiss = onDismiss) { EquationNote(text) }
 }
 
 /** The place of the IOB check in the code (after in range): reached when it is below the split of the decision line. */
@@ -725,7 +727,7 @@ private val IOB_PART = TbrDecisionAt.IOB.ordinal
 
 /** IOB and max IOB on one scale (0..1, below 0 striped left of [zero]); [above]: IOB is above max IOB. Texts in U. */
 @Immutable
-data class TbrIobBar(val iob: String, val max: String, val zero: Float, val iobFraction: Float, val maxFraction: Float, val above: Boolean)
+data class TbrIobBar(val iob: String, val max: String, val zero: Float, val iobFraction: Float, val maxFraction: Float, val above: Boolean, val maxInfo: String = "")
 
 /** SMB on: the SMB average line against the target, with why no basal is held back when the average is below it. */
 @Composable
@@ -886,19 +888,12 @@ private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
                 EquationTerm(p.blend, stringResource(UiStrings.chip_details_blend), result = true)
             }
         }
-        // 2. The branch: the highest value
-        PredLowStepView(p.branchStep, onZtUamClick = showZtUam)
-        // 3. Where the average comes from, then the average lid
-        HorizontalDivider()
+        // 2. Where the average comes from, without text
         p.average?.let { PredAverageSum(it) }
-        p.avgNotes.forEach { EquationNote(it) }
+        // 3. The steps that make Pred ↓: the branch, the average lid and the COB lid, no dividers
+        PredLowStepView(p.branchStep, onZtUamClick = showZtUam)
         PredLowStepView(p.avgStep)
-        // 4. The COB lid
-        p.cobStep?.let {
-            HorizontalDivider()
-            PredLowStepView(it)
-            EquationNote(stringResource(UiStrings.chip_details_cob_max_note))
-        }
+        p.cobStep?.let { PredLowStepView(it) }
         // 5. Where eventual BG comes from
         p.eventualSum?.let {
             HorizontalDivider()
@@ -1015,7 +1010,8 @@ private fun PredLowStepView(step: PredLowStep, onZtUamClick: (() -> Unit)? = nul
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(stringResource(if (step.max) UiStrings.chip_details_max_step else UiStrings.chip_details_min_step), ink)
         val resultLabel = step.resultTerm?.let { stringResource(UiStrings.chip_details_step_result, step.result, predLowName(it)) } ?: step.result
-        StackedBarRows(step.resultFraction, ink, limitLabel = resultLabel, limitUsed = step.final, labelWeight = PRED_LABEL_WEIGHT) {
+        val z = step.zero
+        StackedBarRows(step.resultFraction, ink, limitLabel = resultLabel, limitUsed = step.final, labelWeight = PRED_LABEL_WEIGHT, zeroFraction = z.takeIf { it > 0f }) {
             step.bars.forEach { bar ->
                 // The bar takes the colour of the value it came from; the text keeps its own
                 val from = bar.origin ?: bar.term
@@ -1025,7 +1021,12 @@ private fun PredLowStepView(step: PredLowStep, onZtUamClick: (() -> Unit)? = nul
                     label = predLowName(bar.term),
                     value = bar.value,
                     // The bar keeps its colour; a value the step did not take is crossed out
-                    segments = listOf(TrackSegment(0f, bar.fraction, if (from in LINE_TERMS) barColor.copy(alpha = PRED_BAR_ALPHA) else barColor)),
+                    segments = listOf(
+                        (if (from in LINE_TERMS) barColor.copy(alpha = PRED_BAR_ALPHA) else barColor).let { c ->
+                            // Below 0: from the 0 line to the left, striped
+                            if (bar.fraction >= z) TrackSegment(z, bar.fraction, c) else TrackSegment(bar.fraction, z, c, style = SegmentStyle.NEGATIVE)
+                        }
+                    ),
                     emphasis = color,
                     struck = !bar.used,
                     onLabelClick = onZtUamClick.takeIf { bar.term == PredLowTerm.ZT_UAM },
@@ -1329,10 +1330,11 @@ internal fun LowGuardNeeded(low: TbrLowGuard, onIsfClick: (() -> Unit)? = null, 
  * false) the sign is turned round. A tap on max BG says what it is.
  */
 @Composable
-internal fun CheckRow(check: TbrCheck) {
+internal fun CheckRow(check: TbrCheck, boxed: Boolean = true) {
     val delta = AapsTheme.generalColors.bgDelta
     var showRight by remember { mutableStateOf(false) }
-    EquationBox {
+    // Not boxed: rows only, inside the one box of the calculation
+    MaybeBox(boxed) {
         // How Δ min is made, for the two delta checks
         check.pick?.let { DeltaPickRow(it) }
         EquationRow(compact = true) {
@@ -1382,6 +1384,8 @@ internal fun CheckRow(check: TbrCheck) {
 @Composable
 internal fun KeepChain(keep: TbrKeep) {
     val tempBasal = AapsTheme.elementColors.tempBasal
+    // The rule first, in a grey block, then what was asked and what kept running
+    StepInfoBox(keep.rule)
     EquationBox {
         EquationRow(compact = true) {
             if (keep.asked.isNotEmpty()) {
@@ -1390,8 +1394,19 @@ internal fun KeepChain(keep: TbrKeep) {
             }
             EquationTerm(keep.running, stringResource(UiStrings.chip_details_running_at, keep.runAt), tempBasal, result = true)
         }
-        EquationNote(keep.rule)
     }
+}
+
+/** [EquationBox] when [boxed], else the same column without its line. */
+@Composable
+private fun MaybeBox(boxed: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    if (boxed) EquationBox(content)
+    else Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(AapsSpacing.large),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        content = content
+    )
 }
 
 /** How max basal is made: one row per candidate, the smallest one is used. */

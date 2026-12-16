@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.AapsTheme
@@ -818,6 +819,7 @@ internal fun DeltaPickBars(pick: DeltaPick) {
     )
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
         DeltaTimeline(pick.terms.map { it.kind })
+        HorizontalDivider()
         StackedBarRows(s.result, AapsTheme.generalColors.bgDelta, zeroFraction = s.zero, limitLabel = name, limitUsed = true, labelWeight = DELTA_LABEL_WEIGHT) {
             pick.terms.forEachIndexed { i, term ->
                 val tint = deltaTint(term.kind)
@@ -835,30 +837,44 @@ internal fun DeltaPickBars(pick: DeltaPick) {
 }
 
 /**
- * The three deltas of dev as bars, each in its tint when it is in the used case, else grey. The delta that min() did
- * not take is crossed out; a line at the used delta only when it came from a min().
+ * How the delta of dev is picked, as bars on one scale: `min( Δ last , Δ short avg )`, then `min( Δ short avg ,
+ * Δ long avg )`, each with its line. The label of a min() the run checked is bold, in a green box when its dev was
+ * 0 or more, in a red box when it was below 0; a min() it did not check is grey. When both gave a dev below 0, the
+ * long average is used alone: its value gets the green box.
  */
 @Composable
 internal fun DevDeltaBars(c: DevCases) {
     val s = c.scale
-    val minLine = c.loser != null
-    StackedBarRows(
-        s.result.takeIf { minLine }, AapsTheme.generalColors.bgDelta, zeroFraction = s.zero,
-        limitLabel = stringResource(devDeltaName(c.from)), limitUsed = true, labelWeight = DELTA_LABEL_WEIGHT
-    ) {
-        c.terms.forEachIndexed { i, term ->
-            val inCase = term.kind in c.usedKinds
-            val tint = if (inCase) deltaTint(term.kind) else notUsedColor()
-            BarRow(
-                label = deltaLabel(term.kind),
-                value = term.value,
-                segments = listOf(deltaSegment(s.zero, s.terms[i], tint)),
-                emphasis = tint,
-                struck = term.kind == c.loser,
-                keepColor = true,
-                labelWeight = DELTA_LABEL_WEIGHT,
-                used = inCase && !minLine
-            )
+    val tried = c.cases.associateBy { it.from }
+    val pairs = listOf(listOf(DeltaKind.LAST, DeltaKind.SHORT_AVG), listOf(DeltaKind.SHORT_AVG, DeltaKind.LONG_AVG))
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
+        pairs.forEachIndexed { case, kinds ->
+            val t = tried[case]
+            val checked = t != null
+            val ink = if (checked) AapsTheme.generalColors.bgDelta else notUsedColor()
+            StackedBarRows(
+                c.mins.getOrNull(case), ink, zeroFraction = s.zero,
+                limitLabel = stringResource(InterfacesStrings.confirmation_line, stringResource(devDeltaName(case)), c.minValues.getOrElse(case) { "" }),
+                limitUsed = t?.used == true, limitFailed = t != null && !t.used, limitBold = checked,
+                labelWeight = DELTA_LABEL_WEIGHT
+            ) {
+                kinds.forEach { kind ->
+                    val i = c.terms.indexOfFirst { it.kind == kind }
+                    val tint = if (checked) deltaTint(kind) else notUsedColor()
+                    BarRow(
+                        label = deltaLabel(kind),
+                        value = c.terms[i].value,
+                        segments = listOf(deltaSegment(s.zero, s.terms[i], tint)),
+                        // Normal text when the run did not check this min()
+                        emphasis = tint.takeIf { checked },
+                        struck = checked && c.minLosers.getOrNull(case) == kind,
+                        keepColor = true,
+                        labelWeight = DELTA_LABEL_WEIGHT,
+                        // Both min() below 0: the long average alone
+                        used = kind == DeltaKind.LONG_AVG && c.from == 2
+                    )
+                }
+            }
         }
     }
 }
