@@ -152,8 +152,8 @@ class ChipDetailsDialogsTest {
     @Test
     fun `temp basal dialog shows the minutes of a low glucose suspend`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrOtherPath, onDismiss = {}) }
-        // The rounding of the minutes is a step of its own: 86.0, 86, 90
-        assertShown("Zero temp: guard below low", "0.86", "86.0", "86", "90")
+        // Straight to whole minutes (86), the steps this path allows, then 90 in steps of 30
+        assertShown("Zero temp: guard below low", "0.86", "86", "90", "The zero temp is set in steps of 30 min: at least 30 min, at most 120 min.")
         compose.onNodeWithContentDescription("86", substring = true).assertExists()
         compose.onAllNodesWithText("Lowest").assertCountEquals(0)
     }
@@ -184,7 +184,7 @@ class ChipDetailsDialogsTest {
     fun `the lowest BG of the high temp opens the min step first`() {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrHighTemp, onDismiss = {}) }
         tapAction("Lowest BG calculation")
-        assertShown("Lowest BG = 9.6: the lower of Pred ↓ and eventual BG. The steps below show how each is made.", "16.0")
+        assertShown("Lowest value used", "Pred ↓ calculation", "16.0")
     }
 
     @Test

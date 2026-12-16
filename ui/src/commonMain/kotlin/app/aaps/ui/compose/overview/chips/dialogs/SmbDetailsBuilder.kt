@@ -94,7 +94,9 @@ class SmbDetailsBuilder(
                 max = rh.gs(UiStrings.chip_details_max, source.insulinUnits(maxIob)),
                 roomText = rh.gs(UiStrings.chip_details_room, source.insulinUnits(room)),
                 // What the algorithm did: insulinReq > max IOB − IOB
-                cut = need != null && d.maxIobLimited == true
+                cut = need != null && d.maxIobLimited == true,
+                // `DetermineBasalSMB`: IOB > max IOB gives no SMB, IOB = max IOB leaves 0 U
+                blocked = room <= 0.0
             )
         } else null
         val tempRate = run?.tempRate
@@ -132,6 +134,7 @@ class SmbDetailsBuilder(
             decisionAt = at,
             decision = text,
             decisionTone = tone,
+            isfKind = if (rt?.runningDynamicIsf == true) IsfKind.VARIABLE else IsfKind.PROFILE,
             timeline = timeline(smbs, now),
             tempLine = tempLine,
             reason = if (d == null) rt?.reason?.toString().orEmpty() else ""
@@ -238,6 +241,8 @@ class SmbDetailsBuilder(
             state == SmbState.NOT_REACHED            -> Triple(
                 when {
                     d.lowGuardZeroTemp == true || d.cancelBeforeHour == true -> SmbDecisionAt.GUARD
+                    // Eventual BG below min BG: the low path, before the delta checks; the lane of the guard block shows it
+                    d.lowTempInsulinReq != null || d.basalRising == true || d.naiveBelow40 == true -> SmbDecisionAt.GUARD
                     d.basalIobAboveMax == true                              -> SmbDecisionAt.IOB
                     else                                                    -> SmbDecisionAt.DELTA
                 },

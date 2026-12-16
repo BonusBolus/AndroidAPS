@@ -358,7 +358,11 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
                 EquationOp(Op.TIMES)
                 EquationTerm(state.ic, stringResource(CoreUiStrings.ic_short), AapsTheme.elementColors.carbs)
                 EquationOp(Op.DIVIDE)
-                EquationTerm(state.isf, stringResource(if (state.isfIsAverage) UiStrings.chip_details_avg_isf else UiStrings.chip_details_profile_isf_short), isfTextColor())
+                IsfTerm(
+                    state.isf,
+                    state.isfKind(),
+                    stringResource(if (state.isfIsAverage) UiStrings.chip_details_avg_isf else UiStrings.chip_details_profile_isf_short)
+                )
                 EquationOp(if (state.approx) Op.APPROX else Op.EQUALS)
                 EquationTerm(state.per5min, stringResource(UiStrings.chip_details_grams_per_5_min), cob, result = true)
             }
@@ -382,12 +386,12 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
         )
         InfoDialog(title, onDismiss = { info = null }) {
             when (kind) {
-                CobInfo.ABS_DEV    -> AbsDevInfo(chart, state.minSum, cob, quiet, failover)
+                CobInfo.ABS_DEV    -> AbsDevInfo(chart, state.minSum, cob, quiet, failover, state.isfKind())
                 CobInfo.ABSORPTION -> EquationNote(stringResource(UiStrings.chip_details_abs_info))
                 CobInfo.DEVIATION  -> EquationNote(stringResource(UiStrings.chip_details_dev_info))
                 CobInfo.MIN        -> {
                     EquationNote(stringResource(if (state.mciDynamic) UiStrings.chip_details_mci_info_dynamic else UiStrings.chip_details_mci_info))
-                    state.minSum?.let { MinSumRow(it, failover) }
+                    state.minSum?.let { MinSumRow(it, failover, state.isfKind()) }
                 }
             }
         }
@@ -404,7 +408,7 @@ fun CobDetailsDialog(state: CobDetailsUiState, onDismiss: () -> Unit) {
  * same time (they make the MCI in g/h move) and the MCI in g/h, in the chart style of the overview.
  */
 @Composable
-private fun AbsDevInfo(chart: CobChart, minSum: CobMinSum?, cob: Color, quiet: Color, mci: Color) {
+private fun AbsDevInfo(chart: CobChart, minSum: CobMinSum?, cob: Color, quiet: Color, mci: Color, isfKind: IsfKind) {
     val isfColor = isfTextColor()
     val icColor = AapsTheme.elementColors.carbs
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
@@ -418,7 +422,7 @@ private fun AbsDevInfo(chart: CobChart, minSum: CobMinSum?, cob: Color, quiet: C
         }
         // Why the MCI in g/h moves, before the charts that show it
         if (chart.minChanged) EquationNote(stringResource(UiStrings.chip_details_min_changed))
-        minSum?.let { MinSumRow(it, mci) }
+        minSum?.let { MinSumRow(it, mci, isfKind) }
         chart.rates?.let { rates ->
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
                 SectionHeader(stringResource(UiStrings.chip_details_isf_and_ic), quiet)
@@ -456,9 +460,12 @@ private fun AbsDevInfo(chart: CobChart, minSum: CobMinSum?, cob: Color, quiet: C
     }
 }
 
+/** The ISF the COB sums use: the average ISF when there is one, else the profile ISF. */
+private fun CobDetailsUiState.isfKind(): IsfKind = if (isfIsAverage) IsfKind.AVERAGE else IsfKind.PROFILE
+
 /** `MCI × 12 × IC ÷ ISF = g/h`, in the colours of each value. */
 @Composable
-private fun MinSumRow(sum: CobMinSum, mci: Color) {
+private fun MinSumRow(sum: CobMinSum, mci: Color, isfKind: IsfKind) {
     EquationBox {
         EquationRow(compact = true) {
             EquationTerm(sum.mci, stringResource(UiStrings.chip_details_mci_short), mci)
@@ -467,7 +474,7 @@ private fun MinSumRow(sum: CobMinSum, mci: Color) {
             EquationOp(Op.TIMES)
             EquationTerm(sum.ic, stringResource(CoreUiStrings.ic_short), AapsTheme.elementColors.carbs)
             EquationOp(Op.DIVIDE)
-            EquationTerm(sum.isf, stringResource(CoreUiStrings.isf_short), isfTextColor())
+            IsfTerm(sum.isf, isfKind)
             EquationOp(Op.EQUALS)
             EquationTerm(sum.rate, stringResource(UiStrings.chip_details_grams_per_hour), mci, result = true)
         }

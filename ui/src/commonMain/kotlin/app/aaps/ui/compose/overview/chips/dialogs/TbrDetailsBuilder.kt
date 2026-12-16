@@ -191,7 +191,7 @@ class TbrDetailsBuilder(
             mix = if (rt != null && d != null) mix(rt, d) else null,
             lowGuardSkip = if (rt != null && d != null) lowGuardSkip(rt, d, basal) else null,
             inRange = if (rt != null && d != null) inRangeCheck(rt, d) else null,
-            iobCheck = if (rt != null && d != null) iobCheck(rt, d) else null,
+            iobBar = if (rt != null && d != null) iobBar(rt, d) else null,
             smbLowTemp = smbLowTemp,
             calc = calc,
             isf = isf,
@@ -202,7 +202,8 @@ class TbrDetailsBuilder(
             reason = rt?.reason?.toString().orEmpty().takeIf { calc == null }.orEmpty(),
             notGiven = notGiven,
             maxBasalSource = run?.oapsProfile?.let { maxBasalSource(it, maxSafe) },
-            decisionTone = decisionTone(run, keptRate, keptMinutes)
+            decisionTone = decisionTone(run, keptRate, keptMinutes),
+            isfKind = if (rt?.runningDynamicIsf == true) IsfKind.VARIABLE else IsfKind.PROFILE
         )
     }
 
@@ -319,10 +320,18 @@ class TbrDetailsBuilder(
         val base = TbrMinutesSteps(
             insulin = df.to2Decimal(insulin),
             basal = approxText(df.to2Decimal(b), basalApprox),
-            raw = df.to1Decimal(raw),
+            // Float noise (85.000…1) is not a rounding: compare at the 1 decimal the old row showed
+            rounded = round(raw, 1) != whole.toDouble(),
             whole = whole,
             final = whole,
-            axis = kind.hi
+            axis = kind.hi,
+            info = source.rh.gs(
+                when (kind) {
+                    MinutesKind.LOW_GUARD -> UiStrings.chip_details_calc_steps_low_guard
+                    MinutesKind.LOW_TEMP  -> UiStrings.chip_details_calc_steps_low_temp
+                    MinutesKind.SMB       -> UiStrings.chip_details_calc_steps_smb
+                }
+            )
         )
         val steps = when {
             kind == MinutesKind.LOW_TEMP && whole < 0              -> base.copy(final = 0, belowZero = true)
@@ -384,7 +393,7 @@ class TbrDetailsBuilder(
             val minutes = d.smbHoldBackMinutes
             val rate = d.smbLowTempRate
             if (basal != null && minutes != null && rate != null)
-                TbrLowRate(df.to2Decimal(basal), minutes.toString(), df.to3Decimal(basal * (SMB_LOW_TEMP_MINUTES - minutes) / SMB_LOW_TEMP_MINUTES), df.to2Decimal(rate))
+                TbrLowRate(df.to2Decimal(basal), minutes.toString(), df.to2Decimal(rate), rounded = basal * (SMB_LOW_TEMP_MINUTES - minutes) / SMB_LOW_TEMP_MINUTES != rate)
             else null
         }
         return TbrHoldBack(source.bg(target), source.bg((naive + minIob) / 2), source.bg(sens), df.to2Decimal(insulin), lowRate)
@@ -684,6 +693,21 @@ class TbrDetailsBuilder(
             PredLowBranch.IOB_COB_BLEND -> step(true, mix, PredLowTerm.IOB to iob, PredLowTerm.COB to cob, PredLowTerm.BLEND to d.blendedMinPredBG)
             PredLowBranch.IOB_ZT_UAM    -> step(true, mix, PredLowTerm.IOB to iob, PredLowTerm.ZT_UAM to ztUam)
         }
+        // Each Pred ↓ bar takes the colour of the value that set it in the step before
+        fun PredLowStep.from(origin: PredLowTerm?) = copy(bars = bars.map { if (it.term == PredLowTerm.PRED_LOW) it.copy(origin = origin) else it })
+        val branchNamed = branchStep.copy(resultTerm = PredLowTerm.PRED_LOW)
+        val avgStep = step(false, afterAvg, PredLowTerm.PRED_LOW to mix, PredLowTerm.AVERAGE to avg).from(branchNamed.origin).copy(resultTerm = PredLowTerm.PRED_LOW)
+        val cobStep = maxCob?.let { step(false, minPred, PredLowTerm.PRED_LOW to afterAvg, PredLowTerm.COB_MAX to it).from(avgStep.origin).copy(resultTerm = PredLowTerm.PRED_LOW, final = true) }
+        val eventualTerm = when (eventualFrom(rt)) {
+            PredictionCurve.IOB -> PredLowTerm.IOB
+            PredictionCurve.COB -> PredLowTerm.COB
+            PredictionCurve.UAM -> PredLowTerm.ZT_UAM
+            PredictionCurve.ZT  -> PredLowTerm.ZT
+            null                -> null
+        }
+        val lowestStep = step(false, lowest, PredLowTerm.PRED_LOW to minPred, PredLowTerm.EVENTUAL to eventual)
+            .from((cobStep ?: avgStep).origin)
+            .let { s -> s.copy(bars = s.bars.map { if (it.term == PredLowTerm.EVENTUAL) it.copy(origin = eventualTerm) else it }, final = true) }
         return PredLowSource(
             avgNotes = listOfNotNull(source.rh.gs(avgNote), lifted?.let { source.rh.gs(UiStrings.chip_details_avg_note_zt, source.bg(it)) }),
             branch = branch,
@@ -693,15 +717,15 @@ class TbrDetailsBuilder(
             carbsShare = share?.let { percent(it) },
             restShare = share?.let { percent(1 - it) },
             minPred = source.bg(minPred),
-            branchStep = branchStep,
+            branchStep = branchNamed,
             ztUamCalc = if (ztUam != null) ztUamCalc(rt, d, ztUam) else null,
             average = ends?.let { (parts, value) ->
                 predAverage(parts, value, d, avg, hasCob && hasUam, raise = lifted?.let { step(true, avg, PredLowTerm.AVERAGE to value, PredLowTerm.ZT to it) })
             },
-            avgStep = step(false, afterAvg, PredLowTerm.PRED_LOW to mix, PredLowTerm.AVERAGE to avg),
-            cobStep = maxCob?.let { step(false, minPred, PredLowTerm.PRED_LOW to afterAvg, PredLowTerm.COB_MAX to it) },
+            avgStep = if (cobStep == null) avgStep.copy(final = true) else avgStep,
+            cobStep = cobStep,
             eventualSum = eventualSum(rt, d),
-            lowestStep = step(false, lowest, PredLowTerm.PRED_LOW to minPred, PredLowTerm.EVENTUAL to eventual)
+            lowestStep = lowestStep
         )
     }
 
@@ -915,7 +939,43 @@ class TbrDetailsBuilder(
                 0    -> minDeltaPick(d)
                 1    -> deltaPick(listOf(d.shortAvgDelta to DeltaKind.SHORT_AVG, d.longAvgDelta to DeltaKind.LONG_AVG))
                 else -> null
-            }
+            },
+            cases = stored?.let { devCases(d, it) }
+        )
+    }
+
+    /**
+     * Each delta `DetermineBasalSMB` tried for dev, as it does: `6 × ( min( Δ last , Δ short avg ) − BGI )`, when below 0
+     * `min( Δ short avg , Δ long avg )`, when still below 0 `Δ long avg`. The kept dev is the stored [dev]; the tried
+     * ones are worked out again (rounded to whole mg/dL as the algorithm does). Null when a delta or BGI is not stored.
+     */
+    private fun devCases(d: RtDetails, dev: Double): DevCases? {
+        val last = d.delta ?: return null
+        val short = d.shortAvgDelta ?: return null
+        val long = d.longAvgDelta ?: return null
+        val bgi = d.bgi ?: return null
+        val from = d.deviationDeltaFrom ?: return null
+        val deltas = listOf(min(last, short), min(short, long), long)
+        val cases = (0..from.coerceIn(0, 2)).map { i ->
+            DevCase(i, source.deviation(deltas[i]), source.deviation(if (i == from) dev else round(6 * (deltas[i] - bgi), 0)), used = i == from)
+        }
+        // The first one wins a tie, as min() does
+        val (usedKinds, loser) = when (from) {
+            0    -> listOf(DeltaKind.LAST, DeltaKind.SHORT_AVG) to (if (last <= short) DeltaKind.SHORT_AVG else DeltaKind.LAST)
+            1    -> listOf(DeltaKind.SHORT_AVG, DeltaKind.LONG_AVG) to (if (short <= long) DeltaKind.LONG_AVG else DeltaKind.SHORT_AVG)
+            else -> listOf(DeltaKind.LONG_AVG) to null
+        }
+        val values = listOf(last, short, long)
+        val lo = minOf(0.0, values.min())
+        val hi = maxOf(0.0, values.max())
+        val margin = ((hi - lo) * DELTA_MARGIN).coerceAtLeast(1.0)
+        val picked = deltas[cases.last().from]
+        return DevCases(
+            cases = cases,
+            terms = listOf(DeltaKind.LAST, DeltaKind.SHORT_AVG, DeltaKind.LONG_AVG).mapIndexed { i, kind -> DeltaTerm(source.deviation(values[i]), kind) },
+            scale = deltaScale(picked, picked, lo - margin, hi + margin, terms = values),
+            usedKinds = usedKinds,
+            loser = loser
         )
     }
 
@@ -1158,7 +1218,18 @@ class TbrDetailsBuilder(
             askedInfo = rh.gs(UiStrings.chip_details_zero_asked_info, source.insulinUnits(insulin.coerceAtLeast(0.0)), mins(asked), source.rateUnits(b)),
             pumpInfo = rh.gs(UiStrings.chip_details_zero_pump_info, mins(minutes)),
             hold = true,
-            axisMinutes = ZERO_BAR_MINUTES
+            axisMinutes = ZERO_BAR_MINUTES,
+            rateAxis = rateAxis(b, null)
+        )
+    }
+
+    /** The U/h axis of the rate charts: 0, the basal (100 %) and max basal when it is above the basal. */
+    private fun rateAxis(basal: Double, maxSafe: Double?): List<Pair<Float, String>> {
+        val df = source.decimalFormatter
+        return listOfNotNull(
+            0f to df.to2Decimal(0.0),
+            1f to df.to2Decimal(basal),
+            maxSafe?.takeIf { it > basal }?.let { (it / basal).toFloat() to df.to2Decimal(it) }
         )
     }
 
@@ -1190,12 +1261,19 @@ class TbrDetailsBuilder(
     internal fun lowSource(d: RtDetails): SmbLowSource? {
         val low = d.threshold ?: return null
         val minBg = d.thresholdMinBg ?: return null
+        val fromMinBg = minBg - 0.5 * (minBg - THRESHOLD_FLOOR_MGDL)
+        val lgs = d.lgsThreshold
+        // One BG scale for the bars of max( x , LGS ), from 0 so their lengths compare
+        val top = listOfNotNull(fromMinBg, lgs, low).max() * BAR_HEADROOM
         return SmbLowSource(
             minBg = source.bg(minBg),
             floor = source.bg(THRESHOLD_FLOOR_MGDL),
-            fromMinBg = source.bg(minBg - 0.5 * (minBg - THRESHOLD_FLOOR_MGDL)),
-            lgs = d.lgsThreshold?.let { source.bg(it) },
-            result = source.bg(low)
+            fromMinBg = source.bg(fromMinBg),
+            lgs = lgs?.let { source.bg(it) },
+            result = source.bg(low),
+            fromMinBgFraction = fraction(fromMinBg, 0.0, top),
+            lgsFraction = lgs?.let { fraction(it, 0.0, top) } ?: 0f,
+            resultFraction = fraction(low, 0.0, top)
         )
     }
 
@@ -1243,14 +1321,14 @@ class TbrDetailsBuilder(
 
     /**
      * `min( eventual , Pred ↓ ) < max BG`: in range, the basal. `DetermineBasalSMB` only checks it with SMB off, so it
-     * is grey with a note when SMB is on. Null when a value is not stored.
+     * is null when SMB is on. Null when a value is not stored.
      */
     internal fun inRangeCheck(rt: RT, d: RtDetails): TbrCheck? {
         val eventual = rt.eventualBG ?: return null
         val minPred = d.minPredBG ?: return null
         val maxBg = d.maxBg ?: return null
+        if (smbOn(d)) return null
         val rh = source.rh
-        val smb = smbOn(d)
         return TbrCheck(
             kind = TbrCheckKind.IN_RANGE,
             left = source.bg(eventual),
@@ -1258,9 +1336,23 @@ class TbrDetailsBuilder(
             right = source.bg(maxBg),
             leftUsed = if (eventual == minPred) null else eventual < minPred,
             holds = min(eventual, minPred) < maxBg,
-            used = !smb,
-            note = if (smb) rh.gs(UiStrings.chip_details_in_range_smb_on) else "",
             rightInfo = rh.gs(UiStrings.chip_details_max_bg_info, source.bg(maxBg))
+        )
+    }
+
+    /** IOB against max IOB as a bar, on 0 (or IOB below 0) .. the higher of the two, with some room. Null when not stored. */
+    internal fun iobBar(rt: RT, d: RtDetails): TbrIobBar? {
+        val iob = rt.IOB ?: return null
+        val maxIob = d.maxIob?.takeIf { it > 0.0 } ?: return null
+        val lo = min(0.0, iob)
+        val hi = max(iob, maxIob) * BAR_HEADROOM
+        return TbrIobBar(
+            iob = source.insulinUnits(iob),
+            max = source.rh.gs(UiStrings.chip_details_max, source.insulinUnits(maxIob)),
+            zero = fraction(0.0, lo, hi),
+            iobFraction = fraction(iob, lo, hi),
+            maxFraction = fraction(maxIob, lo, hi),
+            above = iob > maxIob
         )
     }
 
@@ -1316,6 +1408,7 @@ class TbrDetailsBuilder(
             pump = text(given),
             maxRateFraction = maxSafe?.let { (it / basal).toFloat() },
             showTick = false,
+            rateAxis = rateAxis(basal, maxSafe),
             askedInfo = rh.gs(UiStrings.chip_details_asked_rate_info, rh.gs(CoreUiStrings.pump_base_basal_rate, asked), minutes),
             pumpInfo = rh.gs(
                 if (capped) UiStrings.chip_details_pump_rate_capped_info else UiStrings.chip_details_pump_rate_info,
@@ -1366,7 +1459,8 @@ class TbrDetailsBuilder(
                 rh.gs(UiStrings.chip_details_asked_hold_info, source.insulinUnits(askedInsulin), minutes(askedMinutes), source.rateUnits(profileBasal ?: basal))
             else rh.gs(UiStrings.chip_details_asked_hold_none),
             pumpInfo = pumpInfo,
-            hold = true
+            hold = true,
+            rateAxis = rateAxis(basal, null)
         )
     }
 

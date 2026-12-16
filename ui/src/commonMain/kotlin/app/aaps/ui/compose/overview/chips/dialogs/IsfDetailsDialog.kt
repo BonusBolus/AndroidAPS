@@ -166,11 +166,11 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
             if (fixed != null) {
                 EquationBox {
                     EquationRow {
-                        EquationTerm(fixed.profileIsf, stringResource(UiStrings.chip_details_profile_isf_short))
+                        EquationTerm(fixed.profileIsf, stringResource(UiStrings.chip_details_profile_isf_short), labelIcon = isfIcon(IsfKind.PROFILE))
                         EquationOp(Op.DIVIDE)
                         EquationTerm(fixed.ratio, stringResource(UiStrings.chip_details_autosens))
                         EquationOp(if (fixed.approx) Op.APPROX else Op.EQUALS)
-                        EquationTerm(fixed.isf, stringResource(UiStrings.chip_details_isf_in_algorithm), isfText, result = true)
+                        IsfTerm(fixed.isf, IsfKind.PROFILE, stringResource(UiStrings.chip_details_isf_in_algorithm), result = true)
                     }
                 }
             }
@@ -208,7 +208,7 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
                         )
                         EquationOp(Op.CLOSE)
                         EquationOp(if (dynamic.approx) Op.APPROX else Op.EQUALS)
-                        EquationTerm(dynamic.isf, stringResource(UiStrings.chip_details_variable_isf), isfText, result = true, italic = true)
+                        IsfTerm(dynamic.isf, IsfKind.VARIABLE, stringResource(UiStrings.chip_details_variable_isf), result = true)
                     }
                 }
             }
@@ -221,12 +221,11 @@ fun IsfDetailsDialog(state: IsfDetailsUiState, onDismiss: () -> Unit) {
                         EquationTerm(average.count, stringResource(UiStrings.chip_details_values))
                         EquationOp(if (average.approx) Op.APPROX else Op.EQUALS)
                         // A tap tells what the values are and where the average ISF is used
-                        EquationTerm(
+                        IsfTerm(
                             value = average.averageIsf,
+                            kind = IsfKind.AVERAGE,
                             label = stringResource(UiStrings.chip_details_average_isf),
-                            color = isfText,
                             result = true,
-                            labelBold = true,
                             onClick = { showAverage = true },
                             onClickLabel = stringResource(UiStrings.chip_details_what_is, stringResource(UiStrings.chip_details_average_isf))
                         )

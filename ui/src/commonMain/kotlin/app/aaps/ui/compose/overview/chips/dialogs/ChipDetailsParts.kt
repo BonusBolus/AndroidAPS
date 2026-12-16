@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -47,6 +48,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,7 +58,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.staticCompositionLocalOf
+import app.aaps.core.interfaces.navigation.ElementType
+import app.aaps.core.ui.compose.icons.IcArrowFlat
+import app.aaps.core.ui.compose.navigation.icon
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -554,13 +561,15 @@ internal fun SectionHeader(
     /** The value right after the title, not at the end of the row. */
     valueAfterTitle: Boolean = false,
     /** A check mark (true) or a cross (false) before the title: the check of this part passed or not. */
-    passed: Boolean? = null
+    passed: Boolean? = null,
+    /** With [passed]: a yellow mark instead, the check let only a part through. */
+    partial: Boolean = false
 ) {
     var open by remember { mutableStateOf(false) }
     val hasInfo = info.isNotEmpty() || onTitleClick != null
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
         passed?.let {
-            PassMark(it, Modifier.align(Alignment.CenterVertically))
+            PassMark(it, Modifier.align(Alignment.CenterVertically), partial = partial)
             Spacer(Modifier.width(AapsSpacing.small))
         }
         Text(
@@ -588,13 +597,30 @@ internal fun SectionHeader(
     if (open) InfoDialog(title, onDismiss = { open = false }) { EquationNote(info) }
 }
 
-/** A small check mark (green, [passed]) or cross (red): before a title or a sum, whether its check passed. */
+/**
+ * A small check mark (green, [passed]) or cross (red): before a title or a sum, whether its check passed. With
+ * [partial] a yellow warning mark: the check let only a part through.
+ */
 @Composable
-internal fun PassMark(passed: Boolean, modifier: Modifier = Modifier) {
+internal fun PassMark(passed: Boolean, modifier: Modifier = Modifier, partial: Boolean = false) {
     Icon(
-        imageVector = if (passed) Icons.Default.Check else Icons.Default.Close,
-        contentDescription = stringResource(if (passed) UiStrings.chip_details_check_passed else UiStrings.chip_details_check_failed),
-        tint = if (passed) AapsTheme.generalColors.bgInRange else MaterialTheme.colorScheme.error,
+        imageVector = when {
+            partial -> Icons.Default.Warning
+            passed  -> Icons.Default.Check
+            else    -> Icons.Default.Close
+        },
+        contentDescription = stringResource(
+            when {
+                partial -> UiStrings.chip_details_check_partial
+                passed  -> UiStrings.chip_details_check_passed
+                else    -> UiStrings.chip_details_check_failed
+            }
+        ),
+        tint = when {
+            partial -> AapsTheme.generalColors.inProgress
+            passed  -> AapsTheme.generalColors.bgInRange
+            else    -> MaterialTheme.colorScheme.error
+        },
         modifier = modifier.size(SMALL_ICON)
     )
 }
@@ -630,7 +656,9 @@ internal fun BarRow(
     /** The width share of the value, wider for long values such as "39/80(10) g". */
     valueWeight: Float = VALUE_WEIGHT,
     /** With [struck]: the text keeps the [emphasis] colour, only the line through it says it is not used. */
-    keepColor: Boolean = false
+    keepColor: Boolean = false,
+    /** The value the next step uses: a faint green box around it. */
+    used: Boolean = false
 ) {
     // [emphasis]: label and value bold in this colour (the route the loop used); [struck]: grey and crossed out.
     // [valueStruck]: only the value crossed out (insulin that was not given)
@@ -669,7 +697,10 @@ internal fun BarRow(
             textDecoration = if (valueStruck) TextDecoration.LineThrough else null,
             textAlign = TextAlign.End,
             maxLines = 1,
-            modifier = Modifier.weight(valueWeight)
+            modifier = Modifier
+                .weight(valueWeight)
+                .wrapContentWidth(Alignment.End)
+                .usedBox(used)
         )
         if (share.isNotEmpty()) {
             Text(
@@ -918,6 +949,8 @@ internal fun StackedBarRows(
     labelWeight: Float = LABEL_WEIGHT,
     /** Where the limit line starts, from the top: below a first row that draws its own start of the line. */
     limitTop: Dp = 0.dp,
+    /** The limit label is the value the next step uses: a faint green box around it. */
+    limitUsed: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val spacing = AapsSpacing.medium
@@ -984,6 +1017,7 @@ internal fun StackedBarRows(
                         labelDrop = zero
                         layout(constraints.maxWidth, placeable.height + zero) { placeable.place(left.toInt(), zero) }
                     }
+                    .usedBox(limitUsed)
                     .then(if (onLimitClick != null) Modifier.clickable(role = Role.Button, onClickLabel = onLimitClickLabel, onClick = onLimitClick) else Modifier)
             )
         }
@@ -1202,7 +1236,11 @@ internal fun RowScope.EquationTerm(
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     /** A value the sum did not take, e.g. the larger delta of a min(): crossed out. */
-    struck: Boolean = false
+    struck: Boolean = false,
+    /** The value the next step uses: a faint green box around it. */
+    used: Boolean = false,
+    /** A small icon before the label, e.g. the kind of an ISF value. */
+    labelIcon: ImageVector? = null
 ) {
     val foreground = color ?: MaterialTheme.colorScheme.onSurface
     val underline = if (limit) limitColor() else foreground.copy(alpha = UNDERLINE_ALPHA)
@@ -1223,28 +1261,97 @@ internal fun RowScope.EquationTerm(
             textDecoration = if (struck) TextDecoration.LineThrough else null,
             textAlign = TextAlign.Center,
             maxLines = 1,
-            modifier = Modifier.drawBehind {
-                drawLine(
-                    color = underline,
-                    start = Offset(0f, size.height),
-                    end = Offset(size.width, size.height),
-                    strokeWidth = UNDERLINE_WIDTH.toPx(),
-                    pathEffect = if (limit) dashEffect() else null
-                )
-            }
+            modifier = Modifier
+                .usedBox(used)
+                .drawBehind {
+                    drawLine(
+                        color = underline,
+                        start = Offset(0f, size.height),
+                        end = Offset(size.width, size.height),
+                        strokeWidth = UNDERLINE_WIDTH.toPx(),
+                        pathEffect = if (limit) dashEffect() else null
+                    )
+                }
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontStyle = if (italic) FontStyle.Italic else null,
-            fontWeight = if (labelBold) FontWeight.Bold else null,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            // A value with a tap is underlined in its label, as the other tappable texts
-            textDecoration = if (onClick != null) TextDecoration.Underline else null,
-            maxLines = 2
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.extraSmall)) {
+            labelIcon?.let { Icon(it, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(LABEL_ICON)) }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontStyle = if (italic) FontStyle.Italic else null,
+                fontWeight = if (labelBold) FontWeight.Bold else null,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                // A value with a tap is underlined in its label, as the other tappable texts
+                textDecoration = if (onClick != null) TextDecoration.Underline else null,
+                maxLines = 2
+            )
+        }
     }
+}
+
+/** The size of the icon before an equation label. */
+private val LABEL_ICON = 12.dp
+
+/**
+ * A faint green box around the value that the next step uses, so the end of a long calculation is easy to find.
+ * Nothing when [used] is false.
+ */
+@Composable
+internal fun Modifier.usedBox(used: Boolean): Modifier {
+    if (!used) return this
+    val green = AapsTheme.generalColors.bgInRange
+    val shape = RoundedCornerShape(AapsSpacing.small)
+    return this
+        .clip(shape)
+        .background(green.copy(alpha = USED_FILL_ALPHA))
+        .border(USED_BORDER, green.copy(alpha = USED_BORDER_ALPHA), shape)
+        .padding(horizontal = AapsSpacing.extraSmall)
+}
+
+/** How faint the box of [usedBox] is: its fill and its border. */
+private const val USED_FILL_ALPHA = 0.1f
+private const val USED_BORDER_ALPHA = 0.6f
+private val USED_BORDER = 1.dp
+
+/** Which ISF a value is, as on the ISF chip: variable (arrow, italic), average or wizard (wizard icon, bold), profile (profile icon). */
+enum class IsfKind { VARIABLE, AVERAGE, PROFILE }
+
+/**
+ * The ISF kind of the loop run a dialog shows: variable with dynamic ISF, else profile. Set by the SMB and the temp
+ * basal dialog for all their sums and popups, so each ISF value there does not have to carry it.
+ */
+internal val LocalRunIsfKind = staticCompositionLocalOf { IsfKind.PROFILE }
+
+/** An ISF value in a sum, with the icon of its [kind] before the label and the text style of the kind. */
+@Composable
+internal fun RowScope.IsfTerm(
+    value: String,
+    kind: IsfKind = LocalRunIsfKind.current,
+    label: String = stringResource(CoreUiStrings.isf_short),
+    result: Boolean = false,
+    used: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null
+) = EquationTerm(
+    value = value,
+    label = label,
+    color = isfTextColor(),
+    // Bold for the average ISF, as on the chip
+    result = result || kind == IsfKind.AVERAGE,
+    italic = kind == IsfKind.VARIABLE,
+    labelBold = kind == IsfKind.AVERAGE,
+    onClick = onClick,
+    onClickLabel = onClickLabel,
+    used = used,
+    labelIcon = isfIcon(kind)
+)
+
+/** The icon of an ISF kind: the arrow of the chip, the wizard, or the profile. */
+internal fun isfIcon(kind: IsfKind): ImageVector = when (kind) {
+    IsfKind.VARIABLE -> IcArrowFlat
+    IsfKind.AVERAGE  -> ElementType.BOLUS_WIZARD.icon()
+    IsfKind.PROFILE  -> ElementType.PROFILE_MANAGEMENT.icon()
 }
 
 /**

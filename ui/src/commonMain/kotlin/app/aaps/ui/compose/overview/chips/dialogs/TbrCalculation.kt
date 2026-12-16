@@ -6,7 +6,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -103,9 +109,9 @@ enum class TbrSituation {
 }
 
 /**
- * How many minutes, exactly as `DetermineBasalSMB` works them out: `60 × U ÷ profile basal = raw`,
- * `round( raw ) = whole`, then (when [stepped] is set) `round( whole ÷ 30 ) × 30 = stepped`, then the limits
- * [lo]..[hi]. Plain numbers in U, U/h and min.
+ * How many minutes, exactly as `DetermineBasalSMB` works them out: `60 × U ÷ profile basal ≈ whole` (rounded to
+ * whole minutes), then (when [stepped] is set) `round( whole ÷ 30 ) × 30 = stepped`, then the limits [lo]..[hi].
+ * [info]: which steps and durations this path allows. Plain numbers in U, U/h and min.
  */
 @Immutable
 data class TbrMinutesSteps(
@@ -113,8 +119,8 @@ data class TbrMinutesSteps(
     val insulin: String,
     /** The profile basal in U/h, e.g. "0.60"; "≈ 0.60" on a client (its own profile basal). */
     val basal: String,
-    /** 60 × U ÷ basal, 1 decimal, e.g. "85.0". */
-    val raw: String,
+    /** 60 × U ÷ basal is not a whole number: rounded to [whole]. */
+    val rounded: Boolean = false,
     val whole: Int,
     /** In steps of 30 min, e.g. 90. Null when this path does not round to steps of 30 (SMB hold back under 30 min). */
     val stepped: Int? = null,
@@ -128,7 +134,9 @@ data class TbrMinutesSteps(
     /** True when the numbers shown do not give the minutes the run stored (a client, other basal). */
     val approx: Boolean = false,
     /** The end of the time line of the rounding picture: 120 or 60 min. */
-    val axis: Int = 120
+    val axis: Int = 120,
+    /** The steps and durations this path allows, e.g. "steps of 30 min, up to 120 min". */
+    val info: String = ""
 )
 
 /**
@@ -159,9 +167,9 @@ data class TbrRateSteps(
 @Immutable
 data class TbrNaiveNeed(val target: String, val naive: String, val isf: String, val insulin: String)
 
-/** Under 30 min of SMB hold back: `basal × ( 30 − minutes ) ÷ 30 = raw`, `round( raw ) = rate` to 0.01 U/h. */
+/** Under 30 min of SMB hold back: `basal × ( 30 − minutes ) ÷ 30 ≈ rate` to 0.01 U/h; [rounded] when not exact. */
 @Immutable
-data class TbrLowRate(val basal: String, val minutes: String, val raw: String, val rate: String)
+data class TbrLowRate(val basal: String, val minutes: String, val rate: String, val rounded: Boolean = true)
 
 /** How the ISF of this run is made: profile ISF ÷ ratio, or dynamic ISF; [future] the dosing ISF of dynamic ISF. */
 @Immutable
@@ -241,14 +249,17 @@ internal fun TbrCalculation(calc: TbrCalc, isf: TbrIsfSource?, basalSum: TbrBasa
         calc.checks.forEach { CheckRow(it) }
         calc.lowGuard?.let { LowGuardNeeded(it, onIsfClick, onGuardClick = if (mix != null) ({ showGuard = true }) else null) }
         calc.needed?.let { NeededCard(it) }
-        calc.rate?.let { RateStepsRows(it, onBasalClick, onMaxClick) }
-        calc.naive?.let { NaiveNeedRow(it, onIsfClick) }
-        calc.hold?.let { HoldBackRow(it, onIsfClick) }
-        calc.minutes?.let {
-            MinutesStepsRows(it, stringResource(if (calc.hold != null) UiStrings.chip_details_held_back_label else UiStrings.chip_details_to_make_up), onBasalClick)
+        // From the rate and the held back insulin to the result: one box, no lines between the rows
+        if (calc.rate != null || calc.naive != null || calc.hold != null || calc.minutes != null) EquationBox {
+            calc.rate?.let { RateStepsRows(it, onBasalClick, onMaxClick) }
+            calc.naive?.let { NaiveNeedRow(it, onIsfClick) }
+            calc.hold?.let { HoldBackRow(it, onIsfClick) }
+            calc.minutes?.let {
+                MinutesStepsRows(it, stringResource(if (calc.hold != null) UiStrings.chip_details_held_back_label else UiStrings.chip_details_to_make_up), onBasalClick)
+            }
+            calc.hold?.lowRate?.let { LowRateRows(it) }
         }
-        calc.hold?.lowRate?.let { LowRateRows(it) }
-        if (calc.fixedMinutes) EquationNote(stringResource(UiStrings.chip_details_calc_fixed_30))
+        if (calc.fixedMinutes) StepInfoBox(stringResource(UiStrings.chip_details_calc_fixed_30))
         calc.notes.forEach { EquationNote(it) }
         calc.keep?.let { KeepChain(it) }
     }
@@ -286,7 +297,7 @@ private fun RateStepsRows(rate: TbrRateSteps, onBasalClick: (() -> Unit)?, onMax
     val basalLabel = stringResource(UiStrings.chip_details_algorithm)
     val basalHow = stringResource(UiStrings.chip_details_basal_how)
     val rateLabel = stringResource(CoreUiStrings.units_insulin_rate)
-    EquationBox {
+    run {
         rate.needed?.let { needed ->
             EquationRow(compact = true) {
                 EquationTerm(rate.basal, basalLabel, tempBasal, onClick = onBasalClick, onClickLabel = basalHow)
@@ -338,7 +349,7 @@ private const val MINUTES_PER_HOUR = "60"
 /** Low temp path, zero temp: `( target − naive ) ÷ ISF = U to make up`. */
 @Composable
 private fun NaiveNeedRow(need: TbrNaiveNeed, onIsfClick: (() -> Unit)?) {
-    EquationBox {
+    run {
         EquationRow(compact = true) {
             EquationOp(Op.OPEN)
             EquationTerm(need.target, stringResource(CoreUiStrings.target_label), AapsTheme.elementColors.tempTarget)
@@ -346,7 +357,7 @@ private fun NaiveNeedRow(need: TbrNaiveNeed, onIsfClick: (() -> Unit)?) {
             EquationTerm(need.naive, stringResource(UiStrings.chip_details_naive))
             EquationOp(Op.CLOSE)
             EquationOp(Op.DIVIDE)
-            EquationTerm(need.isf, stringResource(CoreUiStrings.isf_short), isfTextColor(), onClick = onIsfClick, onClickLabel = stringResource(UiStrings.chip_details_isf_how))
+            IsfTerm(need.isf, onClick = onIsfClick, onClickLabel = stringResource(UiStrings.chip_details_isf_how))
             EquationOp(Op.EQUALS)
             EquationTerm(need.insulin, stringResource(UiStrings.chip_details_to_make_up), AapsTheme.elementColors.insulin, result = true)
         }
@@ -356,7 +367,7 @@ private fun NaiveNeedRow(need: TbrNaiveNeed, onIsfClick: (() -> Unit)?) {
 /** SMB path: `( target − avg ) ÷ ISF = held back`. The average is on the SMB line above. */
 @Composable
 private fun HoldBackRow(hold: TbrHoldBack, onIsfClick: (() -> Unit)?) {
-    EquationBox {
+    run {
         EquationRow(compact = true) {
             EquationOp(Op.OPEN)
             EquationTerm(hold.target, stringResource(CoreUiStrings.target_label), AapsTheme.elementColors.tempTarget)
@@ -364,7 +375,7 @@ private fun HoldBackRow(hold: TbrHoldBack, onIsfClick: (() -> Unit)?) {
             EquationTerm(hold.average, stringResource(UiStrings.chip_details_average))
             EquationOp(Op.CLOSE)
             EquationOp(Op.DIVIDE)
-            EquationTerm(hold.isf, stringResource(CoreUiStrings.isf_short), isfTextColor(), onClick = onIsfClick, onClickLabel = stringResource(UiStrings.chip_details_isf_how))
+            IsfTerm(hold.isf, onClick = onIsfClick, onClickLabel = stringResource(UiStrings.chip_details_isf_how))
             EquationOp(Op.EQUALS)
             EquationTerm(hold.insulin, stringResource(UiStrings.chip_details_held_back_label), AapsTheme.elementColors.insulin, result = true)
         }
@@ -372,8 +383,8 @@ private fun HoldBackRow(hold: TbrHoldBack, onIsfClick: (() -> Unit)?) {
 }
 
 /**
- * The minutes, one step per row: `60 × U ÷ basal = raw`, `round( raw ) = whole`, `round( whole ÷ 30 ) × 30 =
- * stepped` with a picture of that rounding, `min( hi , max( lo , stepped ) ) = minutes`.
+ * The minutes, one step per row: `60 × U ÷ basal ≈ whole`, the steps this path allows (a grey box), `round( whole ÷
+ * 30 ) × 30 = stepped` with a picture of that rounding, `min( hi , max( lo , stepped ) ) = minutes`.
  */
 @Composable
 private fun MinutesStepsRows(m: TbrMinutesSteps, insulinLabel: String, onBasalClick: (() -> Unit)?) {
@@ -384,7 +395,8 @@ private fun MinutesStepsRows(m: TbrMinutesSteps, insulinLabel: String, onBasalCl
         m.stepped != null                                 -> 2
         else                                              -> 1
     }
-    EquationBox {
+    run {
+        // Rounded to whole minutes straight away
         EquationRow(compact = true) {
             EquationTerm(MINUTES_PER_HOUR, "")
             EquationOp(Op.TIMES)
@@ -392,17 +404,11 @@ private fun MinutesStepsRows(m: TbrMinutesSteps, insulinLabel: String, onBasalCl
             EquationOp(Op.DIVIDE)
             // The minutes come from the profile basal, not the basal in the algorithm
             EquationTerm(m.basal, stringResource(CoreUiStrings.profile), tempBasal, onClick = onBasalClick, onClickLabel = stringResource(UiStrings.chip_details_basal_how))
-            EquationOp(Op.EQUALS)
-            EquationTerm(m.raw, minutes)
-        }
-        EquationRow(compact = true) {
-            EquationOp(Op.ROUND_OPEN)
-            EquationTerm(m.raw, minutes)
-            EquationOp(Op.CLOSE)
-            EquationOp(if (m.approx && last == 1) Op.APPROX else Op.EQUALS)
+            EquationOp(if (m.rounded || (m.approx && last == 1)) Op.APPROX else Op.EQUALS)
             EquationTerm(m.whole.toString(), minutes, result = last == 1)
         }
         if (m.belowZero) EquationNote(stringResource(UiStrings.chip_details_calc_minutes_below_zero))
+        if (m.info.isNotEmpty()) StepInfoBox(m.info)
         m.stepped?.let { stepped ->
             EquationRow(compact = true) {
                 EquationOp(Op.ROUND_OPEN)
@@ -498,7 +504,8 @@ private fun LowRateRows(low: TbrLowRate) {
     val tempBasal = AapsTheme.elementColors.tempBasal
     val minutes = stringResource(UiStrings.chip_details_minutes_label)
     val rateLabel = stringResource(CoreUiStrings.units_insulin_rate)
-    EquationBox {
+    run {
+        // Rounded to 0.01 U/h straight away; the grey box above says so
         EquationRow(compact = true) {
             EquationTerm(low.basal, stringResource(UiStrings.chip_details_algorithm), tempBasal)
             EquationOp(Op.TIMES)
@@ -509,17 +516,27 @@ private fun LowRateRows(low: TbrLowRate) {
             EquationOp(Op.CLOSE)
             EquationOp(Op.DIVIDE)
             EquationTerm(STEP_MINUTES, "")
-            EquationOp(Op.EQUALS)
-            EquationTerm(low.raw, rateLabel)
-        }
-        EquationRow(compact = true) {
-            EquationOp(Op.ROUND_OPEN)
-            EquationTerm(low.raw, rateLabel)
-            EquationOp(Op.CLOSE)
-            EquationOp(Op.EQUALS)
+            EquationOp(if (low.rounded) Op.APPROX else Op.EQUALS)
             EquationTerm(low.rate, rateLabel, tempBasal, result = true)
         }
-        EquationNote(stringResource(UiStrings.chip_details_calc_round_rate))
+    }
+}
+
+/** A grey box with an info icon: which steps and durations a temp of this path can have. */
+@Composable
+private fun StepInfoBox(text: String) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(AapsSpacing.medium),
+        horizontalArrangement = Arrangement.spacedBy(AapsSpacing.medium),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Default.Info, contentDescription = null, tint = quiet, modifier = Modifier.size(SMALL_ICON))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = quiet)
     }
 }
 
@@ -529,13 +546,13 @@ internal fun IsfSourceDialog(isf: TbrIsfSource, onDismiss: () -> Unit) {
     InfoDialog(stringResource(UiStrings.chip_details_isf_in_algorithm), onDismiss = onDismiss) {
         EquationBox {
             if (isf.profile != null && isf.ratio != null) EquationRow {
-                EquationTerm(isf.profile, stringResource(CoreUiStrings.profile), notUsedColor())
+                EquationTerm(isf.profile, stringResource(CoreUiStrings.profile), notUsedColor(), labelIcon = isfIcon(IsfKind.PROFILE))
                 EquationOp(Op.DIVIDE)
                 EquationTerm(isf.ratio, isf.ratioLabel, AapsTheme.elementColors.autosens)
                 EquationOp(if (isf.approx) Op.APPROX else Op.EQUALS)
-                EquationTerm(isf.isf, stringResource(CoreUiStrings.isf_short), isfTextColor(), result = true)
+                IsfTerm(isf.isf, if (isf.dynamic) IsfKind.VARIABLE else IsfKind.PROFILE, result = true, used = true)
             } else EquationRow {
-                EquationTerm(isf.isf, stringResource(CoreUiStrings.isf_short), isfTextColor(), result = true)
+                IsfTerm(isf.isf, if (isf.dynamic) IsfKind.VARIABLE else IsfKind.PROFILE, result = true, used = true)
             }
             if (isf.dynamic) EquationNote(stringResource(UiStrings.chip_details_isf_dynamic_note))
             isf.future?.let { EquationNote(stringResource(UiStrings.chip_details_isf_future_note, it)) }

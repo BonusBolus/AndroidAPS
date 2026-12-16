@@ -11,6 +11,10 @@
 - SMB and temp basal dialogs: a state box that says what the loop did and why (SMB allowed, blocked, off or
   not reached; the temp basal path). The temp basal shows the rate without SMB and with SMB side by side.
   The prediction chart marks eventual, lowest and lowest after the start time, and explains Pred ↓.
+- Chip dialogs: one ISF style on all screens (variable: arrow and italic, average: wizard icon and bold, profile:
+  profile icon). The value that the next step uses gets a faint green box. The SMB dialog shows how dev, the
+  lowest BG and the low limit are made as bars, and has a check, cross or yellow mark at max IOB. The temp basal
+  dialog shows IOB as a bar, the steps a temp may have in a grey box, and the rate charts in U/h too.
 - Chip dialogs: the numbers now follow the algorithm in the edge cases (rate without SMB, the sign of With SMB,
   max IOB with negative IOB, the not given part, the guard text, markers that are not on the drawn line).
   Clearer look: green only when an SMB was given, limits in a neutral colour, red only for stops, the state box

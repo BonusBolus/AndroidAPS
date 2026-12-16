@@ -771,7 +771,9 @@
     <string name="chip_details_blend" comment="Short label under a value: a mix of two values">Blend</string>
     <string name="chip_details_pred_low" comment="Short label: the lowest predicted BG the insulin needed is made from">Pred ↓</string>
     <string name="chip_details_lowest_how">Lowest BG calculation</string>
-    <string name="chip_details_lowest_result" comment="%1$s = BG in the BG unit. Example: Lowest BG = 115: the lower of Pred ↓ and eventual BG.">Lowest BG = %1$s: the lower of Pred ↓ and eventual BG. The steps below show how each is made.</string>
+    <string name="chip_details_lowest_used" comment="Section title: the lowest BG value the insulin needed is made from">Lowest value used</string>
+    <string name="chip_details_pred_low_section" comment="Section title: how the lowest predicted BG (Pred ↓) is made">Pred ↓ calculation</string>
+    <string name="chip_details_step_result" comment="Result of a step, under a line on a bar chart. %1$s=BG, %2$s=the name it gets. Example: 7.2 → Pred ↓">%1$s → %2$s</string>
     <string name="chip_details_cob_max" comment="Short label: the last value of the COB line that was above the highest IOB value up to that time. It is not the highest COB value.">COB above IOB</string>
     <string name="chip_details_cob_max_note">COB above IOB: the last COB value that was above the highest IOB value up to that time. It is not the highest COB value.</string>
     <string name="chip_details_pred_low_note">Pred ↓ uses the lowest values after the start time: 90 min for IOB and COB, 60 min for UAM.</string>
@@ -803,6 +805,7 @@
     <string name="chip_details_long_avg_delta_range" comment="Time range of the long average BG change, in minutes before now">17.5–42.5 min</string>
     <string name="chip_details_check_passed" comment="Screen-reader text of a green check mark before a title or a sum">Passed</string>
     <string name="chip_details_check_failed" comment="Screen-reader text of a red cross before a title or a sum">Not passed</string>
+    <string name="chip_details_check_partial" comment="Screen-reader text of a yellow mark before a title: the check let only a part of the insulin through">Passed in part</string>
     <string name="chip_details_naive_plus_dev" comment="Short label: naive eventual BG plus the deviation (dev)">naive + dev</string>
     <string name="chip_details_smb_line_on">SMB on</string>
     <string name="chip_details_smb_line_not_allowed">SMB off: not allowed</string>
@@ -811,7 +814,10 @@
     <string name="chip_details_smb_line_max_delta" comment="Δ is the sign of change">SMB off: max Δ above 20% of BG</string>
     <string name="chip_details_uam_minutes_rule">The UAM minutes are used when IOB is above the insulin for COB and above 0.</string>
     <string name="chip_details_zt_uam_how" comment="Title: how the lowest UAM value, pulled toward the ZT line, is made">ZT·UAM ↓ calculation</string>
-    <string name="chip_details_minutes_ago" comment="Time label on a chart axis. %1$d=minutes before now. Example: −20 min">−%1$d min</string>
+    <string name="chip_details_tick_42_5" comment="Time label on a chart axis: 42.5 minutes before now">−42.5 min</string>
+    <string name="chip_details_tick_17_5" comment="Time label on a chart axis: 17.5 minutes before now">−17.5 min</string>
+    <string name="chip_details_tick_7_5" comment="Time label on a chart axis: 7.5 minutes before now">−7.5 min</string>
+    <string name="chip_details_tick_2_5" comment="Time label on a chart axis: 2.5 minutes before now">−2.5 min</string>
     <string name="chip_details_limit_short" comment="Short label under a limit line. %1$s=the limit. Example: lim: 2.00">lim: %1$s</string>
     <string name="chip_details_to_target_label" comment="Label under a value in a sum: the BG change per 5 min that brings BG to the target in 2 hours">to target</string>
     <string name="chip_details_max_step" comment="Title of a step in how Pred ↓ is made: the highest value is taken">Highest value</string>
@@ -851,7 +857,9 @@
     <string name="chip_details_calc_steps_30" comment="Short label under a number of minutes in a sum: the minutes after rounding to steps of 30 min">steps of 30</string>
     <string name="chip_details_calc_longest" comment="Short label under a number in a sum: the longest a temp may run, in minutes">longest</string>
     <string name="chip_details_calc_shortest" comment="Short label under a number in a sum: the shortest a temp may run, in minutes">shortest</string>
-    <string name="chip_details_calc_round_rate">The rate is rounded to 0.01 U/h.</string>
+    <string name="chip_details_calc_steps_low_guard">The zero temp is set in steps of 30 min: at least 30 min, at most 120 min.</string>
+    <string name="chip_details_calc_steps_low_temp">The zero temp is set in steps of 30 min, at most 120 min. 0 min or less: no zero temp.</string>
+    <string name="chip_details_calc_steps_smb">30 min or more: a zero temp in steps of 30 min, at most 60 min. Less than 30 min: a temp of 30 min with a lower rate, rounded to 0.01 U/h.</string>
     <string name="chip_details_calc_iob_limit" comment="Short label under a number in a sum: the IOB limit −basal × 20 ÷ 60, in U">IOB limit</string>
     <string name="chip_details_calc_low_guard_skip">IOB is very low and BG rises faster than expected, so there is no zero temp. The run goes on.</string>
     <string name="chip_details_calc_neutral_cancel">The rate is the profile basal and skip neutral temps is on: the running temp is cancelled.</string>
@@ -860,7 +868,6 @@
     <string name="chip_details_isf_dynamic_note">Dynamic ISF: the ISF chip shows how it is made.</string>
     <string name="chip_details_isf_future_note" comment="%1$s=ISF value in the BG unit. Example: With dynamic ISF the insulin needed uses the future ISF 2.9.">With dynamic ISF the insulin needed uses the future ISF %1$s.</string>
     <string name="chip_details_in_range_title">In range</string>
-    <string name="chip_details_in_range_smb_on">Not used: SMB is on.</string>
     <string name="chip_details_max_bg_info" comment="%1$s=max BG in the BG unit. Example: Max BG 7.8 is the top of the target range, or of the temp target.">Max BG %1$s is the top of the target range, or of the temp target.</string>
     <string name="a11y_minutes_rounding" comment="Screen-reader text of the rounding picture. %1$d and %2$d=minutes. Example: 87 minutes round to 90 minutes">%1$d minutes round to %2$d minutes</string>
 </resources>

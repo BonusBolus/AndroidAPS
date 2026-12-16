@@ -310,7 +310,7 @@ internal object ChipDetailsSamples {
         maxBasalFraction = 0.8f,
         maxBasal = "2.0 U/h",
         prediction = prediction,
-        iobCheck = TbrCheck(TbrCheckKind.IOB_MAX, "1.20", right = "3.00", holds = false),
+        iobBar = TbrIobBar(iob = "1.20 U", max = "max 3.00 U", zero = 0f, iobFraction = 0.35f, maxFraction = 0.87f, above = false),
         inRange = TbrCheck(TbrCheckKind.IN_RANGE, "16.0", "9.6", "7.8", leftUsed = false, holds = false),
         calc = TbrCalc(
             situation = TbrSituation.HIGH_NO_SMB,
@@ -354,15 +354,14 @@ internal object ChipDetailsSamples {
             minUsed = false,
             smbLine = "SMB on"
         ),
-        inRange = TbrCheck(TbrCheckKind.IN_RANGE, "16.0", "9.6", "7.8", leftUsed = false, holds = false, used = false, note = "Not used: SMB is on."),
         smbLowTemp = TbrSmbLowTemp(
             naive = "1.6", minIob = "3.2", target = "4.8",
             average = "2.4", naiveFraction = 0.08f, minIobFraction = 0.46f, averageFraction = 0.27f, targetFraction = 0.83f
         ),
         calc = TbrCalc(
             situation = TbrSituation.SMB_LOW,
-            hold = TbrHoldBack(target = "4.8", average = "2.4", isf = "6.2", insulin = "0.23", lowRate = TbrLowRate(basal = "0.89", minutes = "23", raw = "0.207", rate = "0.21")),
-            minutes = TbrMinutesSteps(insulin = "0.23", basal = "0.60", raw = "23.0", whole = 23, final = 23, axis = 60),
+            hold = TbrHoldBack(target = "4.8", average = "2.4", isf = "6.2", insulin = "0.23", lowRate = TbrLowRate(basal = "0.89", minutes = "23", rate = "0.21")),
+            minutes = TbrMinutesSteps(insulin = "0.23", basal = "0.60", whole = 23, final = 23, axis = 60, info = "30 min or more: a zero temp in steps of 30 min, at most 60 min. Less than 30 min: a temp of 30 min with a lower rate, rounded to 0.01 U/h."),
             fixedMinutes = true
         ),
         rateBars = TbrRateBars(askedFraction = 23 / 60f, askedMinutes = 23, asked = "-0.23 U · 23 min", pumpFraction = 0.5f, pumpRateFraction = 0.23f, pump = "-0.23 U · 30 min",
@@ -390,7 +389,8 @@ internal object ChipDetailsSamples {
         calc = TbrCalc(
             situation = TbrSituation.LOW_GUARD,
             lowGuard = TbrLowGuard(value = "3.6", isBg = false, low = "3.9", target = "5.5", guard = "3.6", isf = "2.2", worstCase = "0.86"),
-            minutes = TbrMinutesSteps(insulin = "0.86", basal = "0.60", raw = "86.0", whole = 86, stepped = 90, lo = 30, hi = 120, final = 90)
+            minutes = TbrMinutesSteps(insulin = "0.86", basal = "0.60", rounded = true, whole = 86, stepped = 90, lo = 30, hi = 120, final = 90,
+                info = "The zero temp is set in steps of 30 min: at least 30 min, at most 120 min.")
         ),
         rateBars = null,
         reason = ""

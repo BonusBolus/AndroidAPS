@@ -313,8 +313,8 @@ fun AutosensDetailsDialog(state: AutosensDetailsUiState, onDismiss: () -> Unit) 
                 DeviationChart(calc)
                 EquationBox {
                     val isfLabel = stringResource(if (calc.isfIsAverage) UiStrings.chip_details_avg_isf else UiStrings.chip_details_profile_isf_short)
-                    PeriodRow(calc.period8h, stringResource(UiStrings.chip_details_median_8h), stringResource(UiStrings.chip_details_8h), isfLabel) { showMaxBasal = true }
-                    PeriodRow(calc.period24h, stringResource(UiStrings.chip_details_median_24h), stringResource(UiStrings.chip_details_24h), isfLabel) { showMaxBasal = true }
+                    PeriodRow(calc.period8h, stringResource(UiStrings.chip_details_median_8h), stringResource(UiStrings.chip_details_8h), isfLabel, calc.isfIsAverage) { showMaxBasal = true }
+                    PeriodRow(calc.period24h, stringResource(UiStrings.chip_details_median_24h), stringResource(UiStrings.chip_details_24h), isfLabel, calc.isfIsAverage) { showMaxBasal = true }
                     val limits = calc.limits
                     if (limits != null) LimitsBar(limits, calc.approx && calc.dataFactor.isEmpty())
                     else EquationRow(dense = true) {
@@ -575,13 +575,13 @@ private fun HistoryPart(history: RatioHistory) {
 
 /** One period row: `1 + median × 12 ÷ ISF ÷ max basal = ratio`. A tap on max basal tells where it comes from. */
 @Composable
-private fun PeriodRow(period: AutosensPeriod, medianLabel: String, ratioLabel: String, isfLabel: String, onMaxBasalClick: () -> Unit) {
+private fun PeriodRow(period: AutosensPeriod, medianLabel: String, ratioLabel: String, isfLabel: String, isfIsAverage: Boolean, onMaxBasalClick: () -> Unit) {
     EquationRow(dense = true) {
         EquationOp(Op.ONE_PLUS)
         EquationTerm(period.median, medianLabel)
         EquationOp(Op.TIMES_12)
         EquationOp(Op.DIVIDE)
-        EquationTerm(period.isf, isfLabel, isfTextColor())
+        IsfTerm(period.isf, if (isfIsAverage) IsfKind.AVERAGE else IsfKind.PROFILE, isfLabel)
         EquationOp(Op.DIVIDE)
         EquationTerm(
             value = period.maxBasal,

@@ -1027,6 +1027,16 @@ internal class ChipDetailsBuildersTest {
         // The needed of the low path, below 0
         assertThat(s.chain!!.negative).isTrue()
         assertThat(s.needed!!.lowPath).isTrue()
+        // The run stopped at the guard part, not after the BG change
+        assertThat(s.decisionAt).isEqualTo(SmbDecisionAt.GUARD)
+    }
+
+    @Test
+    fun `max IOB is blocked when IOB is at max IOB, and cut when it lowers the insulin needed`() {
+        val atMax = smb().build(run(smbRt(smbRan).also { it.IOB = 3.0 }), emptyList(), 0L).iobRoom!!
+        assertThat(atMax.blocked).isTrue()
+        val cut = smb().build(run(smbRt(smbRan.copy(maxIobLimited = true, insulinReqUncapped = 3.0))), emptyList(), 0L).iobRoom!!
+        assertThat(listOf(cut.blocked, cut.cut)).containsExactly(false, true).inOrder()
     }
 
     @Test
@@ -1341,6 +1351,25 @@ internal class ChipDetailsBuildersTest {
     fun `low limit is halfway from min BG to 40 and the LGS setting when higher`() {
         val low = tbr().lowSource(RtDetails(threshold = 75.0, thresholdMinBg = 100.0, lgsThreshold = 75.0))!!
         assertThat(listOf(low.minBg, low.floor, low.fromMinBg, low.lgs, low.result)).containsExactly("100", "40", "70", "75", "75").inOrder()
+        // The max() as bars: LGS is the result, above the value from min BG
+        assertThat(low.lgsFraction).isGreaterThan(low.fromMinBgFraction)
+        assertThat(low.resultFraction).isEqualTo(low.lgsFraction)
+    }
+
+    @Test
+    fun `dev shows each delta the run tried, the kept one last`() {
+        // min( 1 , 2 ) − BGI 2 gives a dev below 0, min( 2 , 4 ) too, so the long average alone
+        val d = RtDetails(naiveEventualBG = 150.0, delta = 1.0, shortAvgDelta = 2.0, longAvgDelta = 4.0, bgi = 2.5, deviation = 9.0, deviationDeltaFrom = 2, deviationDelta = 4.0)
+        val c = tbr().eventualSum(smbRt(d), d)!!.cases!!
+        assertThat(c.cases.map { it.from to it.used }).containsExactly(0 to false, 1 to false, 2 to true).inOrder()
+        assertThat(c.cases.map { it.dev }).containsExactly("-9.0", "-3.0", "9.0").inOrder()
+        assertThat(c.usedKinds).containsExactly(DeltaKind.LONG_AVG)
+        assertThat(c.loser).isNull()
+        // The first delta used: min( Δ last , Δ short avg ), the short average is not taken
+        val first = d.copy(delta = 4.0, shortAvgDelta = 3.0, deviation = 3.0, deviationDeltaFrom = 0, deviationDelta = 3.0)
+        val c0 = tbr().eventualSum(smbRt(first), first)!!.cases!!
+        assertThat(c0.cases).hasSize(1)
+        assertThat(c0.loser).isEqualTo(DeltaKind.LAST)
     }
 
     @Test
@@ -1361,12 +1390,30 @@ internal class ChipDetailsBuildersTest {
         assertThat(listOf(s.calc!!.situation, s.decisionAt, s.decisionTone)).containsExactly(TbrSituation.LOW_GUARD, TbrDecisionAt.GUARD, DecisionTone.STOP).inOrder()
         val low = s.calc!!.lowGuard!!
         assertThat(listOf(low.value, low.low, low.target, low.isf, low.worstCase)).containsExactly("60", "70", "100", "50", "0.80").inOrder()
-        // 60 × 0.80 ÷ 1.00 = 48.0, round = 48, in steps of 30 = 60, between 30 and 120 = 60
+        // 60 × 0.80 ÷ 1.00 = 48, in steps of 30 = 60, between 30 and 120 = 60
         val m = s.calc!!.minutes!!
-        assertThat(listOf(m.insulin, m.basal, m.raw)).containsExactly("0.80", "1.00", "48.0").inOrder()
+        assertThat(listOf(m.insulin, m.basal, m.rounded)).containsExactly("0.80", "1.00", false).inOrder()
+        assertThat(m.info).isEqualTo("The zero temp is set in steps of 30 min: at least 30 min, at most 120 min.")
         assertThat(listOf(m.whole, m.stepped, m.lo, m.hi, m.final)).containsExactly(48, 60, 30, 120, 60).inOrder()
         assertThat(m.approx).isFalse()
         assertThat(s.reason).isEmpty()
+    }
+
+    @Test
+    fun `in range is not shown with SMB on, IOB is a bar against max IOB`() {
+        val rt = rt(RtDetails(), rate = 0.0, duration = 30).also { it.eventualBG = 120.0; it.IOB = 3.5 }
+        val off = RtDetails(minPredBG = 110.0, maxBg = 180.0, maxIob = 3.0)
+        assertThat(tbr().inRangeCheck(rt, off)!!.holds).isTrue()
+        assertThat(tbr().inRangeCheck(rt, off.copy(smbEnabled = true))).isNull()
+        val bar = tbr().iobBar(rt, off)!!
+        assertThat(bar.above).isTrue()
+        assertThat(bar.iobFraction).isGreaterThan(bar.maxFraction)
+    }
+
+    @Test
+    fun `the rate charts get a U per hour axis at 0, the basal and max basal`() {
+        val bars = tbr().noSmbBars(basal = 1.0, requested = 3.0, maxSafe = 2.0)!!
+        assertThat(bars.rateAxis).containsExactly(0f to "0.00", 1f to "1.00", 2f to "2.00").inOrder()
     }
 
     @Test
@@ -1384,7 +1431,7 @@ internal class ChipDetailsBuildersTest {
         assertThat(listOf(below.whole, below.final, below.belowZero, below.stepped)).containsExactly(-30, 0, true, null).inOrder()
         // SMB hold back: 0.85 U at 0.60 U/h is 85 min, 90 in steps, at most 60
         val hold = steps(0.85, TbrDetailsBuilder.MinutesKind.SMB, basal = 0.6)
-        assertThat(listOf(hold.raw, hold.whole, hold.stepped, hold.final)).containsExactly("85.0", 85, 90, 60).inOrder()
+        assertThat(listOf(hold.rounded, hold.whole, hold.stepped, hold.final)).containsExactly(false, 85, 90, 60).inOrder()
         // Under 30 min: no steps, the lower rate takes over
         assertThat(steps(0.2, TbrDetailsBuilder.MinutesKind.SMB).let { listOf(it.whole, it.stepped, it.final) }).containsExactly(12, null, 12).inOrder()
         // A stored value the numbers do not give is "≈"

@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -44,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -110,10 +112,10 @@ data class TbrDetailsUiState(
     val mix: SmbGuardMix? = null,
     /** BG below the low limit, but no zero temp because IOB is very low and BG rises. Null otherwise. */
     val lowGuardSkip: TbrLowGuardSkip? = null,
-    /** `min( eventual , Pred ↓ ) < max BG`, used only with SMB off. Null when not stored. */
+    /** `min( eventual , Pred ↓ ) < max BG`, only with SMB off: with SMB on the run does not check it. Null then. */
     val inRange: TbrCheck? = null,
-    /** `IOB > max IOB`. Null when not stored. */
-    val iobCheck: TbrCheck? = null,
+    /** IOB against max IOB as a bar. Null when not stored. */
+    val iobBar: TbrIobBar? = null,
     /** The SMB average line: avg( naive , IOB ↓ ) against the target. Null when the SMB part did not run. */
     val smbLowTemp: TbrSmbLowTemp? = null,
     /** How the temp was worked out in this situation. Null without a run that the dialog can explain. */
@@ -131,7 +133,9 @@ data class TbrDetailsUiState(
     /** Where max basal comes from, shown when the max basal value is tapped. Master only, null otherwise. */
     val maxBasalSource: MaxBasalSource? = null,
     /** The colour of the decision line: red zero temp, blue any other rate, grey nothing known. */
-    val decisionTone: DecisionTone = DecisionTone.NEUTRAL
+    val decisionTone: DecisionTone = DecisionTone.NEUTRAL,
+    /** The ISF the run used: variable with dynamic ISF, else profile. Every ISF value of the dialog shows it. */
+    val isfKind: IsfKind = IsfKind.PROFILE
 )
 
 /** The colour of a state box: green (allowed), red (blocked, low stop), the temp basal colour (a temp) or grey. */
@@ -237,9 +241,6 @@ data class TbrCheck(
     val leftUsed: Boolean? = null,
     /** True when the check is true for this run, e.g. IOB is above max IOB. */
     val holds: Boolean = true,
-    /** False when this run did not use the check (e.g. in range with SMB on): grey, with [note]. */
-    val used: Boolean = true,
-    val note: String = "",
     /** What the right value is, shown on a tap on it (max BG). Empty when there is no popup. */
     val rightInfo: String = ""
 )
@@ -347,13 +348,29 @@ enum class PredLowBranch {
 /** A value in a step of Pred ↓. */
 enum class PredLowTerm { IOB, COB, ZT_UAM, BLEND, GUARD, PRED_LOW, AVERAGE, COB_MAX, EVENTUAL, ZT }
 
-/** One value of a [PredLowStep]: its text, where it is on the BG scale of the steps (0..1), and whether the step took it. */
+/**
+ * One value of a [PredLowStep]: its text, where it is on the BG scale of the steps (0..1), and whether the step took
+ * it. [origin]: the value it came from, whose colour its bar takes, e.g. the line that set Pred ↓ in the step before.
+ */
 @Immutable
-data class PredLowBar(val term: PredLowTerm, val value: String, val fraction: Float, val used: Boolean)
+data class PredLowBar(val term: PredLowTerm, val value: String, val fraction: Float, val used: Boolean, val origin: PredLowTerm? = null)
 
-/** `max( … )` or `min( … )` of Pred ↓ as bars, with a line at the [result]. Plain numbers in the BG unit. */
+/**
+ * `max( … )` or `min( … )` of Pred ↓ as bars, with a line at the [result]. Plain numbers in the BG unit. [resultTerm]:
+ * the name the result gets ("7.2 → Pred ↓"); [final]: the value the next part uses, in a faint green box.
+ */
 @Immutable
-data class PredLowStep(val max: Boolean, val bars: List<PredLowBar>, val result: String, val resultFraction: Float)
+data class PredLowStep(
+    val max: Boolean,
+    val bars: List<PredLowBar>,
+    val result: String,
+    val resultFraction: Float,
+    val resultTerm: PredLowTerm? = null,
+    val final: Boolean = false
+) {
+    /** The value the result came from: the origin of the bar the step took. */
+    val origin: PredLowTerm? get() = bars.firstOrNull { it.used }?.let { it.origin ?: it.term }
+}
 
 /**
  * How the average is made from the line ends (the values at 4 h): `carbs left × COB → + rest × UAM →`, `( IOB → +
@@ -491,7 +508,9 @@ data class TbrRateBars(
     /** The SMB hold back: the labels are insulin held back, in the colour of the held back sum. */
     val hold: Boolean = false,
     /** The length of the time axis in minutes: 60, or 120 for a zero temp of up to 2 h. All fractions are of it. */
-    val axisMinutes: Int = 60
+    val axisMinutes: Int = 60,
+    /** The right axis: a height in × basal and its rate in U/h as a plain number, e.g. 1 to "0.89". Empty: no axis. */
+    val rateAxis: List<Pair<Float, String>> = emptyList()
 )
 
 /**
@@ -617,29 +636,44 @@ data class PredictionStart(val x: Float, val label: String, val info: String, va
  * and as the pump got it, the profile, algorithm and temp basal bars, and the basal chart from 3 h ago to 2 h ahead.
  */
 @Composable
-fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
+fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) =
+    CompositionLocalProvider(LocalRunIsfKind provides state.isfKind) { TbrDetailsContent(state, onDismiss) }
+
+@Composable
+private fun TbrDetailsContent(state: TbrDetailsUiState, onDismiss: () -> Unit) {
     var info by remember { mutableStateOf<PredictionInfo?>(null) }
     ChipDetailsDialog(title = stringResource(CoreUiStrings.temp_basal), lines = state.lines, onDismiss = onDismiss) {
         state.timer?.let { LoopTimer(it) }
         if (!state.tempSet && !state.cancelled) EquationNote(stringResource(UiStrings.chip_details_not_set_note))
         if (state.cancelled) EquationNote(stringResource(UiStrings.chip_details_temp_cancelled))
-        // The data in the order of the code: the decision line goes after the part where the run decided
-        val parts: List<@Composable () -> Unit> = listOf(
-            { state.prediction?.let { chart -> PredictionSection(chart, onInfo = { info = it }) } },
-            {
+        // TOP: before the predictions; else the ordinal + 1 is the number of parts of the code before the line
+        val split = if (state.decisionAt == TbrDecisionAt.TOP) 0 else state.decisionAt.ordinal + 1
+        // The checks, with their place in the code: those the run did go through are above the decision line
+        val checks: List<Pair<Int, @Composable () -> Unit>> = listOf(
+            0 to { state.prediction?.let { chart -> PredictionSection(chart, onInfo = { info = it }) } },
+            1 to {
                 state.guardBar?.let { GuardChecks(it, state.mix, state.prediction?.lowSource) }
                 state.lowGuardSkip?.let { LowGuardSkipRows(it) }
             },
-            { state.delta?.let { DeltaChecks(it, divider = state.guardBar != null) } },
-            { state.inRange?.let { MetricCheck(stringResource(UiStrings.chip_details_in_range_title), it, passed = null) } },
-            { state.iobCheck?.let { MetricCheck(stringResource(CoreUiStrings.iob), it, passed = !it.holds) } },
-            { state.smbLowTemp?.let { SmbHoldBackLine(it) } }
+            2 to {
+                Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
+                    state.delta?.let { DeltaChecks(it, divider = state.guardBar != null) }
+                    // Close under the BG change: in the code IOB comes after in range (SMB off only), so grey when
+                    // the run decided before it
+                    state.iobBar?.let { IobBarCheck(it, used = IOB_PART < split) }
+                }
+            }
         )
-        // TOP: before the predictions; else the ordinal + 1 is the number of parts before the line
-        val split = if (state.decisionAt == TbrDecisionAt.TOP) 0 else state.decisionAt.ordinal + 1
-        parts.take(split).forEach { it() }
+        // The parts of one route (in range with SMB off, the SMB line): under the decision line
+        val route: List<Pair<Int, @Composable () -> Unit>> = listOf(
+            3 to { state.inRange?.let { MetricCheck(stringResource(UiStrings.chip_details_in_range_title), it) } },
+            5 to { state.smbLowTemp?.let { SmbHoldBackLine(it) } }
+        )
+        checks.filter { it.first < split }.forEach { it.second() }
         state.state?.let { DecisionLine(it.title, it.reason, state.decisionTone) }
-        if (split < parts.size) AfterDecision(faded = true) { parts.drop(split).forEach { it() } }
+        route.filter { it.first < split }.forEach { it.second() }
+        val notReached = (checks + route).filter { it.first >= split }
+        if (notReached.isNotEmpty()) AfterDecision(faded = true) { notReached.forEach { it.second() } }
         HorizontalDivider()
         // How the temp was worked out in this situation, then what was asked and what the pump got
         state.calc?.let { TbrCalculation(it, state.isf, state.basalSum, state.maxBasalSource, state.mix) }
@@ -651,16 +685,47 @@ fun TbrDetailsDialog(state: TbrDetailsUiState, onDismiss: () -> Unit) {
     info?.let { PredictionInfoDialog(it, state.prediction?.naive, onDismiss = { info = null }) }
 }
 
-/** A check of the data part, e.g. in range: its title with an optional pass mark, then the check row. */
+/** A check of the data part, e.g. in range: its title, then the check row. */
 @Composable
-private fun MetricCheck(title: String, check: TbrCheck, passed: Boolean?) {
+private fun MetricCheck(title: String, check: TbrCheck) {
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
         SoftDivider()
-        SectionHeader(title, MaterialTheme.colorScheme.onSurface, passed = passed)
-        AfterDecision(faded = !check.used) { CheckRow(check) }
-        if (check.note.isNotEmpty()) EquationNote(check.note)
+        SectionHeader(title, MaterialTheme.colorScheme.onSurface)
+        CheckRow(check)
     }
 }
+
+/**
+ * IOB against max IOB as one bar, as in the SMB dialog: a check mark when IOB is not above max IOB, else a cross.
+ * Not [used] (the run decided before it): title and bar grey, the mark keeps its colour.
+ */
+@Composable
+private fun IobBarCheck(bar: TbrIobBar, used: Boolean) {
+    val iob = iobColor()
+    Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
+        SectionHeader(stringResource(UiStrings.chip_details_max_iob), if (used) iob else notUsedColor(), passed = !bar.above)
+        AfterDecision(faded = !used) {
+            StackedBarRows(bar.maxFraction, limitColor(bar.above), zeroFraction = bar.zero, limitLabel = bar.max) {
+                BarRow(
+                    label = stringResource(CoreUiStrings.iob),
+                    value = bar.iob,
+                    segments = listOf(
+                        if (bar.iobFraction >= bar.zero) TrackSegment(bar.zero, bar.iobFraction, iob)
+                        else TrackSegment(bar.iobFraction, bar.zero, iob, style = SegmentStyle.NEGATIVE)
+                    ),
+                    emphasis = iob
+                )
+            }
+        }
+    }
+}
+
+/** The place of the IOB check in the code (after in range): reached when it is below the split of the decision line. */
+private val IOB_PART = TbrDecisionAt.IOB.ordinal
+
+/** IOB and max IOB on one scale (0..1, below 0 striped left of [zero]); [above]: IOB is above max IOB. Texts in U. */
+@Immutable
+data class TbrIobBar(val iob: String, val max: String, val zero: Float, val iobFraction: Float, val maxFraction: Float, val above: Boolean)
 
 /** SMB on: the SMB average line against the target, with why no basal is held back when the average is below it. */
 @Composable
@@ -796,11 +861,13 @@ private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
     var ztUamInfo by remember { mutableStateOf(false) }
     val showZtUam = if (p.ztUamCalc != null) ({ ztUamInfo = true }) else null
     val ztUamHow = stringResource(UiStrings.chip_details_zt_uam_how)
+    val ink = MaterialTheme.colorScheme.onSurface
     InfoDialog(stringResource(UiStrings.chip_details_lowest_how), onDismiss) {
-        // The step that gives the value in the sum first: the lower of Pred ↓ and eventual BG; how each is made below
-        EquationNote(stringResource(UiStrings.chip_details_lowest_result, p.lowestStep.result))
+        // The value the sum uses first: the lower of Pred ↓ and eventual BG; how each is made below
+        SectionHeader(stringResource(UiStrings.chip_details_lowest_used), ink)
         PredLowStepView(p.lowestStep)
         HorizontalDivider()
+        SectionHeader(stringResource(UiStrings.chip_details_pred_low_section), ink)
         // 1. The blend of COB and ZT·UAM, when that branch was taken
         if (p.branch == PredLowBranch.IOB_COB_BLEND && p.blend != null && p.cob != null && p.ztUam != null) EquationBox {
             EquationRow(compact = true) {
@@ -947,14 +1014,18 @@ private fun PredLowStepView(step: PredLowStep, onZtUamClick: (() -> Unit)? = nul
     val ink = MaterialTheme.colorScheme.onSurface
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.small)) {
         SectionHeader(stringResource(if (step.max) UiStrings.chip_details_max_step else UiStrings.chip_details_min_step), ink)
-        StackedBarRows(step.resultFraction, ink, limitLabel = step.result, labelWeight = PRED_LABEL_WEIGHT) {
+        val resultLabel = step.resultTerm?.let { stringResource(UiStrings.chip_details_step_result, step.result, predLowName(it)) } ?: step.result
+        StackedBarRows(step.resultFraction, ink, limitLabel = resultLabel, limitUsed = step.final, labelWeight = PRED_LABEL_WEIGHT) {
             step.bars.forEach { bar ->
+                // The bar takes the colour of the value it came from; the text keeps its own
+                val from = bar.origin ?: bar.term
                 val color = predLowColor(bar.term)
+                val barColor = predLowColor(from)
                 BarRow(
                     label = predLowName(bar.term),
                     value = bar.value,
                     // The bar keeps its colour; a value the step did not take is crossed out
-                    segments = listOf(TrackSegment(0f, bar.fraction, if (bar.term in LINE_TERMS) color.copy(alpha = PRED_BAR_ALPHA) else color)),
+                    segments = listOf(TrackSegment(0f, bar.fraction, if (from in LINE_TERMS) barColor.copy(alpha = PRED_BAR_ALPHA) else barColor)),
                     emphasis = color,
                     struck = !bar.used,
                     onLabelClick = onZtUamClick.takeIf { bar.term == PredLowTerm.ZT_UAM },
@@ -1058,12 +1129,16 @@ private fun RateBars(bars: TbrRateBars) {
     val axisLabels = axis.map { stringResource(CoreUiStrings.units_format_percent, (it * FULL_PERCENT).roundToInt()) }
     val measurer = rememberTextMeasurer()
     val gutter = with(LocalDensity.current) { (axisLabels.maxOf { measurer.measure(it, label).size.width }.toDp()) + AapsSpacing.small }
+    // The U/h axis on the right, with the unit under it
+    val rateUnit = stringResource(CoreUiStrings.units_insulin_rate)
+    val rightGutter = if (bars.rateAxis.isEmpty()) 0.dp
+    else with(LocalDensity.current) { ((bars.rateAxis.map { it.second } + rateUnit).maxOf { measurer.measure(it, label).size.width }.toDp()) + AapsSpacing.small }
     var info by remember { mutableStateOf<String?>(null) }
     val askedTitle = stringResource(UiStrings.chip_details_asked)
     val pumpTitle = stringResource(CoreUiStrings.pump)
     @Composable
     fun Title(title: String, value: String, more: String, color: Color, end: String? = null) {
-        Row(modifier = Modifier.fillMaxWidth().padding(start = gutter)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(start = gutter, end = rightGutter)) {
             Text(
                 stringResource(InterfacesStrings.confirmation_line, title, value),
                 style = label,
@@ -1078,13 +1153,20 @@ private fun RateBars(bars: TbrRateBars) {
     }
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.extraSmall)) {
         Title(askedTitle, bars.asked, bars.askedInfo, if (bars.askedDropped) quiet else ink, bars.askedOff)
-        RateBar(until = bars.askedFraction, rate = bars.askedRateFraction, top = top, color = askedColor, tick = tick, maxRate = bars.maxRateFraction, axis = axis, axisLabels = axisLabels, gutter = gutter)
+        RateBar(
+            until = bars.askedFraction, rate = bars.askedRateFraction, top = top, color = askedColor, tick = tick, maxRate = bars.maxRateFraction,
+            axis = axis, axisLabels = axisLabels, gutter = gutter, rateAxis = bars.rateAxis, rightGutter = rightGutter
+        )
         Title(pumpTitle, bars.pump, bars.pumpInfo, ink)
-        RateBar(until = bars.pumpFraction, rate = bars.pumpRateFraction, top = top, color = pumpColor, tick = tick, maxRate = bars.maxRateFraction, zeroColor = MaterialTheme.colorScheme.error, axis = axis, axisLabels = axisLabels, gutter = gutter)
+        RateBar(
+            until = bars.pumpFraction, rate = bars.pumpRateFraction, top = top, color = pumpColor, tick = tick, maxRate = bars.maxRateFraction,
+            zeroColor = MaterialTheme.colorScheme.error, axis = axis, axisLabels = axisLabels, gutter = gutter, rateAxis = bars.rateAxis, rightGutter = rightGutter
+        )
         Row(modifier = Modifier.fillMaxWidth().padding(start = gutter)) {
             Text(HOLD_AXIS_START, style = label, color = quiet)
             Text(stringResource(CoreUiStrings.format_mins, bars.axisMinutes / 2), style = label, color = quiet, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
             Text(stringResource(CoreUiStrings.format_mins, bars.axisMinutes), style = label, color = quiet)
+            if (bars.rateAxis.isNotEmpty()) Text(rateUnit, style = label, color = quiet, textAlign = TextAlign.End, modifier = Modifier.width(rightGutter))
         }
     }
     info?.let { title ->
@@ -1108,7 +1190,9 @@ private fun RateBar(
     axis: List<Float>,
     axisLabels: List<String>,
     gutter: Dp,
-    zeroColor: Color? = null
+    zeroColor: Color? = null,
+    rateAxis: List<Pair<Float, String>> = emptyList(),
+    rightGutter: Dp = 0.dp
 ) {
     val track = MaterialTheme.colorScheme.surfaceContainerLow
     val ink = MaterialTheme.colorScheme.onSurface
@@ -1117,16 +1201,29 @@ private fun RateBar(
     val measurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = quiet)
     val layouts = axisLabels.map { measurer.measure(it, labelStyle) }
+    val rateLayouts = rateAxis.map { measurer.measure(it.second, labelStyle) }
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
             .height(RATE_BAR_HEIGHT)
     ) {
         val left = gutter.toPx()
-        val w = size.width - left
+        val right = size.width - rightGutter.toPx()
+        val w = right - left
         val h = size.height
         fun y(r: Float) = h * (1 - (r / top).coerceIn(0f, 1f))
         val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))
+        // The U/h axis on the right, the same rule: a label that would touch one already drawn is left out
+        val rateDrawn = mutableListOf<ClosedFloatingPointRange<Float>>()
+        rateAxis.indices.sortedByDescending { rateAxis[it].first }.forEach { i ->
+            val layout = rateLayouts[i]
+            val ly = (y(rateAxis[i].first) - layout.size.height / 2f).coerceIn(0f, h - layout.size.height)
+            val span = ly..(ly + layout.size.height)
+            if (rateDrawn.none { it.start < span.endInclusive && span.start < it.endInclusive }) {
+                rateDrawn.add(span)
+                drawText(layout, topLeft = Offset(right + 4.dp.toPx(), ly))
+            }
+        }
         // The % axis, each label centred on its height and kept inside the chart. The highest first: a label that
         // would touch one already drawn is left out (0 % goes first, max basal and 100 % stay)
         val drawn = mutableListOf<ClosedFloatingPointRange<Float>>()
@@ -1146,15 +1243,15 @@ private fun RateBar(
         val lineWidth = 2.dp.toPx()
         val rateY = y(rate)
         // Full basal after the temp
-        if (split < size.width) {
-            drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(split, basalY), Size(size.width - split, h - basalY))
-            drawLine(color, Offset(split, basalY), Offset(size.width, basalY), lineWidth)
+        if (split < right) {
+            drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(split, basalY), Size(right - split, h - basalY))
+            drawLine(color, Offset(split, basalY), Offset(right, basalY), lineWidth)
         }
         if (split > left) {
             // The rate of the temp, filled from the bottom
             if (rate > 0f) drawRect(color.copy(alpha = HOLD_FILL_ALPHA), Offset(left, rateY), Size(split - left, h - rateY))
             drawLine(color, Offset(left, rateY), Offset(split, rateY), lineWidth)
-            if (split < size.width) drawLine(color, Offset(split, rateY), Offset(split, basalY), lineWidth)
+            if (split < right) drawLine(color, Offset(split, rateY), Offset(split, basalY), lineWidth)
             // Below the basal: the held back part is hollow
             val stroke = 1.5.dp.toPx()
             if (rate < 1f && rateY - basalY > stroke)
@@ -1166,8 +1263,8 @@ private fun RateBar(
             }
         }
         // 100 % = the basal, dashed; max basal a solid line, so the two do not look alike
-        drawLine(quiet, Offset(left, basalY), Offset(size.width, basalY), 1.dp.toPx(), pathEffect = dash)
-        maxRate?.let { m -> drawLine(limit, Offset(left, y(m)), Offset(size.width, y(m)), 1.5.dp.toPx()) }
+        drawLine(quiet, Offset(left, basalY), Offset(right, basalY), 1.dp.toPx(), pathEffect = dash)
+        maxRate?.let { m -> drawLine(limit, Offset(left, y(m)), Offset(right, y(m)), 1.5.dp.toPx()) }
         tick?.let { drawLine(ink, Offset(left + w * it, 0f), Offset(left + w * it, h), 2.dp.toPx()) }
     }
 }
@@ -1220,7 +1317,7 @@ internal fun LowGuardNeeded(low: TbrLowGuard, onIsfClick: (() -> Unit)? = null, 
             EquationTerm(low.guard, stringResource(UiStrings.chip_details_guard_label), onClick = onGuardClick, onClickLabel = stringResource(UiStrings.chip_details_guard_calc))
             EquationOp(Op.CLOSE)
             EquationOp(Op.DIVIDE)
-            EquationTerm(low.isf, stringResource(CoreUiStrings.isf_short), isfTextColor(), onClick = onIsfClick, onClickLabel = stringResource(UiStrings.chip_details_isf_how))
+            IsfTerm(low.isf, onClick = onIsfClick, onClickLabel = stringResource(UiStrings.chip_details_isf_how))
             EquationOp(Op.EQUALS)
             EquationTerm(low.worstCase, stringResource(UiStrings.chip_details_to_make_up), AapsTheme.elementColors.insulin, result = true)
         }
@@ -1418,10 +1515,8 @@ internal fun NeededRow(needed: TbrNeeded, onLowestClick: (() -> Unit)? = null) {
         EquationTerm(needed.target, stringResource(CoreUiStrings.target_label), AapsTheme.elementColors.tempTarget)
         EquationOp(Op.CLOSE)
         EquationOp(Op.DIVIDE)
-        EquationTerm(
+        IsfTerm(
             value = needed.isf,
-            label = stringResource(CoreUiStrings.isf_short),
-            color = isfTextColor(),
             onClick = needed.isfSource?.let { { showIsf = true } },
             onClickLabel = stringResource(UiStrings.chip_details_isf_how)
         )
@@ -1832,7 +1927,7 @@ private fun NaiveRow(naive: NaiveEventual) {
         EquationOp(Op.MINUS)
         EquationTerm(naive.iob, stringResource(CoreUiStrings.iob), AapsTheme.elementColors.insulin)
         EquationOp(Op.TIMES)
-        EquationTerm(naive.isf, stringResource(CoreUiStrings.isf_short), isfTextColor())
+        IsfTerm(naive.isf)
         EquationOp(Op.APPROX)
         EquationTerm(naive.value, stringResource(UiStrings.chip_details_naive), AapsTheme.generalColors.iobPrediction, result = true)
     }
