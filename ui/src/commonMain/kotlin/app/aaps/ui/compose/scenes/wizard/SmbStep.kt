@@ -24,6 +24,7 @@ import app.aaps.ui.compose.scenes.SmbToggleEditor
 @Composable
 internal fun SmbStep(
     state: SceneWizardViewModel.WizardState,
+    currentMinutes: SceneAction.SmbMinutes,
     onToggle: (Boolean) -> Unit,
     onUpdate: (SceneAction) -> Unit,
     onBack: () -> Unit,
@@ -55,6 +56,7 @@ internal fun SmbStep(
             Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.medium)) {
                 SmbToggleEditor(
                     action = state.smbAction,
+                    currentMinutes = currentMinutes,
                     onUpdate = onUpdate
                 )
             }

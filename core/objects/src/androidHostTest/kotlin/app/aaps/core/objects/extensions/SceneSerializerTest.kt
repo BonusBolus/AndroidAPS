@@ -68,6 +68,29 @@ class SceneSerializerTest : TestBase() {
     }
 
     @Test
+    fun smbMinutes_roundTrip() {
+        val action = SceneAction.SmbToggle(enabled = true, minutes = SceneAction.SmbMinutes(max = 60, uam = 45))
+
+        val restored = listOf(Scene(id = "s", name = "S", actions = listOf(action))).toJson().toScenes().single()
+
+        assertThat(restored.actions).containsExactly(action)
+    }
+
+    // A scene saved before the minutes existed keeps the user's own minutes.
+    @Test
+    fun smbToggle_withoutMinutes_changesNoMinutes() {
+        val restored = """[{"id":"s","name":"S","actions":[{"type":"smb_toggle","enabled":true}]}]""".toScenes().single()
+
+        assertThat(restored.actions).containsExactly(SceneAction.SmbToggle(enabled = true, minutes = null))
+    }
+
+    // Half a pair is damaged data. The scene is dropped, it does not run with a guessed limit.
+    @Test
+    fun smbToggle_withOneMinutesValue_dropsTheScene() {
+        assertThat("""[{"id":"s","name":"S","actions":[{"type":"smb_toggle","enabled":true,"maxMinutes":60}]}]""".toScenes()).isEmpty()
+    }
+
+    @Test
     fun roundTrip_multipleScenes() {
         val scenes = listOf(
             Scene(id = "s1", name = "Exercise", defaultDurationMinutes = 60),

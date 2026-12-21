@@ -31,10 +31,22 @@ sealed class SceneAction {
     /**
      * Toggle SMB on or off.
      * @param enabled Whether SMB should be enabled
+     * @param minutes SMB size limits to use while the scene runs (null = no change)
      */
     data class SmbToggle(
-        val enabled: Boolean
+        val enabled: Boolean,
+        val minutes: SmbMinutes? = null
     ) : SceneAction()
+
+    /**
+     * The two "max minutes of basal to limit SMB" settings, in minutes.
+     * @param max Used while COB covers the IOB
+     * @param uam Used for unannounced meals
+     */
+    data class SmbMinutes(
+        val max: Int,
+        val uam: Int
+    )
 
     /**
      * Change the loop running mode.

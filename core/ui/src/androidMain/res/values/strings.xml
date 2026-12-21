@@ -402,6 +402,8 @@
     <string name="scene_action_profile_pct_only" comment="%1$d=percentage, used when no specific named profile. Example: Profile: 150%">Profile: %1$d%%</string>
     <string name="scene_action_smb_on">Enable SMB</string>
     <string name="scene_action_smb_off">Disable SMB</string>
+    <string name="scene_action_smb_minutes" comment="%1$d=max minutes of basal to limit SMB, %2$d=the same limit for UAM (unannounced meals). Example: SMB minutes: 60 min, UAM: 45 min">SMB minutes: %1$d min, UAM: %2$d min</string>
+    <string name="scene_smb_minutes_simple_mode">The SMB minutes cannot be changed in simple mode</string>
     <string name="scene_action_running_mode">Running mode: %1$s</string>
     <string name="scene_action_careportal">Log: %1$s</string>
     <string name="scene_management">Scenes</string>
@@ -415,6 +417,7 @@
     <string name="scene_editor_profile">Profile</string>
     <string name="scene_editor_keep_current_profile">-- Keep current --</string>
     <string name="scene_editor_mode">Mode</string>
+    <string name="scene_editor_change_smb_minutes">Change SMB minutes</string>
     <string name="scene_editor_event_type">Event type</string>
     <string name="scene_editor_note">Note</string>
     <string name="scene_icon">Icon</string>
@@ -493,6 +496,7 @@
     <string name="scene_revert_profile">Revert profile change</string>
     <string name="scene_revert_smb_on">Re-enable SMB</string>
     <string name="scene_revert_smb_off">Disable SMB</string>
+    <string name="scene_revert_smb_minutes">Restore SMB minutes</string>
     <string name="scene_revert_loop_mode">Cancel running mode override</string>
     <string name="scene_careportal_no_revert">CarePortal entries will not be reverted</string>
     <string name="careportal_sickness">Sickness</string>
