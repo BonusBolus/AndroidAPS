@@ -7,6 +7,7 @@ import app.aaps.core.data.model.ICfg
 import app.aaps.core.data.model.PS
 import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.Scene
+import app.aaps.core.data.model.SceneAction
 import app.aaps.core.data.model.SceneLifecycle
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.model.TT
@@ -72,6 +73,8 @@ class ActiveSceneManagerTest : TestBase() {
         m.setActive(
             state().copy(
                 priorSmb = true,
+                priorSmbMinutes = SceneAction.SmbMinutes(max = 30, uam = 35),
+                sceneSmbMinutes = SceneAction.SmbMinutes(max = 60, uam = 45),
                 scopedRecords = ScopedRecords(ttId = 11L, ttNsId = "tt-ns", psId = 22L, teNsId = "te-ns")
             )
         )
@@ -92,6 +95,8 @@ class ActiveSceneManagerTest : TestBase() {
         assertThat(reloaded.durationMs).isEqualTo(3_600_000L)
         assertThat(reloaded.lifecycle).isEqualTo(SceneLifecycle.ACTIVE)
         assertThat(reloaded.priorSmb).isTrue()
+        assertThat(reloaded.priorSmbMinutes).isEqualTo(SceneAction.SmbMinutes(max = 30, uam = 35))
+        assertThat(reloaded.sceneSmbMinutes).isEqualTo(SceneAction.SmbMinutes(max = 60, uam = 45))
         assertThat(reloaded.scopedRecords.ttId).isEqualTo(11L)
         assertThat(reloaded.scopedRecords.ttNsId).isEqualTo("tt-ns")
         assertThat(reloaded.scopedRecords.psId).isEqualTo(22L)
@@ -127,6 +132,7 @@ class ActiveSceneManagerTest : TestBase() {
         assertThat(loaded.durationMs).isEqualTo(3_600_000L)
         assertThat(loaded.lifecycle).isEqualTo(SceneLifecycle.ACTIVE)
         assertThat(loaded.priorSmb).isTrue()
+        assertThat(loaded.priorSmbMinutes).isNull()
         assertThat(loaded.scopedRecords.ttId).isEqualTo(11L)
         assertThat(loaded.scopedRecords.ttNsId).isEqualTo("tt-ns")
         assertThat(loaded.scopedRecords.psId).isEqualTo(22L)

@@ -96,6 +96,7 @@ fun SceneWizardScreen(
 
                     SceneWizardViewModel.STEP_SMB -> SmbStep(
                         state = state, onToggle = viewModel::setSmbEnabled,
+                        currentMinutes = viewModel.currentSmbMinutes,
                         onUpdate = viewModel::updateSmbAction,
                         onBack = onBack, onNext = onNext
                     )

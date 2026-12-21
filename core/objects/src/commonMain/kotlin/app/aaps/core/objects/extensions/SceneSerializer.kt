@@ -10,6 +10,7 @@ import app.aaps.core.utils.lenientBoolean
 import app.aaps.core.utils.lenientBooleanOrNull
 import app.aaps.core.utils.lenientDoubleOrNull
 import app.aaps.core.utils.lenientInt
+import app.aaps.core.utils.lenientIntOrNull
 import app.aaps.core.utils.lenientString
 import app.aaps.core.utils.lenientStringOrNull
 import kotlinx.serialization.json.Json
@@ -125,6 +126,10 @@ private fun List<SceneAction>.toJsonArray(): JsonArray =
                         is SceneAction.SmbToggle       -> {
                             put("type", "smb_toggle")
                             put("enabled", action.enabled)
+                            action.minutes?.let {
+                                put("maxMinutes", it.max)
+                                put("uamMaxMinutes", it.uam)
+                            }
                         }
 
                         is SceneAction.LoopModeChange  -> {
@@ -162,7 +167,12 @@ private fun JsonArray.toSceneActions(): List<SceneAction> {
             "smb_toggle"     -> SceneAction.SmbToggle(
                 // getBoolean threw for a missing or non-boolean value, and the throw was fatal to the
                 // whole list. Keeping it fatal to this action only, via the same error() route.
-                enabled = obj.lenientBooleanOrNull("enabled") ?: error("smb toggle without enabled")
+                enabled = obj.lenientBooleanOrNull("enabled") ?: error("smb toggle without enabled"),
+                minutes = if ("maxMinutes" in obj || "uamMaxMinutes" in obj) SceneAction.SmbMinutes(
+                    // No default: an unreadable limit must not silently become another limit.
+                    max = obj.lenientIntOrNull("maxMinutes") ?: error("smb minutes without maxMinutes"),
+                    uam = obj.lenientIntOrNull("uamMaxMinutes") ?: error("smb minutes without uamMaxMinutes")
+                ) else null
             )
 
             "loop_mode"      -> SceneAction.LoopModeChange(

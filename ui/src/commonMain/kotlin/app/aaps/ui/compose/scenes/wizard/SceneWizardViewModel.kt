@@ -20,6 +20,7 @@ import app.aaps.core.interfaces.scenes.SceneStore
 import app.aaps.core.interfaces.tempTargets.toTTPresets
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.Translator
+import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.objects.extensions.profileNames
@@ -168,6 +169,13 @@ class SceneWizardViewModel(
 
     val ttPresets: List<TTPreset>
         get() = preferences.get(StringNonKey.TempTargetPresets).toTTPresets()
+
+    /** The user's own SMB minutes, the starting values when a scene is set to change them. */
+    val currentSmbMinutes: SceneAction.SmbMinutes
+        get() = SceneAction.SmbMinutes(
+            max = preferences.get(IntKey.ApsMaxMinutesOfBasalToLimitSmb),
+            uam = preferences.get(IntKey.ApsUamMaxMinutesOfBasalToLimitSmb)
+        )
 
     fun formatBgWithUnits(mgdl: Double): String =
         profileUtil.fromMgdlToStringWithUnits(mgdl)

@@ -25,6 +25,7 @@ internal fun ActiveSceneState.revertSummaries(rh: TextResolver): List<String> {
                     if (wasEnabled) rh.gs(CoreUiStrings.scene_revert_smb_on)
                     else rh.gs(CoreUiStrings.scene_revert_smb_off)
                 )
+                if (action.minutes != null) summaries.add(rh.gs(CoreUiStrings.scene_revert_smb_minutes))
             }
 
             is SceneAction.LoopModeChange  -> summaries.add(rh.gs(CoreUiStrings.scene_revert_loop_mode))

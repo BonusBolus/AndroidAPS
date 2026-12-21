@@ -7,6 +7,7 @@ import app.aaps.core.data.model.PS
 import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.Scene
 import app.aaps.core.data.model.SceneAction
+import app.aaps.core.data.model.SceneLifecycle
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.time.T
 import app.aaps.core.data.ui.ConfirmationLine
@@ -26,6 +27,7 @@ import app.aaps.core.interfaces.pump.PumpWithConcentration
 import app.aaps.core.interfaces.scenes.SceneChainResolver
 import app.aaps.core.interfaces.utils.Translator
 import app.aaps.core.keys.BooleanKey
+import app.aaps.core.keys.IntKey
 import app.aaps.implementation.profile.ProfileSwitchSilentGate
 import app.aaps.shared.tests.TestBaseWithProfile
 import app.aaps.shared.tests.generatedTextResolver
@@ -250,6 +252,125 @@ class SceneExecutorTest : TestBaseWithProfile() {
         sut.deactivate()
 
         assertThat(expiryScheduler.cancelCount).isEqualTo(1)
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // SMB minutes: set at the start, given back at the end, unless they were changed in between
+    // ---------------------------------------------------------------------------------------------
+
+    private val maxKey = IntKey.ApsMaxMinutesOfBasalToLimitSmb
+    private val uamKey = IntKey.ApsUamMaxMinutesOfBasalToLimitSmb
+
+    private fun minutesScene(max: Int, uam: Int) = smbScene.copy(
+        actions = listOf(SceneAction.SmbToggle(enabled = true, minutes = SceneAction.SmbMinutes(max = max, uam = uam)))
+    )
+
+    /** A scene that changed the minutes from 30/35 to 60/45 runs, and [max] and [uam] are stored now. */
+    private fun minutesSceneRunning(max: Int, uam: Int, scene: Scene = minutesScene(60, 45), lifecycle: SceneLifecycle = SceneLifecycle.ACTIVE) {
+        whenever(activeSceneManager.getActiveState()).thenReturn(
+            ActiveSceneState(
+                scene = scene, activatedAt = 1000L, durationMs = T.mins(30).msecs(), lifecycle = lifecycle,
+                priorSmbMinutes = SceneAction.SmbMinutes(max = 30, uam = 35),
+                sceneSmbMinutes = SceneAction.SmbMinutes(max = 60, uam = 45)
+            )
+        )
+        whenever(preferences.getIfExists(maxKey)).thenReturn(max)
+        whenever(preferences.getIfExists(uamKey)).thenReturn(uam)
+    }
+
+    @Test fun `a scene sets the SMB minutes and remembers the ones from before`() {
+        whenever(preferences.get(maxKey)).thenReturn(30)
+        whenever(preferences.get(uamKey)).thenReturn(35)
+
+        val result = runBlocking { sut.activate(minutesScene(60, 45), durationMinutes = 30) }
+
+        assertThat(result.success).isTrue()
+        verify(preferences).put(maxKey, 60)
+        verify(preferences).put(uamKey, 45)
+        val state = argumentCaptor<ActiveSceneState>()
+        verify(activeSceneManager).setActive(state.capture())
+        assertThat(state.firstValue.priorSmbMinutes).isEqualTo(SceneAction.SmbMinutes(max = 30, uam = 35))
+        assertThat(state.firstValue.sceneSmbMinutes).isEqualTo(SceneAction.SmbMinutes(max = 60, uam = 45))
+    }
+
+    @Test fun `a scene cannot set the SMB minutes outside their limits`() {
+        runBlocking { sut.activate(minutesScene(500, 1), durationMinutes = 30) }
+
+        verify(preferences).put(maxKey, maxKey.max)
+        verify(preferences).put(uamKey, uamKey.min)
+    }
+
+    @Test fun `a scene without SMB minutes leaves them alone`() {
+        runBlocking { sut.activate(smbScene, durationMinutes = 30) }
+
+        verify(preferences, never()).put(eq(maxKey), any())
+        verify(preferences, never()).put(eq(uamKey), any())
+    }
+
+    @Test fun `in simple mode the SMB minutes are refused and nothing is remembered`() {
+        whenever(preferences.simpleMode).thenReturn(true)
+
+        val result = runBlocking { sut.activate(minutesScene(60, 45), durationMinutes = 30) }
+
+        assertThat(result.success).isFalse()
+        assertThat(result.actionResults.single().errorMessage).isEqualTo("The SMB minutes cannot be changed in simple mode")
+        verify(preferences, never()).put(eq(maxKey), any())
+        verify(preferences, never()).put(eq(uamKey), any())
+        val state = argumentCaptor<ActiveSceneState>()
+        verify(activeSceneManager).setActive(state.capture())
+        assertThat(state.firstValue.priorSmbMinutes).isNull()
+    }
+
+    @Test fun `ending a scene gives back the SMB minutes`() {
+        minutesSceneRunning(max = 60, uam = 45)
+
+        runBlocking { sut.deactivate() }
+
+        verify(preferences).put(maxKey, 30)
+        verify(preferences).put(uamKey, 35)
+    }
+
+    @Test fun `an expired scene gives back the SMB minutes`() {
+        minutesSceneRunning(max = 60, uam = 45)
+
+        runBlocking { sut.onExpiry() }
+
+        verify(preferences).put(maxKey, 30)
+        verify(preferences).put(uamKey, 35)
+    }
+
+    // A limit the user lowered during the scene must not be raised again. The other one still goes back.
+    @Test fun `SMB minutes changed during the scene stay`() {
+        minutesSceneRunning(max = 20, uam = 45)
+
+        runBlocking { sut.onExpiry() }
+
+        verify(preferences, never()).put(eq(maxKey), any())
+        verify(preferences).put(uamKey, 35)
+    }
+
+    @Test fun `SMB minutes go back when the running scene was edited and no longer has them`() {
+        minutesSceneRunning(max = 60, uam = 45, scene = smbScene.copy(actions = emptyList()))
+
+        runBlocking { sut.onExpiry() }
+
+        verify(preferences).put(maxKey, 30)
+        verify(preferences).put(uamKey, 35)
+    }
+
+    @Test fun `stopping an expired scene does not give back the SMB minutes again`() {
+        minutesSceneRunning(max = 60, uam = 45, lifecycle = SceneLifecycle.EXPIRED)
+
+        runBlocking { sut.deactivate() }
+
+        verify(preferences, never()).put(eq(maxKey), any())
+        verify(preferences, never()).put(eq(uamKey), any())
+    }
+
+    @Test fun `prepare shows the SMB minutes in the confirmation`() {
+        val result = runBlocking { sut.prepareScene(minutesScene(60, 45), durationMinutes = 30) } as MasterActionExecutor.PrepareResult.Preview
+
+        assertThat(result.lines).contains(ConfirmationLine(ConfirmationRole.NORMAL, "SMB minutes: 60 min, UAM: 45 min"))
     }
 
     // ---------------------------------------------------------------------------------------------
