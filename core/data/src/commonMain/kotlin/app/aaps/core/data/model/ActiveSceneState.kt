@@ -28,6 +28,14 @@ data class ActiveSceneState(
     val lifecycle: SceneLifecycle = SceneLifecycle.ACTIVE,
     /** SMB enabled state before activation (null if scene didn't change SMB) */
     val priorSmb: Boolean? = null,
+    /** SMB minutes before activation (null if the scene didn't change them). Master only, like [priorSmb]. */
+    val priorSmbMinutes: SceneAction.SmbMinutes? = null,
+    /**
+     * SMB minutes this scene set. Kept here and not read from [scene], because [scene] is loaded again after an
+     * app restart and may have been edited since. A setting that no longer has this value was changed during
+     * the scene, and is left alone when the scene ends.
+     */
+    val sceneSmbMinutes: SceneAction.SmbMinutes? = null,
     /** Records created by this scene at activation */
     val scopedRecords: ScopedRecords = ScopedRecords(),
     /**

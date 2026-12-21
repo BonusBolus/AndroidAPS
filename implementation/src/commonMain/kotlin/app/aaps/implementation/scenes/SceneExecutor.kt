@@ -6,6 +6,7 @@ import app.aaps.core.data.model.PS
 import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.Scene
 import app.aaps.core.data.model.SceneAction
+import app.aaps.core.data.model.SceneLifecycle
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.model.TT
 import app.aaps.core.data.time.T
@@ -36,6 +37,8 @@ import app.aaps.core.interfaces.scenes.SceneChainResolver
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.Translator
 import app.aaps.core.keys.BooleanKey
+import app.aaps.core.keys.IntKey
+import app.aaps.core.keys.interfaces.IntPreferenceKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.objects.extensions.profileNames
 import app.aaps.core.ui.CoreUiStrings
@@ -174,7 +177,12 @@ class SceneExecutor(
         add(ConfirmationLine(ConfirmationRole.SCENE, scene.name))
         if (durationMinutes > 0)
             add(ConfirmationLine(ConfirmationRole.NORMAL, rh.gs(InterfacesStrings.confirmation_line, rh.gs(CoreUiStrings.duration), formatMinutesAsDuration(durationMinutes, rh))))
-        scene.actions.forEach { add(ConfirmationLine(ConfirmationRole.NORMAL, sceneActionLine(it))) }
+        scene.actions.forEach { action ->
+            add(ConfirmationLine(ConfirmationRole.NORMAL, sceneActionLine(action)))
+            (action as? SceneAction.SmbToggle)?.minutes?.withinLimits()?.let {
+                add(ConfirmationLine(ConfirmationRole.NORMAL, rh.gs(CoreUiStrings.scene_action_smb_minutes, it.max, it.uam)))
+            }
+        }
         // The same "→ X" the Scenes list shows, in the scene colour on both the phone and the watch
         sceneChainResolver.resolveCatalogChainTarget(scene)?.let { add(ConfirmationLine(ConfirmationRole.SCENE, rh.gs(CoreUiStrings.scene_chain_indicator, it.name))) }
     }
@@ -228,6 +236,13 @@ class SceneExecutor(
 
         // Capture pre-activation SMB flag (the only "truly prior" state) before making changes.
         val priorSmb = capturePriorSmb(scene)
+        val sceneSmbMinutes = smbMinutesToSet(scene)
+        val priorSmbMinutes = sceneSmbMinutes?.let {
+            SceneAction.SmbMinutes(
+                max = preferences.get(IntKey.ApsMaxMinutesOfBasalToLimitSmb),
+                uam = preferences.get(IntKey.ApsUamMaxMinutesOfBasalToLimitSmb)
+            )
+        }
 
         // Execute each action
         val actionResults = mutableListOf<SceneExecutionResult.ActionResult>()
@@ -250,6 +265,8 @@ class SceneExecutor(
             activatedAt = now,
             durationMs = durationMs,
             priorSmb = priorSmb,
+            priorSmbMinutes = priorSmbMinutes,
+            sceneSmbMinutes = sceneSmbMinutes,
             scopedRecords = scopedRecords
         )
         activeSceneManager.setActive(activeState)
@@ -292,6 +309,7 @@ class SceneExecutor(
             val result = revertAction(action, activeState, now)
             actionResults.add(result)
         }
+        revertSmbMinutes(activeState)
 
         // Clear active state and cancel expiry worker
         activeSceneManager.clearActive()
@@ -341,6 +359,7 @@ class SceneExecutor(
                 revertAction(action, activeState, now)
             }
         }
+        revertSmbMinutes(activeState)
 
         // Mark as expired (keep state for banner display) instead of clearing.
         // Lifecycle change rides the existing RunningConfigurationPublisher cycle to clients.
@@ -379,6 +398,39 @@ class SceneExecutor(
         return scene.actions.firstOrNull { it is SceneAction.SmbToggle }?.let {
             preferences.get(BooleanKey.ApsUseSmb)
         }
+    }
+
+    private fun SceneAction.SmbMinutes.withinLimits() = SceneAction.SmbMinutes(
+        max = max.coerceIn(IntKey.ApsMaxMinutesOfBasalToLimitSmb.min, IntKey.ApsMaxMinutesOfBasalToLimitSmb.max),
+        uam = uam.coerceIn(IntKey.ApsUamMaxMinutesOfBasalToLimitSmb.min, IntKey.ApsUamMaxMinutesOfBasalToLimitSmb.max)
+    )
+
+    /**
+     * The SMB minutes [scene] sets, or null when it does not change them. Also null in simple mode: the default is
+     * used there, so a written value would do nothing now, but would be used once simple mode is turned off.
+     */
+    private fun smbMinutesToSet(scene: Scene): SceneAction.SmbMinutes? =
+        if (preferences.simpleMode) null
+        else scene.actions.filterIsInstance<SceneAction.SmbToggle>().firstOrNull()?.minutes?.withinLimits()
+
+    /**
+     * Gives back the SMB minutes from before the scene. Works from [state] alone and not per action, so it also runs
+     * when the scene was edited while running and no longer has the minutes.
+     */
+    private fun revertSmbMinutes(state: ActiveSceneState) {
+        // Already given back by onExpiry(). A value set since then is the user's, also when it equals the scene's.
+        if (state.lifecycle == SceneLifecycle.EXPIRED) return
+        val prior = state.priorSmbMinutes ?: return
+        val set = state.sceneSmbMinutes ?: return
+        revertIfUnchanged(IntKey.ApsMaxMinutesOfBasalToLimitSmb, set.max, prior.max)
+        revertIfUnchanged(IntKey.ApsUamMaxMinutesOfBasalToLimitSmb, set.uam, prior.uam)
+    }
+
+    /** A value changed during the scene stays, so a limit the user lowered is not raised again. */
+    private fun revertIfUnchanged(key: IntPreferenceKey, setByScene: Int, prior: Int) {
+        // getIfExists reads the stored value. get() returns the default in simple mode, which would look like a change.
+        if (preferences.getIfExists(key) == setByScene) preferences.put(key, prior)
+        else aapsLogger.info(LTag.UI, "Skipping ${key.key} revert — it was changed during scene")
     }
 
     /**
@@ -479,7 +531,15 @@ class SceneExecutor(
 
                 is SceneAction.SmbToggle       -> {
                     preferences.put(BooleanKey.ApsUseSmb, action.enabled)
-                    SceneExecutionResult.ActionResult(action, success = true)
+                    if (action.minutes != null && preferences.simpleMode)
+                        SceneExecutionResult.ActionResult(action, success = false, errorMessage = rh.gs(CoreUiStrings.scene_smb_minutes_simple_mode))
+                    else {
+                        action.minutes?.withinLimits()?.let {
+                            preferences.put(IntKey.ApsMaxMinutesOfBasalToLimitSmb, it.max)
+                            preferences.put(IntKey.ApsUamMaxMinutesOfBasalToLimitSmb, it.uam)
+                        }
+                        SceneExecutionResult.ActionResult(action, success = true)
+                    }
                 }
 
                 is SceneAction.LoopModeChange  -> {

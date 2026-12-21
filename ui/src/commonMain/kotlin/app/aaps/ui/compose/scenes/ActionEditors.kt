@@ -41,10 +41,12 @@ import app.aaps.core.data.model.TE
 import app.aaps.core.data.model.TT
 import app.aaps.core.data.model.TTPreset
 import app.aaps.core.interfaces.InterfacesStrings
+import app.aaps.core.keys.IntKey
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.NumberInputRow
 import app.aaps.core.ui.compose.stringResource
+import app.aaps.ui.compose.scenes.wizard.ActionToggle
 
 // --- Helpers ---
 
@@ -152,6 +154,7 @@ internal fun ProfileSwitchEditor(
 @Composable
 internal fun SmbToggleEditor(
     action: SceneAction.SmbToggle,
+    currentMinutes: SceneAction.SmbMinutes,
     onUpdate: (SceneAction) -> Unit
 ) {
     Row(
@@ -165,9 +168,33 @@ internal fun SmbToggleEditor(
         )
         Switch(
             checked = action.enabled,
-            onCheckedChange = { onUpdate(action.copy(enabled = it)) }
+            // Without SMB the minutes have no effect, so they go when SMB is turned off
+            onCheckedChange = { onUpdate(action.copy(enabled = it, minutes = if (it) action.minutes else null)) }
         )
     }
+    if (action.enabled) {
+        ActionToggle(
+            label = stringResource(CoreUiStrings.scene_editor_change_smb_minutes),
+            checked = action.minutes != null,
+            onCheckedChange = { onUpdate(action.copy(minutes = if (it) currentMinutes else null)) }
+        )
+        action.minutes?.let { minutes ->
+            SmbMinutesInput(IntKey.ApsMaxMinutesOfBasalToLimitSmb, minutes.max) { onUpdate(action.copy(minutes = minutes.copy(max = it))) }
+            SmbMinutesInput(IntKey.ApsUamMaxMinutesOfBasalToLimitSmb, minutes.uam) { onUpdate(action.copy(minutes = minutes.copy(uam = it))) }
+        }
+    }
+}
+
+@Composable
+private fun SmbMinutesInput(key: IntKey, value: Int, onValueChange: (Int) -> Unit) {
+    NumberInputRow(
+        labelRef = key.title,
+        value = value.toDouble(),
+        onValueChange = { onValueChange(it.toInt()) },
+        valueRange = key.min.toDouble()..key.max.toDouble(),
+        step = 5.0,
+        unitLabel = CoreUiStrings.units_min
+    )
 }
 
 @Composable

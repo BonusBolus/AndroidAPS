@@ -4,6 +4,7 @@ import app.aaps.core.data.model.ActiveSceneState
 import app.aaps.core.data.model.ActiveSceneState.ScopedRecords
 import app.aaps.core.data.model.PS
 import app.aaps.core.data.model.RM
+import app.aaps.core.data.model.SceneAction
 import app.aaps.core.data.model.SceneLifecycle
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.model.TT
@@ -312,6 +313,8 @@ class ActiveSceneManager(
             put("durationMs", state.durationMs)
             put("lifecycle", state.lifecycle.name)
             state.priorSmb?.let { put("priorSmb", it) }
+            state.priorSmbMinutes?.let { put("priorSmbMinutes", it.toJson()) }
+            state.sceneSmbMinutes?.let { put("sceneSmbMinutes", it.toJson()) }
             state.chainSkipReason?.let { put("chainSkipReason", it) }
             put("scopedRecords", state.scopedRecords.toJson())
         }
@@ -340,6 +343,8 @@ class ActiveSceneManager(
                     ?.let { runCatching { SceneLifecycle.valueOf(it) }.getOrNull() }
                     ?: SceneLifecycle.ACTIVE,
                 priorSmb = json.booleanOrNull("priorSmb"),
+                priorSmbMinutes = (json["priorSmbMinutes"] as? JsonObject)?.toSmbMinutes(),
+                sceneSmbMinutes = (json["sceneSmbMinutes"] as? JsonObject)?.toSmbMinutes(),
                 scopedRecords = (json["scopedRecords"] as? JsonObject)?.toScopedRecords() ?: ScopedRecords(),
                 chainSkipReason = json.stringOrNull("chainSkipReason")
             )
@@ -356,6 +361,20 @@ class ActiveSceneManager(
 private fun PS.isInsulinCopyOf(original: PS): Boolean =
     timestamp > original.timestamp && profileName == original.profileName && percentage == original.percentage && timeshift == original.timeshift &&
         (if (original.duration == 0L) duration == 0L else duration > 0L && timestamp + duration == original.timestamp + original.duration)
+
+// --- SmbMinutes serialization ---
+
+private fun SceneAction.SmbMinutes.toJson(): JsonObject = buildJsonObject {
+    put("max", max)
+    put("uam", uam)
+}
+
+private fun JsonObject.toSmbMinutes(): SceneAction.SmbMinutes? {
+    return SceneAction.SmbMinutes(
+        max = longOrNull("max")?.toInt() ?: return null,
+        uam = longOrNull("uam")?.toInt() ?: return null
+    )
+}
 
 // --- ScopedRecords serialization ---
 

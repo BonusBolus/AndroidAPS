@@ -8,6 +8,7 @@ import app.aaps.core.interfaces.profile.ProfileUtil
 import app.aaps.core.interfaces.scenes.SceneStore
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.Translator
+import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.shared.tests.generatedTextResolver
@@ -125,6 +126,14 @@ internal class SceneWizardViewModelTest {
     fun `updateTtAction ignores non-TempTarget actions`() {
         sut.updateTtAction(SceneAction.SmbToggle(enabled = true))
         assertThat(sut.state.value.ttAction).isNull()
+    }
+
+    @Test
+    fun `currentSmbMinutes offers the user's own settings`() {
+        whenever(preferences.get(IntKey.ApsMaxMinutesOfBasalToLimitSmb)).thenReturn(50)
+        whenever(preferences.get(IntKey.ApsUamMaxMinutesOfBasalToLimitSmb)).thenReturn(40)
+
+        assertThat(sut.currentSmbMinutes).isEqualTo(SceneAction.SmbMinutes(max = 50, uam = 40))
     }
 
     @Test
