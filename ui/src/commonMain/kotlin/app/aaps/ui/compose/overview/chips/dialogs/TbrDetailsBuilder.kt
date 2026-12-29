@@ -557,6 +557,7 @@ class TbrDetailsBuilder(
                 lowPath = true,
                 deltaFactor = factor?.let { df.to2Decimal(it) },
                 deltaFactorSum = factor?.let { deltaFactorSum(rt, d, it) },
+                deltaFactorBars = factor?.let { deltaFactorBars(rt, d) },
                 lowestIsEventual = true,
                 eventualSum = eventualSum(rt, d)
             )
@@ -575,6 +576,7 @@ class TbrDetailsBuilder(
                 lowPath = true,
                 deltaFactor = factor?.let { df.to2Decimal(it) },
                 deltaFactorSum = factor?.let { deltaFactorSum(rt, d, it) },
+                deltaFactorBars = factor?.let { deltaFactorBars(rt, d) },
                 lowestIsEventual = true,
                 eventualSum = eventualSum(rt, d)
             )
@@ -1007,10 +1009,10 @@ class TbrDetailsBuilder(
     private fun deltaPick(terms: List<Pair<Double?, DeltaKind>>, max: Boolean = false): DeltaPick? {
         val values = terms.map { it.first ?: return null }
         val pick = if (max) values.max() else values.min()
-        // From min( 0 , deltas ): the max delta ends the bars; a min delta gets room on both sides
+        // Always a small part below and above 0, so it shows on which side of 0 a delta is
         val lo = minOf(0.0, values.min())
         val hi = maxOf(0.0, values.max())
-        val margin = if (max) 0.0 else ((hi - lo) * DELTA_MARGIN).coerceAtLeast(1.0)
+        val margin = ((hi - lo) * DELTA_MARGIN).coerceAtLeast(1.0)
         return DeltaPick(
             terms = terms.mapIndexed { i, (_, kind) -> DeltaTerm(source.deviation(values[i]), kind) },
             used = values.indexOf(pick),
@@ -1052,6 +1054,11 @@ class TbrDetailsBuilder(
             factor = df.to2Decimal(factor),
             approx = df.to2Decimal(factorShown) != df.to2Decimal(factor)
         )
+    }
+
+    /** The bars of the delta factor: the min delta popup. Null when the deltas are not stored. */
+    private fun deltaFactorBars(rt: RT, d: RtDetails): DeltaPopup? {
+        return minDeltaPopup(rt, d, d.minDelta ?: return null, d.expectedDelta ?: return null)
     }
 
     /** What minGuardBG is made of, as `DetermineBasalSMB` blends it. Null when the run did not store it. */
@@ -1126,14 +1133,16 @@ class TbrDetailsBuilder(
     }
 
     /**
-     * `max( Δ last , Δ short avg , Δ long avg )` as bars on their own scale, from min( 0 , deltas ) to the max delta,
+     * `max( Δ last , Δ short avg , Δ long avg )` as bars on their own scale with a small part below and above 0,
      * then BG with its 20 % part as the limit of Δ max: zoomed to the delta and the limit, and on the full BG scale.
      * Null when the three deltas are not stored.
      */
     private fun maxDeltaPopup(d: RtDetails, maxDelta: Double, limit: Double, bg: Double): DeltaPopup? {
         val pick = maxDeltaPick(d) ?: return null
         val values = listOfNotNull(d.delta, d.shortAvgDelta, d.longAvgDelta)
-        val lo = minOf(0.0, values.min())
+        val lowest = minOf(0.0, values.min())
+        // A small part below 0 on both scales, also when no delta is below 0
+        fun lo(hi: Double) = lowest - ((hi - lowest) * DELTA_MARGIN).coerceAtLeast(1.0)
         val zoomHi = maxOf(limit, maxDelta, 0.0) * DELTA_HEADROOM
         val fullHi = maxOf(bg, maxDelta) * FULL_HEADROOM
         // 20 % × BG from the shown BG, against the shown limit
@@ -1145,8 +1154,8 @@ class TbrDetailsBuilder(
             bg = source.bg(bg),
             share = percent(MAX_DELTA_SHARE),
             shareApprox = shownLimit != source.deviationRounded(limit),
-            zoom = deltaScale(maxDelta, limit, lo, zoomHi, bg),
-            full = deltaScale(maxDelta, limit, lo, fullHi, bg)
+            zoom = deltaScale(maxDelta, limit, lo(zoomHi), zoomHi, bg),
+            full = deltaScale(maxDelta, limit, lo(fullHi), fullHi, bg)
         )
     }
 
@@ -1626,11 +1635,11 @@ class TbrDetailsBuilder(
             if (predFrom != null && iobCob.isNotEmpty()) {
                 val names = iobCob.map { rh.gs(curveName(it)) }
                 val name = if (names.size > 1) rh.gs(UiStrings.chip_details_two_names, names[0], names[1]) else names[0]
-                add(PredictionStart(x(predFrom / MINUTES_PER_POINT), rh.gs(UiStrings.chip_details_marker_lowest_name, name), rh.gs(UiStrings.chip_details_start_info, predFrom, name)))
+                add(PredictionStart(x(predFrom / MINUTES_PER_POINT), rh.gs(UiStrings.chip_details_marker_lowest_after_name, name), rh.gs(UiStrings.chip_details_start_info, predFrom, name)))
             }
             if (uamFrom != null && curves.getValue(PredictionCurve.UAM).size > uamFrom / MINUTES_PER_POINT) {
                 val name = rh.gs(curveName(PredictionCurve.UAM))
-                add(PredictionStart(x(uamFrom / MINUTES_PER_POINT), rh.gs(UiStrings.chip_details_marker_lowest_name, name), rh.gs(UiStrings.chip_details_start_info, uamFrom, name), uam = true))
+                add(PredictionStart(x(uamFrom / MINUTES_PER_POINT), rh.gs(UiStrings.chip_details_marker_lowest_after_name, name), rh.gs(UiStrings.chip_details_start_info, uamFrom, name), uam = true))
             }
         }
         val naive = d?.naiveEventualBG?.let { value ->

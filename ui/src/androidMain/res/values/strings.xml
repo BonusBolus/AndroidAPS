@@ -468,6 +468,7 @@
     <string name="chip_details_marker_below_floor">This value is below the floor of the chart (45 mg/dL, 2.5 mmol/L). It is drawn in the striped strip. Switch on Full range to see it at its height.</string>
     <string name="chip_details_zt_prediction" comment="Legend of the zero temp prediction line">ZT</string>
     <string name="chip_details_marker_lowest" comment="A marked point of the prediction chart: the lowest value of a line. %1$s=line name, %2$s=BG. Example: COB ↓ 9.6">%1$s ↓ %2$s</string>
+    <string name="chip_details_marker_lowest_after" comment="The lowest value of a prediction line after the start time. Keep the clock sign, it is drawn as an icon. %1$s=line name, %2$s=BG. Example: COB ⏱↓ 9.6">%1$s ⏱↓ %2$s</string>
     <string name="chip_details_name_value" comment="A short name with its value. %1$s=name, %2$s=value. Example: ZT 2.8">%1$s %2$s</string>
     <string name="chip_details_guard_is_iob">Guard = IOB lowest (no carbs, UAM off).</string>
     <string name="chip_details_zt_not_guard">ZT is not part of the guard.</string>
@@ -580,6 +581,7 @@
     <string name="chip_details_carbs_left_label" comment="Label under a share in a sum: the share of the carbs that is not absorbed yet">Carbs left</string>
     <string name="chip_details_rest_label" comment="Label under a share in a sum: 100% minus the carbs left">Rest</string>
     <string name="chip_details_marker_lowest_name" comment="Label: the lowest value of a prediction line. %1$s=line name. Example: COB ↓">%1$s ↓</string>
+    <string name="chip_details_marker_lowest_after_name" comment="Label: the lowest value of a prediction line after the start time. Keep the clock sign, it is drawn as an icon. %1$s=line name. Example: COB ⏱↓">%1$s ⏱↓</string>
     <string name="chip_details_low_how">Low limit calculation</string>
     <string name="chip_details_min_bg" comment="Label under the low end of the target range in a sum">Min BG</string>
     <string name="chip_details_lgs_threshold" comment="Label under the LGS threshold setting in a sum. LGS = low glucose suspend">LGS threshold</string>
@@ -699,6 +701,7 @@
     <string name="chip_details_marker_end_name" comment="Label: the end of a prediction line. %1$s=line name. Example: COB →">%1$s →</string>
     <string name="chip_details_key_end" translatable="false">→</string>
     <string name="chip_details_key_low" translatable="false">↓</string>
+    <string name="chip_details_key_low_after" translatable="false">⏱↓</string>
     <string name="chip_details_min_delta_label" comment="Short label of the smallest BG change per 5 min, next to a bar. Δ is the sign of change">Δ min</string>
     <string name="chip_details_short_avg_delta_label" comment="Short label of the short average BG change per 5 min. Δ is the sign of change">Δ short avg</string>
     <string name="chip_details_last_delta_label" comment="Short label of the last BG change per 5 min. Δ is the sign of change">Δ last</string>
@@ -710,6 +713,8 @@
     <string name="chip_details_long_avg_delta_info">The average BG change per 5 min from the BG values of 17.5 to 42.5 min ago up to now.</string>
     <string name="chip_details_delta_factor_how">How the delta factor is made</string>
     <string name="chip_details_delta_factor_info">BG should change by the expected Δ: the change from insulin (BGI), plus the change that brings eventual BG to the target in 2 h (24 × 5 min). This uses eventual BG before the COB and UAM lines (naive + dev). BG falls only by Δ min, so the low temp is made smaller.</string>
+    <string name="chip_details_dev_delta_used" comment="Title of a decision line. %1$s=short name of a BG change. Example: Δ min used">%1$s used</string>
+    <string name="chip_details_dev_first_used">With Δ min, dev is 0 or more: the next steps are not needed.</string>
     <string name="chip_details_dev_from_avg_note">With Δ min, dev was below 0, so the smaller of the short and long average change is used.</string>
     <string name="chip_details_dev_from_long_note">With Δ min and with the smaller average change, dev was below 0, so the long average change is used.</string>
     <string name="chip_details_long_avg_delta_label" comment="Short label of the long average BG change per 5 min. Δ is the sign of change">Δ long avg</string>
@@ -774,7 +779,7 @@
     <string name="chip_details_pred_low_section" comment="Section title: how the lowest predicted BG (Pred ↓) is made">Pred ↓ calculation</string>
     <string name="chip_details_step_result" comment="Result of a step, under a line on a bar chart. %1$s=BG, %2$s=the name it gets. Example: 7.2 → Pred ↓">%1$s → %2$s</string>
     <string name="chip_details_cob_max" comment="Short label: the last value of the COB line that was above the highest IOB value up to that time. It is not the highest COB value.">COB above IOB</string>
-    <string name="chip_details_pred_low_note">Pred ↓ uses the lowest values after the start time: 90 min for IOB and COB, 60 min for UAM.</string>
+    <string name="chip_details_pred_low_note">Pred ↓ uses the lowest values after the start time (⏱↓): 90 min for IOB and COB, 60 min for UAM.</string>
     <string name="chip_details_smb_below_step">No low temp: the SMB is smaller than one pump step.</string>
     <string name="chip_details_smb_hold_zero">No low temp: the time to hold basal back rounds to 0 min.</string>
     <string name="chip_details_negative_iob_room" comment="Legend of the max IOB bar. %1$s=insulin with unit. Example: IOB below 0: 0.60 U more room">IOB below 0: %1$s more room</string>
@@ -786,7 +791,7 @@
     <string name="chip_details_legend_lowest" comment="Legend name of the ring marker in the prediction chart">lowest</string>
     <string name="chip_details_legend_lowest_info">The lowest value of the whole line (↓). The guard is made from these values.</string>
     <string name="chip_details_legend_lowest_after" comment="Legend name of the triangle marker in the prediction chart">lowest after start</string>
-    <string name="chip_details_legend_lowest_after_info">The lowest value after the start time: 90 min for IOB and COB, 60 min for UAM. Pred ↓ is made from these values, and Pred ↓ sets the insulin needed.</string>
+    <string name="chip_details_legend_lowest_after_info">The lowest value after the start time (⏱↓): 90 min for IOB and COB, 60 min for UAM. Pred ↓ is made from these values, and Pred ↓ sets the insulin needed.</string>
     <string name="chip_details_cut_by_limit">Not given: above max IOB</string>
     <string name="chip_details_no_smb_last_hour">No SMB in the last hour</string>
     <string name="chip_details_guard_is_uam">Guard = UAM lowest (no carbs).</string>
@@ -810,8 +815,8 @@
     <string name="chip_details_zt_uam_how" comment="Title: how the lowest UAM value, pulled toward the ZT line, is made">ZT·UAM ↓ calculation</string>
     <string name="chip_details_tick_42_5" comment="Time label on a chart axis: 42.5 minutes before now">−42.5 min</string>
     <string name="chip_details_tick_17_5" comment="Time label on a chart axis: 17.5 minutes before now">−17.5 min</string>
-    <string name="chip_details_tick_7_5" comment="Time label on a chart axis: 7.5 minutes before now">−7.5 min</string>
-    <string name="chip_details_tick_2_5" comment="Time label on a chart axis: 2.5 minutes before now">−2.5 min</string>
+    <string name="chip_details_tick_7_5" comment="Time label on a chart axis: 7.5 minutes before now, without the unit because there is little room">−7.5</string>
+    <string name="chip_details_tick_2_5" comment="Time label on a chart axis: 2.5 minutes before now, without the unit because there is little room">−2.5</string>
     <string name="chip_details_limit_short" comment="Short label under a limit line. %1$s=the limit. Example: lim: 2.00">lim: %1$s</string>
     <string name="chip_details_to_target_label" comment="Label under a value in a sum: the BG change per 5 min that brings BG to the target in 2 hours">to target</string>
     <string name="chip_details_max_step" comment="Title of a step in how Pred ↓ is made: the highest value is taken">Highest value</string>

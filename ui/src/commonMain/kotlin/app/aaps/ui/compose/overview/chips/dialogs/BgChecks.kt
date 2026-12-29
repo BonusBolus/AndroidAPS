@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
@@ -460,6 +461,7 @@ private fun DrawScope.placeLabels(
             drawLine(leader, Offset(box.center.x, edge), Offset(label.x, label.anchorY), thin)
         }
         drawText(label.layout, topLeft = at)
+        label.layout.placeholderRects.filterNotNull().forEach { drawClock(label.layout.layoutInput.style.color, at + it.topLeft, it.size) }
         box to label.target
     }
 }
@@ -478,7 +480,7 @@ private fun DrawScope.gappedLine(color: Color, x: Float, from: Float, to: Float,
 }
 
 /**
- * The "With SMB" check on one BG line, drawn like the guard: naive (a diamond), IOB ↓ (a ring), their average
+ * The "With SMB" check on one BG line, drawn like the guard: naive (a diamond), IOB ⏱↓ (a triangle), their average
  * (a block) and the target (dashed). Names above the line, average and target under it. Under the labels a lane
  * from the average to the target: strong red when the average is below target (basal is held back), else soft green.
  */
@@ -494,7 +496,7 @@ internal fun SmbAverageLine(low: TbrSmbLowTemp) {
     val lowColor = MaterialTheme.colorScheme.error
     val okColor = AapsTheme.generalColors.graphBgInRange
     val naiveText = stringResource(UiStrings.chip_details_marker_naive, low.naive)
-    val iobText = stringResource(UiStrings.chip_details_marker_lowest, stringResource(CoreUiStrings.iob), low.minIob)
+    val iobText = stringResource(UiStrings.chip_details_marker_lowest_after, stringResource(CoreUiStrings.iob), low.minIob)
     val averageText = stringResource(UiStrings.chip_details_average_value, low.average)
     val targetText = stringResource(UiStrings.chip_details_target_line, low.target)
     val separator = stringResource(UiStrings.chip_details_label_separator)
@@ -515,7 +517,7 @@ internal fun SmbAverageLine(low: TbrSmbLowTemp) {
         val thin = 1.dp.toPx()
         val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))
         fun measure(text: String, color: Color, bold: Boolean = false) =
-            measurer.measure(text, labelStyle.copy(color = color, fontWeight = if (bold) FontWeight.Bold else null))
+            measurer.measure(AnnotatedString(text), labelStyle.copy(color = color, fontWeight = if (bold) FontWeight.Bold else null), placeholders = clockSpaces(text))
         val nx = x(low.naiveFraction)
         val ix = x(low.minIobFraction)
         val ax = x(low.averageFraction)
@@ -535,7 +537,16 @@ internal fun SmbAverageLine(low: TbrSmbLowTemp) {
             },
             ink
         )
-        drawCircle(iob, r, Offset(ix, centerY), style = Stroke(2.dp.toPx()))
+        // The lowest IOB after the start time: a triangle, as in the prediction chart
+        drawPath(
+            Path().apply {
+                moveTo(ix - r * 1.2f, centerY - r)
+                lineTo(ix + r * 1.2f, centerY - r)
+                lineTo(ix, centerY + r * 1.2f)
+                close()
+            },
+            iob
+        )
         // The average: a block, like the guard block
         val bw = 10.dp.toPx()
         val bh = 16.dp.toPx()
@@ -716,8 +727,8 @@ private fun deltaSegment(zero: Float, to: Float, color: Color) =
 
 /**
  * When each delta is measured: a time line over the full width, from [DELTA_TIMELINE_MINUTES] min ago to now, with one
- * lane per delta in its tint and its name in the lane. Under the axis a short line and a label at each start and end
- * of a lane and at now; labels that would touch go to a lower row.
+ * lane per delta in its tint and its name in the lane. A dashed line runs up through all lanes at each start and end
+ * of a lane and at now, so it shows which lanes meet there. One row of labels under the axis; a label without room is left out.
  */
 @Composable
 internal fun DeltaTimeline(kinds: List<DeltaKind>) {
@@ -743,28 +754,27 @@ internal fun DeltaTimeline(kinds: List<DeltaKind>) {
             val f = 1f - minutesAgo / DELTA_TIMELINE_MINUTES
             return (if (rtl) 1f - f else f) * width
         }
-        // Each label on the first row where it does not touch the label before it
+        // One row, the oldest first: a label that would touch one already placed is left out (its line stays)
         val tickLayouts = tickTexts.map { measurer.measure(it, style.copy(color = quiet)) }
-        val rowEnds = mutableListOf<Float>()
-        val placed = tickMinutes.indices.sortedBy { x(tickMinutes[it]) }.associateWith { i ->
+        val placed = mutableMapOf<Int, ClosedFloatingPointRange<Float>>()
+        tickMinutes.indices.forEach { i ->
             val w = tickLayouts[i].size.width.toFloat()
             val left = (x(tickMinutes[i]) - w / 2).coerceIn(0f, (width - w).coerceAtLeast(0f))
-            val row = rowEnds.indexOfFirst { it + 2 * gapPx <= left }.takeIf { it >= 0 } ?: rowEnds.size.also { rowEnds.add(0f) }
-            rowEnds[row] = left + w
-            left to row
+            if (placed.values.none { left < it.endInclusive + gapPx && it.start < left + w + gapPx }) placed[i] = left..(left + w)
         }
         val labelHeight = with(density) { (tickLayouts.maxOfOrNull { it.size.height } ?: 0).toDp() }
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height((lane + TIMELINE_LANE_GAP) * kinds.size + TIMELINE_TICK + labelHeight * rowEnds.size.coerceAtLeast(1))
+                .height((lane + TIMELINE_LANE_GAP) * kinds.size + TIMELINE_TICK + labelHeight)
                 .semantics { contentDescription = kinds.indices.joinToString { "${names[it]} ${ranges[it]}" } }
         ) {
             val h = lane.toPx()
             val step = h + TIMELINE_LANE_GAP.toPx()
             val axisY = step * kinds.size
             val tick = TIMELINE_TICK.toPx()
-            val rowH = labelHeight.toPx()
+            // Behind the lanes: from the top through every lane down to the labels
+            tickMinutes.forEach { m -> drawLine(quiet, Offset(x(m), 0f), Offset(x(m), axisY + tick), 1.dp.toPx(), pathEffect = dashEffect()) }
             kinds.forEachIndexed { i, kind ->
                 val (from, to) = deltaMinutes(kind)
                 val left = minOf(x(from), x(to))
@@ -779,14 +789,7 @@ internal fun DeltaTimeline(kinds: List<DeltaKind>) {
                 drawText(layout, topLeft = Offset(tx, top + (h - layout.size.height) / 2))
             }
             drawLine(track, Offset(0f, axisY), Offset(size.width, axisY), 1.dp.toPx())
-            placed.forEach { (i, at) ->
-                val (left, row) = at
-                val tx = x(tickMinutes[i])
-                val labelTop = axisY + tick + row * rowH
-                // A short line from the axis down to its label
-                drawLine(quiet, Offset(tx, axisY), Offset(tx, labelTop), 1.dp.toPx())
-                drawText(tickLayouts[i], topLeft = Offset(left, labelTop))
-            }
+            placed.forEach { (i, at) -> drawText(tickLayouts[i], topLeft = Offset(at.start, axisY + tick)) }
         }
     }
 }
@@ -837,44 +840,65 @@ internal fun DeltaPickBars(pick: DeltaPick) {
 }
 
 /**
- * How the delta of dev is picked, as bars on one scale: `min( Δ last , Δ short avg )`, then `min( Δ short avg ,
- * Δ long avg )`, each with its line. The label of a min() the run checked is bold, in a green box when its dev was
- * 0 or more, in a red box when it was below 0; a min() it did not check is grey. When both gave a dev below 0, the
- * long average is used alone: its value gets the green box.
+ * How the delta of dev is picked, in the three steps of the algorithm, as bars on one scale: `min( Δ last , Δ short
+ * avg )`, `min( Δ short avg , Δ long avg )`, then the long average alone. The run stops at the first step with a dev of
+ * 0 or more (the last step always counts): the decision line goes there, the steps under it are grey.
  */
 @Composable
 internal fun DevDeltaBars(c: DevCases) {
-    val s = c.scale
-    val tried = c.cases.associateBy { it.from }
-    val pairs = listOf(listOf(DeltaKind.LAST, DeltaKind.SHORT_AVG), listOf(DeltaKind.SHORT_AVG, DeltaKind.LONG_AVG))
     Column(verticalArrangement = Arrangement.spacedBy(AapsSpacing.large)) {
-        pairs.forEachIndexed { case, kinds ->
-            val t = tried[case]
-            val checked = t != null
-            val ink = if (checked) AapsTheme.generalColors.bgDelta else notUsedColor()
-            StackedBarRows(
-                c.mins.getOrNull(case), ink, zeroFraction = s.zero,
-                limitLabel = stringResource(InterfacesStrings.confirmation_line, stringResource(devDeltaName(case)), c.minValues.getOrElse(case) { "" }),
-                limitUsed = t?.used == true, limitFailed = t != null && !t.used, limitBold = checked,
+        DEV_STEPS.indices.forEach { step ->
+            DevStepBars(c, step)
+            if (step == c.from) DecisionLine(
+                title = stringResource(UiStrings.chip_details_dev_delta_used, stringResource(devDeltaName(step))),
+                reason = stringResource(
+                    when (step) {
+                        0    -> UiStrings.chip_details_dev_first_used
+                        1    -> UiStrings.chip_details_dev_from_avg_note
+                        else -> UiStrings.chip_details_dev_from_long_note
+                    }
+                ),
+                tone = DecisionTone.DELTA
+            )
+        }
+    }
+}
+
+/** The deltas of each step of [DevDeltaBars]. */
+private val DEV_STEPS = listOf(listOf(DeltaKind.LAST, DeltaKind.SHORT_AVG), listOf(DeltaKind.SHORT_AVG, DeltaKind.LONG_AVG), listOf(DeltaKind.LONG_AVG))
+
+/**
+ * One step of [DevDeltaBars] with a line at its value. The label is in a green box when the run used it, in a red box
+ * when its dev was below 0; a step the run did not check is grey.
+ */
+@Composable
+private fun DevStepBars(c: DevCases, step: Int) {
+    val s = c.scale
+    val checked = step <= c.from
+    val used = step == c.from
+    // The long average alone has no min(): its own value
+    val long = c.terms.indexOfFirst { it.kind == DeltaKind.LONG_AVG }
+    StackedBarRows(
+        c.mins.getOrNull(step) ?: s.terms[long],
+        if (checked) AapsTheme.generalColors.bgDelta else notUsedColor(),
+        zeroFraction = s.zero,
+        limitLabel = stringResource(InterfacesStrings.confirmation_line, stringResource(devDeltaName(step)), c.minValues.getOrNull(step) ?: c.terms[long].value),
+        limitUsed = used, limitFailed = checked && !used, limitBold = checked,
+        labelWeight = DELTA_LABEL_WEIGHT
+    ) {
+        DEV_STEPS[step].forEach { kind ->
+            val i = c.terms.indexOfFirst { it.kind == kind }
+            val tint = if (checked) deltaTint(kind) else notUsedColor()
+            BarRow(
+                label = deltaLabel(kind),
+                value = c.terms[i].value,
+                segments = listOf(deltaSegment(s.zero, s.terms[i], tint)),
+                // Normal text when the run did not check this step
+                emphasis = tint.takeIf { checked },
+                struck = checked && c.minLosers.getOrNull(step) == kind,
+                keepColor = true,
                 labelWeight = DELTA_LABEL_WEIGHT
-            ) {
-                kinds.forEach { kind ->
-                    val i = c.terms.indexOfFirst { it.kind == kind }
-                    val tint = if (checked) deltaTint(kind) else notUsedColor()
-                    BarRow(
-                        label = deltaLabel(kind),
-                        value = c.terms[i].value,
-                        segments = listOf(deltaSegment(s.zero, s.terms[i], tint)),
-                        // Normal text when the run did not check this min()
-                        emphasis = tint.takeIf { checked },
-                        struck = checked && c.minLosers.getOrNull(case) == kind,
-                        keepColor = true,
-                        labelWeight = DELTA_LABEL_WEIGHT,
-                        // Both min() below 0: the long average alone
-                        used = kind == DeltaKind.LONG_AVG && c.from == 2
-                    )
-                }
-            }
+            )
         }
     }
 }
@@ -886,7 +910,7 @@ internal fun DevDeltaBars(c: DevCases) {
  * expected.
  */
 @Composable
-private fun DeltaPopupView(p: DeltaPopup, color: Color) {
+internal fun DeltaPopupView(p: DeltaPopup, color: Color) {
     var full by remember { mutableStateOf(false) }
     var shareInfo by remember { mutableStateOf(false) }
     val s = p.full?.takeIf { full } ?: p.zoom
@@ -966,7 +990,7 @@ private const val DELTA_TIMELINE_MINUTES = 42.5f
 /** How far the last and the long average delta move from the delta purple, toward the text and the background colour. */
 private const val DELTA_TINT_MIX = 0.3f
 
-/** The room around the text in a lane of the time line, the gap under a lane, and the short line from the axis to a label. */
+/** The room around the text in a lane of the time line, the gap under a lane, and the room between the axis and its labels. */
 private val TIMELINE_LANE_PAD = 2.dp
 private val TIMELINE_LANE_GAP = 3.dp
 private val TIMELINE_TICK = 4.dp

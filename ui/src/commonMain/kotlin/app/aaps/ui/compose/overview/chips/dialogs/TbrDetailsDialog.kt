@@ -290,6 +290,8 @@ data class TbrNeeded(
     val deltaFactor: String? = null,
     /** How [deltaFactor] is made, shown on a tap on it. Null when not known. */
     val deltaFactorSum: DeltaFactorSum? = null,
+    /** Δ min against Δ expected as bars, as in the min delta popup. Null when the deltas are not stored: then only the sums. */
+    val deltaFactorBars: DeltaPopup? = null,
     /** True when eventual BG is lower than Pred ↓, so the sum uses eventual BG. */
     val lowestIsEventual: Boolean = false,
     /** How Pred ↓ is made, shown on a tap. Null when not known. */
@@ -857,7 +859,7 @@ internal fun NeededCard(needed: TbrNeeded) {
 private fun PredLowDialog(p: PredLowSource, onDismiss: () -> Unit) {
     val cobColor = AapsTheme.generalColors.cobPrediction
     val uamColor = AapsTheme.generalColors.uamPrediction
-    val cobLow = stringResource(UiStrings.chip_details_marker_lowest_name, stringResource(CoreUiStrings.cob))
+    val cobLow = stringResource(UiStrings.chip_details_marker_lowest_after_name, stringResource(CoreUiStrings.cob))
     val ztUamLow = stringResource(UiStrings.chip_details_zt_uam_low)
     var devInfo by remember { mutableStateOf(false) }
     var ztUamInfo by remember { mutableStateOf(false) }
@@ -915,7 +917,8 @@ private fun ZtUamDialog(c: ZtUamCalc, onDismiss: () -> Unit) {
     val ztColor = AapsTheme.generalColors.ztPrediction
     val lowColor = MaterialTheme.colorScheme.error
     val targetColor = AapsTheme.elementColors.tempTarget
-    val uam = stringResource(UiStrings.chip_details_marker_lowest_name, guardCurveName(PredictionCurve.UAM))
+    // UAM after its start time, ZT over the whole line
+    val uam = stringResource(UiStrings.chip_details_marker_lowest_after_name, guardCurveName(PredictionCurve.UAM))
     val zt = stringResource(UiStrings.chip_details_marker_lowest_name, guardCurveName(PredictionCurve.ZT))
     val low = stringResource(UiStrings.chip_details_low_label)
     val target = stringResource(CoreUiStrings.target_label)
@@ -1056,8 +1059,8 @@ private fun predLowColor(term: PredLowTerm): Color = when (term) {
 /** The short name of a value of Pred ↓. */
 @Composable
 private fun predLowName(term: PredLowTerm): String = when (term) {
-    PredLowTerm.IOB      -> stringResource(UiStrings.chip_details_marker_lowest_name, stringResource(CoreUiStrings.iob))
-    PredLowTerm.COB      -> stringResource(UiStrings.chip_details_marker_lowest_name, stringResource(CoreUiStrings.cob))
+    PredLowTerm.IOB      -> stringResource(UiStrings.chip_details_marker_lowest_after_name, stringResource(CoreUiStrings.iob))
+    PredLowTerm.COB      -> stringResource(UiStrings.chip_details_marker_lowest_after_name, stringResource(CoreUiStrings.cob))
     PredLowTerm.ZT_UAM   -> stringResource(UiStrings.chip_details_zt_uam_low)
     PredLowTerm.BLEND    -> stringResource(UiStrings.chip_details_blend)
     PredLowTerm.GUARD    -> stringResource(UiStrings.chip_details_guard_label)
@@ -1568,7 +1571,7 @@ internal fun NeededRow(needed: TbrNeeded, onLowestClick: (() -> Unit)? = null) {
             EquationTerm(cap, stringResource(UiStrings.chip_details_needed), AapsTheme.elementColors.insulin, result = true)
         }
     }
-    needed.deltaFactorSum?.let { if (showFactor) DeltaFactorDialog(it, onDismiss = { showFactor = false }) }
+    needed.deltaFactorSum?.let { if (showFactor) DeltaFactorDialog(it, needed.deltaFactorBars, onDismiss = { showFactor = false }) }
     needed.isfSource?.let { if (showIsf) IsfSourceDialog(it, onDismiss = { showIsf = false }) }
 }
 
@@ -1602,15 +1605,18 @@ internal fun ExpectedDeltaRows(sum: DeltaFactorSum) {
     }
 }
 
-/** How the delta factor is made: expected Δ, then Δ min, then Δ min ÷ expected Δ. */
+/** How the delta factor is made: Δ min, Δ expected and the two against each other as bars ([bars]), then Δ min ÷ Δ expected. Without [bars] only the sums. */
 @Composable
-private fun DeltaFactorDialog(sum: DeltaFactorSum, onDismiss: () -> Unit) {
+private fun DeltaFactorDialog(sum: DeltaFactorSum, bars: DeltaPopup?, onDismiss: () -> Unit) {
     val delta = AapsTheme.generalColors.bgDelta
     val expectedLabel = stringResource(UiStrings.chip_details_expected_delta_label)
     InfoDialog(stringResource(UiStrings.chip_details_delta_factor_how), onDismiss) {
+        bars?.let { DeltaPopupView(it, delta) }
         EquationBox {
-            ExpectedDeltaRows(sum)
-            sum.deltas?.let { DeltaPickRow(it) }
+            if (bars == null) {
+                ExpectedDeltaRows(sum)
+                sum.deltas?.let { DeltaPickRow(it) }
+            }
             EquationRow(compact = true) {
                 EquationTerm(sum.minDelta, stringResource(UiStrings.chip_details_min_delta_label), delta)
                 EquationOp(Op.DIVIDE)
@@ -1690,10 +1696,11 @@ private fun MarkerKind.texts(): Pair<TextRef, TextRef> = when (this) {
     MarkerKind.LOWEST_AFTER_START -> UiStrings.chip_details_legend_lowest_after to UiStrings.chip_details_legend_lowest_after_info
 }
 
-/** The arrow of a marker kind in the key: "→" for the end, "↓" for a lowest value. */
+/** The arrow of a marker kind in the key: "→" for the end, "↓" for the lowest value, "⏱↓" for the lowest after the start time. */
 private fun MarkerKind.arrow(): TextRef = when (this) {
-    MarkerKind.EVENTUAL -> UiStrings.chip_details_key_end
-    else                -> UiStrings.chip_details_key_low
+    MarkerKind.EVENTUAL           -> UiStrings.chip_details_key_end
+    MarkerKind.LOWEST             -> UiStrings.chip_details_key_low
+    MarkerKind.LOWEST_AFTER_START -> UiStrings.chip_details_key_low_after
 }
 
 /** Alpha of the stripes of the strip under the floor. */
@@ -1908,9 +1915,14 @@ private fun MarkerDetails(m: PredictionMarker, colors: Map<PredictionCurve, Colo
     EquationBox {
         listOfNotNull(m.curve, m.second).forEach { curve ->
             val name = stringResource(curveName(curve))
+            val text = when (m.kind) {
+                MarkerKind.EVENTUAL           -> UiStrings.chip_details_marker_end_value
+                MarkerKind.LOWEST             -> UiStrings.chip_details_marker_lowest
+                MarkerKind.LOWEST_AFTER_START -> UiStrings.chip_details_marker_lowest_after
+            }
             Text(
-                text = if (m.kind == MarkerKind.EVENTUAL) stringResource(UiStrings.chip_details_marker_end_value, name, m.value)
-                else stringResource(UiStrings.chip_details_marker_lowest, name, m.value),
+                text = withClock(stringResource(text, name, m.value)),
+                inlineContent = clockContent(colors.getValue(curve)),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = colors.getValue(curve)

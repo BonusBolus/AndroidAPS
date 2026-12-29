@@ -712,7 +712,7 @@ internal class ChipDetailsBuildersTest {
         assertThat(listOf(end.curve, end.second)).containsExactly(PredictionCurve.IOB, PredictionCurve.ZT).inOrder()
         assertThat(end.name).isEqualTo("IOB/ZT: eventual")
         // Only IOB is long enough for its start line
-        assertThat(chart.starts.map { it.label }).containsExactly("IOB ↓")
+        assertThat(chart.starts.map { it.label }).containsExactly("IOB ⏱↓")
     }
 
     @Test
@@ -1123,12 +1123,12 @@ internal class ChipDetailsBuildersTest {
         assertThat(popup.limit).isEqualTo("24.0")
         assertThat(listOf(popup.share, popup.bg)).containsExactly("20%", "120").inOrder()
         assertThat(popup.shareApprox).isFalse()
-        // Zoomed: 0..24 × 1.25, BG past the end; full range: BG on the bar
-        assertThat(popup.zoom.limit).isWithin(1e-3f).of(24f / (24f * 1.25f + 2f) + 2f / (24f * 1.25f + 2f))
+        // Zoomed: −2 less a margin of 10 % (3.2) to 24 × 1.25, BG past the end; full range: BG on the bar
+        assertThat(popup.zoom.limit).isWithin(1e-3f).of(29.2f / 35.2f)
         assertThat(popup.zoom.bg!!).isGreaterThan(1f)
         assertThat(popup.full!!.bg!!).isLessThan(1f)
-        // The deltas on their own scale: up to the max delta, a negative delta left of the zero line
-        assertThat(popup.pick.scale.result).isEqualTo(1f)
+        // The deltas on their own scale: a bit of room after the max delta, a negative delta left of the zero line
+        assertThat(popup.pick.scale.result).isLessThan(1f)
         assertThat(popup.pick.scale.terms[2]).isLessThan(popup.pick.scale.zero)
         val min = tbr().deltaCheck(rt(d), d, tempBasal = true)!!.minDelta!!.popup!!
         assertThat(min.pick.max).isFalse()
@@ -1352,6 +1352,31 @@ internal class ChipDetailsBuildersTest {
         // The max() as bars: LGS is the result, above the value from min BG
         assertThat(low.lgsFraction).isGreaterThan(low.fromMinBgFraction)
         assertThat(low.resultFraction).isEqualTo(low.lgsFraction)
+    }
+
+    @Test
+    fun `the max delta scales always show a part below and above zero`() {
+        listOf(listOf(-5.0, -3.0, -2.0), listOf(5.0, 3.0, 2.0)).forEach { (last, short, long) ->
+            val d = RtDetails(maxDelta = maxOf(last, short, long), delta = last, shortAvgDelta = short, longAvgDelta = long)
+            val popup = tbr().deltaCheck(rt(d), d, tempBasal = false)!!.maxDelta!!.popup!!
+            listOf(popup.pick.scale, popup.zoom, popup.full!!).forEach {
+                assertThat(it.zero).isGreaterThan(0.02f)
+                assertThat(it.zero).isLessThan(0.98f)
+            }
+        }
+    }
+
+    @Test
+    fun `the delta factor has the bars of min delta against the expected delta`() {
+        // BG falls by 1, expected 4: factor 0.25
+        val d = RtDetails(lowTempInsulinReq = -0.1, lowTempSens = 50.0, lowTempDeltaFactor = 0.25, sens = 50.0, delta = -1.0, shortAvgDelta = 0.0, minDelta = -1.0, expectedDelta = -4.0, thresholdMinBg = 100.0)
+        val needed = tbr().needed(rt(d).also { it.eventualBG = 90.0 })!!
+        assertThat(needed.deltaFactorSum!!.factor).isEqualTo("0.25")
+        val bars = needed.deltaFactorBars!!
+        assertThat(bars.bad).isFalse()
+        // Both below 0, the expected delta further down
+        assertThat(bars.zoom.limit).isLessThan(bars.zoom.result)
+        assertThat(bars.zoom.result).isLessThan(bars.zoom.zero)
     }
 
     @Test

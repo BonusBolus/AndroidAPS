@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -42,6 +43,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -50,6 +53,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -87,7 +91,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -95,6 +103,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.AapsSpacing
 import app.aaps.core.ui.compose.stringResource
@@ -309,8 +318,39 @@ internal fun basalTextColor(): Color = AapsTheme.elementColors.tempBasal
 @Composable
 internal fun notUsedColor(): Color = AapsTheme.generalColors.insulinNotUsed
 
-/** The tone of a [DecisionLine]: red stop, green SMB given, blue any temp basal rate, grey nothing changes. */
-enum class DecisionTone { STOP, GO, BASAL, NEUTRAL }
+/** The clock sign in the texts of "lowest after start", e.g. "COB ⏱↓". Fonts draw it as a colour emoji or not at all, so it is drawn here. */
+private const val CLOCK = "⏱"
+private const val CLOCK_ID = "clock"
+private val CLOCK_SPACE = Placeholder(0.9.em, 0.9.em, PlaceholderVerticalAlign.TextCenter)
+
+/** [text] with room for a drawn clock at each [CLOCK]: show it with [clockContent]. */
+internal fun withClock(text: String): AnnotatedString = buildAnnotatedString {
+    text.split(CLOCK).forEachIndexed { i, part ->
+        if (i > 0) appendInlineContent(CLOCK_ID, CLOCK)
+        append(part)
+    }
+}
+
+/** The drawn clock of [withClock], in the [color] of the text. */
+internal fun clockContent(color: Color): Map<String, InlineTextContent> =
+    mapOf(CLOCK_ID to InlineTextContent(CLOCK_SPACE) { Canvas(modifier = Modifier.fillMaxSize()) { drawClock(color, Offset.Zero, size) } })
+
+/** The room of the clocks in [text], for a text that is measured for a canvas; draw them with [drawClock]. */
+internal fun clockSpaces(text: String): List<AnnotatedString.Range<Placeholder>> =
+    text.indices.filter { text.startsWith(CLOCK, it) }.map { AnnotatedString.Range(CLOCK_SPACE, it, it + CLOCK.length) }
+
+/** A small clock: a ring with two hands. */
+internal fun DrawScope.drawClock(color: Color, topLeft: Offset, size: Size) {
+    val stroke = 1.dp.toPx()
+    val r = size.minDimension / 2 - stroke / 2
+    val c = Offset(topLeft.x + size.width / 2, topLeft.y + size.height / 2)
+    drawCircle(color, r, c, style = Stroke(stroke))
+    drawLine(color, c, Offset(c.x, c.y - r * 0.65f), stroke, StrokeCap.Round)
+    drawLine(color, c, Offset(c.x + r * 0.5f, c.y), stroke, StrokeCap.Round)
+}
+
+/** The tone of a [DecisionLine]: red stop, green SMB given, blue any temp basal rate, purple the BG change used, grey nothing changes. */
+enum class DecisionTone { STOP, GO, BASAL, DELTA, NEUTRAL }
 
 /**
  * The line where the loop made its final decision: a line from one edge of the dialog to the other, with a box in
@@ -324,6 +364,7 @@ internal fun DecisionLine(title: String, reason: String, tone: DecisionTone) {
         DecisionTone.STOP    -> MaterialTheme.colorScheme.error
         DecisionTone.GO      -> AapsTheme.generalColors.graphBgInRange
         DecisionTone.BASAL   -> AapsTheme.elementColors.tempBasal
+        DecisionTone.DELTA   -> AapsTheme.generalColors.bgDelta
         DecisionTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Row(
@@ -516,7 +557,7 @@ private val LOOP_LATE_EDGE = 1.5.dp
 internal fun InfoDialog(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(text = title, modifier = Modifier.semantics { heading() }) },
+        title = { Text(text = withClock(title), inlineContent = clockContent(LocalContentColor.current), modifier = Modifier.semantics { heading() }) },
         // A long popup (charts) scrolls, so its end can be reached
         text = { Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(AapsSpacing.large), content = content) },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(CoreUiStrings.ok)) } }
@@ -675,7 +716,8 @@ internal fun BarRow(
         Box(modifier = Modifier.weight(labelWeight)) {
             if (numbered) NumberBadge(label)
             else Text(
-                text = label,
+                text = withClock(label),
+                inlineContent = clockContent(textColor ?: MaterialTheme.colorScheme.onSurfaceVariant),
                 style = MaterialTheme.typography.labelMedium,
                 color = textColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = if (emphasis != null && !struck) FontWeight.Bold else null,
@@ -1124,7 +1166,8 @@ internal fun LegendItem(
             }
         }
         Text(
-            text = text,
+            text = withClock(text),
+            inlineContent = clockContent(MaterialTheme.colorScheme.onSurfaceVariant),
             style = MaterialTheme.typography.labelMedium,
             fontStyle = fontStyle,
             fontWeight = fontWeight,
@@ -1283,7 +1326,8 @@ internal fun RowScope.EquationTerm(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AapsSpacing.extraSmall)) {
             labelIcon?.let { Icon(it, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(LABEL_ICON)) }
             Text(
-                text = label,
+                text = withClock(label),
+                inlineContent = clockContent(MaterialTheme.colorScheme.onSurfaceVariant),
                 style = MaterialTheme.typography.labelSmall,
                 fontStyle = if (italic) FontStyle.Italic else null,
                 fontWeight = if (labelBold) FontWeight.Bold else null,
@@ -1420,7 +1464,8 @@ internal fun ReasonBox(reason: String) {
 @Composable
 internal fun EquationNote(text: String, color: Color? = null) {
     Text(
-        text = text,
+        text = withClock(text),
+        inlineContent = clockContent(color ?: MaterialTheme.colorScheme.onSurfaceVariant),
         style = MaterialTheme.typography.labelMedium,
         color = color ?: MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,

@@ -262,7 +262,7 @@ internal object ChipDetailsSamples {
             PredictionMarker(ChartPoint(1f, bgY(3.0)), "3.0", MarkerKind.EVENTUAL, PredictionCurve.ZT, name = "ZT: eventual"),
             PredictionMarker(ChartPoint(1f, bgY(6.7)), "6.7", MarkerKind.EVENTUAL, PredictionCurve.UAM, name = "UAM: eventual")
         ),
-        starts = listOf(PredictionStart(4f / 7, "IOB/COB ↓", "From 90 min on, the lowest IOB/COB value counts for Pred ↓."), PredictionStart(2f / 7, "UAM ↓", "From 60 min on, the lowest UAM value counts for Pred ↓.")),
+        starts = listOf(PredictionStart(4f / 7, "IOB/COB ⏱↓", "From 90 min on, the lowest IOB/COB value counts for Pred ↓."), PredictionStart(2f / 7, "UAM ⏱↓", "From 60 min on, the lowest UAM value counts for Pred ↓.")),
         targetInfo = "Target 4.8: the middle of min BG 4.4 and max BG 5.2, your target range.",
         xTicks = listOf(ScaleTick(0f, "now"), ScaleTick(0.25f, "+1h"), ScaleTick(0.5f, "+2h"), ScaleTick(0.75f, "+3h"), ScaleTick(1f, "+4h")),
         yTicks = listOf(ScaleTick(bgY(4.0), "4"), ScaleTick(bgY(10.0), "10"), ScaleTick(bgY(16.0), "16")),

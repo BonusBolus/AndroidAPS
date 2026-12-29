@@ -1,5 +1,8 @@
 package app.aaps.ui.compose.overview.chips.dialogs
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -131,8 +134,8 @@ class ChipDetailsDialogsTest {
         compose.setAapsContent(AapsScreenFixture()) { TbrDetailsDialog(ChipDetailsSamples.tbrSmb, onDismiss = {}) }
         // The three marker symbols above the chart with only their arrow, each with an explanation
         assertShown("→")
-        compose.onAllNodesWithText("↓").assertCountEquals(2)
-        compose.onAllNodesWithText("↓").onLast().performScrollTo().performClick()
+        compose.onAllNodesWithText("↓").assertCountEquals(1)
+        compose.onAllNodesWithText("⏱↓").onFirst().performScrollTo().performClick()
         compose.onNodeWithText("The lowest value after the start time", substring = true).assertExists()
         compose.onAllNodesWithText("OK").onLast().performClick()
         compose.onNodeWithText("ZT").performScrollTo().performClick()
@@ -178,6 +181,25 @@ class ChipDetailsDialogsTest {
         tapAction("→ Eventual BG: the highest end")
         assertShown("→ Eventual BG: the highest end", "0.4")
         compose.onAllNodesWithText("Naive plus dev, then raised", substring = true).onFirst().assertExists()
+    }
+
+    @Test
+    fun `the dev popup shows three steps and the decision line after the one used`() {
+        fun cases(from: Int) = DevCases(
+            cases = (0..from).map { DevCase(it, "0.10", "1.0", used = it == from) },
+            terms = listOf(DeltaTerm("0.10", DeltaKind.LAST), DeltaTerm("0.20", DeltaKind.SHORT_AVG), DeltaTerm("0.30", DeltaKind.LONG_AVG)),
+            scale = DeltaScale(zero = 0.1f, terms = listOf(0.3f, 0.5f, 0.7f), result = 0.3f, limit = 0.3f),
+            usedKinds = emptyList(), loser = null,
+            mins = listOf(0.3f, 0.5f), minValues = listOf("0.10", "0.20"), minLosers = listOf(DeltaKind.SHORT_AVG, DeltaKind.LONG_AVG)
+        )
+        val eventual = SmbEventual(naive = "4.0", dev = "1.0", cob = null, uam = null, eventual = "5.0", from = null, minDelta = "0.10", exact = true, cases = cases(0))
+        var shown by mutableStateOf(eventual)
+        compose.setAapsContent(AapsScreenFixture()) { DevDialog(shown, onDismiss = {}) }
+        assertShown("Δ min: 0.10", "Δ min avg: 0.20", "Δ long avg: 0.30", "Δ min used", "With Δ min, dev is 0 or more: the next steps are not needed.")
+        shown = eventual.copy(deltaFrom = 2, cases = cases(2))
+        compose.waitForIdle()
+        assertShown("Δ long avg used")
+        compose.onAllNodesWithText("Δ min used").assertCountEquals(0)
     }
 
     @Test

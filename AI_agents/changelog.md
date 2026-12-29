@@ -69,6 +69,10 @@
 - Algorithm: determine_basal stores dev, BGI and the delta dev was made from (RtDetails), so the guard popup
   always shows the dev sum. Display only: no calculation changed.
 - Chip dialogs update while open, each time a new loop result comes in (the loop timer no longer goes stale).
+- Chip dialogs: "lowest after start" has its own sign, a clock and a down arrow (⏱↓), in the chart key, sums and bars.
+  The dev popup shows the three steps of the algorithm with a decision line after the one used. The delta time
+  line has one row of labels and lines up through the lanes. The delta bars always show a part below and above 0.
+  The delta factor popup has the same bars as the min delta popup.
 - SMB dialog: the guard line marks the lows as the prediction chart does, eventual BG is a white dot with a small
   centre in the colour of the line that set it, and two lanes in their own rows: low limit to guard, and min BG
   to eventual BG. The max SMB popup shows IOB against the insulin for COB (UAM or SMB minutes), COB ÷ IC, then

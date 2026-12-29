@@ -655,14 +655,15 @@ internal fun DevDialog(e: SmbEventual, onDismiss: () -> Unit) {
     val c = e.cases
     InfoDialog(stringResource(UiStrings.chip_details_dev_how), onDismiss) {
         if (c != null) {
-            // The time line, then each min() the run checked as bars, then only the sum it used
+            // The time line, then the three steps with the decision line, then only the sum it used
             DeltaTimeline(c.terms.map { it.kind })
             HorizontalDivider()
             DevDeltaBars(c)
         } else e.deltas?.let { DeltaPickBars(it) }
         EquationBox {
             DevRows(e, withNaive = false)
-            if (e.exact) when (e.deltaFrom) {
+            // With the steps above, the decision line says this
+            if (e.exact && c == null) when (e.deltaFrom) {
                 1 -> EquationNote(stringResource(UiStrings.chip_details_dev_from_avg_note))
                 2 -> EquationNote(stringResource(UiStrings.chip_details_dev_from_long_note))
             }
